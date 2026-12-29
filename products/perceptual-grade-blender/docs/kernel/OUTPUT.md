@@ -1,54 +1,63 @@
-# RGB Output
+# PG 0.1 Output
 
-A Grade decodes its open result to the scene's linear RGB space. A Stack
-interpolates its open ACEScg LUT and converts back to the working space.
-Each consuming node then applies its own Output once. The mapping uses channel
-arithmetic and preserves alpha.
+Output is a forward-only operation on scene RGB. A Grade node runs it once
+after the open Grade. A Stack node runs it once after the composed LUT,
+including an empty Stack. A disconnected Grade datablock leaves Output
+available. Strength defaults to zero and Clip Negative defaults to off.
 
-## Channel transform
+## Relative Chroma
 
-Disable **Limit to Gamut** to retain signed RGB. Otherwise take the peak
-`A = max(R, G, B)`. If the peak is nonpositive, return black. For a positive
-peak, process each channel `c` by its relative deficit `d = 1 − c/A`. Cyan
-controls the red deficit, Magenta the green deficit and Yellow the blue
-deficit.
+Encode signed scene RGB in the open appearance chart. For chroma `c`, hue
+`h` and absolute lightness `j = |J_A|`, look up capacity `b = B(h,j)` in
+the scene gamut. The table describes a nonnegative RGB cone with no peak.
+Its rows follow the three primary hue ridges as lightness varies.
 
-Each channel has its own Threshold `T`. All three share Limit `L`. Let
-`w = 1 − T` and `r = L − 1`. The default `L = 1` clips negatives to zero.
-For a positive peak, use the following piecewise quadratic shoulder.
+The shoulder starts at `s = Knee × b`. Neutrals and colors at or below
+`s` pass through untouched, regardless of Density. Above the knee, write
+`e = c−s` and `w = b−s`. Evaluate the shoulder at the input lightness.
 
-1. If `w = 0` or `r = 0`, return `max(0, c)`.
-2. Return `c` when `c ≥ A w` and zero when `c ≤ −A r`.
-3. Between them, set `x = c/A` and `j = 0.5 w r / (w + r)`.
-   Use `t = 1 + x/r` for negative `x` and `t = 1 − x/w` otherwise.
-   Return `max(0, c) + A j t²`.
+    retained = min(e,w) / (1 + sqrt(min(e,w) / max(e,w)))²
+    u = (1−Strength) × c + Strength × min(b, s + retained)
 
-This preserves every peak channel and never decreases a positive channel.
-There is no upper gamut bound. Hue and perceptual lightness may change.
-Clipping discards information, so inverse Stack entries only invert open
-Grades. The 1024 endpoint of the Stack sampling grid is independent of Output.
+At full Strength, `u` approaches capacity asymptotically. The ratio `u/b`
+sets the output chroma as a fraction of the capacity at the new lightness.
+For example, with input chroma at the boundary, Knee 0.5 and full Strength,
+the output uses 62.5% of the available capacity at every Density setting.
+
+Density ranges from −0.6 to +1. At fixed Density, increasing Strength
+cannot increase absolute chroma in the three calibrated tables. Density
+scales signed lightness according to the
+change in compact chroma `u/(u+b) − c/(c+b)`. Evaluate the difference as a
+product to avoid cancellation, then look up capacity at the new lightness.
+
+    delta = ((u−c)/(c+b)) × (b/(u+b))
+    J′ = J_A × 2^(4 × Density × delta)
+    gain = (u/c) × (B(h, |J′|)/b)
+
+Multiply both opponent axes by `gain`, preserving hue. Positive Density
+reduces the magnitude of lightness. Negative Density increases it. Zero
+Density keeps the input lightness and uses `u/c` directly. When capacity
+is zero, keep signed lightness and scale chroma by `1−Strength`. The two
+capacity evaluations use direct table indexing and interpolation. There is
+no search along a path. Moving Density itself toward negative values can
+increase absolute chroma as the color brightens.
+
+After decoding, **Clip Negative** independently clamps negative channels.
+Partial strength, signed lightness and approximate table interpolation can
+leave negative RGB values. Clipping loses information. Neither operation
+participates in Grade inversion. Alpha passes through unchanged.
 
 ## Binding and inspection
 
-The switch and four controls are static properties of the consuming node.
-The node policy's output effect binds private inputs and checks their values.
-A change affects the node's scope, capture and Bake signatures while leaving
-shared Grade banks and the Stack LUT available. Preflight checks the bindings
-again before rendering. An invalid kernel follows the visible error path.
+The [CPU implementation](../../src/kernel/output.py) and [native graphs](../../tools/template_build/output_graph.py)
+consume the same Buck-generated coefficients as the standard DCTL. The
+immutable 103 × 33 scene image packs primary angles, the four corners of
+each inverse-radius cell and six matrix vectors. The runtime verifies
+bindings and pixels against the canonical scene data before publication.
+The four node properties feed private sockets, so changing Output leaves
+both Grade banks and the Stack LUT untouched. Bake receipts include them.
 
-**Affected Only** compares the candidate result with open RGB even during
-bypass. Changed pixels display the candidate when limiting is on and the
-original color when it is off. The remaining pixels display black. See the
-[Gizmo diagram](../GIZMO_DESIGN.md#output-chromaticity-diagram) for the
-projection used to edit each deficit.
-
-## Implementation and checks
-
-- [Portable Output](../../src/kernel/output.py) uses the NumPy
-  channel transform for analysis and inspection.
-- [Native Output](../../tools/template_build/output_graph.py) supplies safe
-  operands to inactive branches because Blender can evaluate both.
-- [Numerical tests](../../tests/numerical/test_output.py) cover signed bypass,
-  asymmetric shoulders, inspection, alpha and peak preservation.
-- [Template parity](../../tests/native/test_template_parity.py) exercises
-  both node types in the Shader and Compositor.
+**Affected Only** displays mapped pixels whose RGB actually changed.
+Unaffected RGB becomes black and alpha is preserved. Inspection ends
+before a bake, save or render. See the [Gizmo design](../GIZMO_DESIGN.md)
+and the [Output tests](../../tests/numerical/test_output.py).

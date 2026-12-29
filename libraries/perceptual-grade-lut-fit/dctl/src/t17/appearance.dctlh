@@ -1,0 +1,112 @@
+
+// Toning interpolates the uneccentricized cone opponents at |J_A|.
+// Slider pairs are specified in the same a,b units as the opened chart.
+__DEVICE__ float3 pg_tint(float3 ab) {
+    return ab / pg_opponent_gain(ab.x, ab.y);
+}
+
+__DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
+    float h = _fabs(q.x);
+    float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_TINT3_J, 100.0f, PG_TINT5_J};
+    int i = (h >= PG_TINT1_J) + (h >= PG_TINT2_J) + (h >= PG_TINT3_J) + (h >= 100.0f);
+    float t = (h-levels[i]) / (levels[i+1]-levels[i]);
+    // Fade in smoothly from black and extrapolate the last interval linearly.
+    if (i == 0) t = t*t*(3.0f-2.0f*t);
+    float3 left = i == 0 ? color_zero3() : pg_tint(s.tint[i-1]);
+    float3 right = pg_tint(s.tint[i]);
+    float3 offset = left + (right-left)*t;
+    if (offset.x == 0.0f && offset.y == 0.0f) return q;
+    float3 ab = pg_tint(make_float3(q.y, q.z, 0.0f));
+    ab = inverse ? ab-offset : ab+offset;
+    float gain = pg_opponent_gain(ab.x, ab.y);
+    return make_float3(q.x, gain*ab.x, gain*ab.y);
+}
+
+#define PG_SAT_AXIS (34.09902169100728f/75.0f)
+
+__DEVICE__ float pg_decode_saturation(float position) {
+    return PG_SAT_AXIS * position / _sqrtf((1.0f-position)*(1.0f+position));
+}
+
+__DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
+    if (s.contrastSat == 1.0f && s.saturationEV == 0.0f) return q;
+    float globalGain = _exp2f(s.saturationEV);
+    float c = pg_hypot(q.y, q.z);
+    if (c == 0.0f) return q;
+    if (inverse) c /= globalGain;
+    float pivot = _fabs(q.x) * pg_decode_saturation(PG_PIVOT);
+    float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
+    float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
+    float blend = contrast*(1.0f-ratio) + ratio;
+    float gain = c < pivot ? 1.0f/blend : blend;
+    gain = inverse ? gain/globalGain : gain*globalGain;
+    return make_float3(q.x, q.y*gain, q.z*gain);
+}
+
+// The fitted lightness axis puts White at 0.8 and the independent
+// regional peak at 1. The shoulder joins smoothly across White.
+__DEVICE__ float pg_regional_position(float h) {
+    if (h >= PG_REGIONAL_PEAK) return 1.0f;
+    float p = PG_REGIONAL_PEAK / 100.0f;
+    float offset = .5f*(_sqrtf(1.0f+.15f*.15f)-1.0f);
+    float knee = .075f-offset;
+    float peak = .5f*(p-1.0f + _sqrtf((p-1.0f)*(p-1.0f)+.15f*.15f))-offset;
+    float slope = (1.0f-.8f*p)/(peak-p*knee);
+    float t = h/100.0f;
+    float shoulder = .5f*(t-1.0f + _sqrtf((t-1.0f)*(t-1.0f)+.15f*.15f))-offset;
+    return .8f*t + slope*(shoulder-t*knee);
+}
+
+// Integrated smoothstep reaches the same slope on either side of b
+// and has zero curvature at a, b and c.
+__DEVICE__ float pg_regional_fade(float v, float a, float b, float c) {
+    if (v <= a) return 0.0f;
+    if (v >= c) return 1.0f;
+    float width = v < b ? b-a : c-b;
+    float t = (v < b ? v-a : c-v)/width;
+    float area = (width/(c-a))*t*t*t*(2.0f-t);
+    return v < b ? area : 1.0f-area;
+}
+
+// v = u + f*u*(1-u)/(a*(1-u)+b*u), where f is the faded control.
+// Solve for the positive odds u/(1-u) in the inverse. Both root
+// branches avoid cancellation and extend to the saturation rims.
+__DEVICE__ float pg_regional_gain(float sat, float control, float fade, int inverse) {
+    float a = 1.0f-.5f*control, b = 1.0f+.5f*control;
+    float f = fade*control;
+    float u = sat, v = sat;
+    if (inverse) {
+        float l = a*v, r = b*(1.0f-v);
+        float k = (a+f)*(1.0f-v)-(b-f)*v;
+        float root = _sqrtf(k*k+4.0f*l*r);
+        u = k >= 0.0f ? (2.0f*l)/(2.0f*l+root+k) : (root-k)/(root-k+2.0f*r);
+    }
+    // Factor v/u and (1-v)/(1-u) before converting back to chroma.
+    float denom = a*(1.0f-u)+b*u;
+    float scale = (a+f)*(1.0f-u)+b*u;
+    float rest = a*(1.0f-u)+(b-f)*u;
+    if (!inverse) v = u*scale/denom;
+    float gain = scale*_sqrtf((1.0f+u)/(denom*rest*(1.0f+v)));
+    return inverse ? 1.0f/gain : gain;
+}
+
+__DEVICE__ float3 pg_regional(float3 q, PGSettings s, int inverse) {
+    if ((s.shadowSat == 0.0f && s.highlightSat == 0.0f) ||
+        q.x == 0.0f || (q.y == 0.0f && q.z == 0.0f)) return q;
+    float h = pg_brightness(q);
+    float v = pg_regional_position(h);
+    float control = v < PG_SAT3 ? s.shadowSat : s.highlightSat;
+    if (control == 0.0f) return q;
+    float fade = v < PG_SAT3 ? pg_regional_fade(-v, -PG_SAT3, -PG_SAT2, -PG_SAT1)
+                             : pg_regional_fade(v, PG_SAT3, PG_SAT4, 1.0f);
+    if (fade == 0.0f) return q;
+
+    // Work in globally adjusted saturation in both directions, then
+    // undo that change and restore the original H-K brightness.
+    float3 adjusted = pg_saturation(q, s, 0);
+    float c = pg_hypot(adjusted.y, adjusted.z);
+    float sat = c / pg_hypot(c, PG_SAT_AXIS*q.x);
+    float gain = pg_regional_gain(sat, control, fade, inverse);
+    float3 moved = make_float3(q.x, adjusted.y*gain, adjusted.z*gain);
+    return pg_ray(pg_saturation(moved, s, 1), h);
+}

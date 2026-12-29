@@ -1,8 +1,8 @@
 # Warp, Toning and Appearance
 
-The A02_1000 reference and both host implementations operate in the open
+The PG 0.1 reference and both host implementations operate in the open
 chart \((J_A,a,b)\). Warp has two positions in the sequence. Hue and
-Density precede [Tone](tone.md). Exposure follows chroma compression.
+Density precede [Tone](tone.md). Exposure follows global saturation.
 
 ## Six-anchor Warp
 
@@ -24,7 +24,7 @@ See the [Warp certificate](../development/policies.md#warp-projection-certify-ea
 
 ## Toning
 
-Black Level precedes Toning. The five anchors are −7, −3.5, −2 and 0 stops
+Black Level precedes Toning. The five anchors are −9.5, −4.25, −1 and 0 stops
 relative to 203 nits, then 1,000 nits. Convert these to neutral lightness.
 Remove the hue-dependent eccentricity gain from each target pair and from
 the pixel's opponent coordinates. Interpolate the resulting offsets in
@@ -42,14 +42,12 @@ leaves signed \(J_A\) unchanged.
 
 ## Appearance
 
-Appearance preserves hue. Its first two adjustments hold \(J_A\) fixed.
-The last adjustment can also change lightness. First, apply
-**Saturation Contrast** around the fixed compressed pivot of 0.50. Contrast holds the
-pivot fixed and defaults to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
-chroma is
+Global saturation preserves hue and \(J_A\). **Saturation Contrast** defaults
+to 1 and holds raw modCAM16 saturation \(p=0.36\) fixed. The pivot chroma
+depends only on this constant and the pixel's absolute lightness.
 
 $$
-C_p=j\,\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
+C_p=|J_A|\,p.
 $$
 
 For nonzero input chroma \(C\) and contrast multiplier \(g\), contrast
@@ -69,55 +67,40 @@ contrast at the same pivot.
 
 ![Appearance chroma mapping](../assets/figures/appearance-chroma.svg)
 
-<p class="figure-caption">Saturation Contrast of 0.7 followed by Compression with a strength control of 0.5.</p>
+<p class="figure-caption">Shadow Saturation of 0.5 and Saturation Contrast of 0.7 at three input lightnesses.</p>
 
-### Half-power chroma shoulder
+## Regional saturation
 
-The final shoulder starts at the **Saturation Knee**. Decode its compressed
-position \(u\) to a raw saturation \(s\) using the same scale as the pivot.
+Before Black Level, map the H–K magnitude to a smooth coordinate that
+places white at 0.8 and the 1,000-nit reference at 1. Shadow Saturation
+fades out from 0.075 to the neutral point 0.525 with a bend at 0.325.
+Highlight Saturation fades in from 0.525 to 1 with a bend at 0.7.
+The weight \(w\) varies between zero and one. Each branch integrates
+a smoothstep on either side of the bend.
 
-$$
-s=\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
-$$
-
-For \(C_t\le s j\), or square-root strength control \(q=0\), the shoulder is the identity.
-Otherwise, let \(r\) be **Compression Slope**. For \(j>0\), the path holds
-\(F(j)-r C\) constant, with a fixed join at \(A=80\).
-
-$$
-F(j)=\begin{cases}
-2A-A^2/j, & 0<j<A,\\
-j, & j\ge A.
-\end{cases}
-$$
-
-The reciprocal curve meets the straight line with unit derivative.
-The lightness change per unit chroma is \(r(j/A)^2\) below the join and
-\(r\) above it. The slope eases to zero at black. It stays constant through
-highlights, including values beyond the LUT cube’s white point.
-
-Find the intersection with \(C=s j\) by solving
-\(F(j_0)-r s j_0=F(j)-r C_t\). The constraint \(|r|s\le0.90\)
-ensures a unique solution because \(F'(j)\ge1\). For zero lightness,
-take \(j_0=j_{\rm out}=0\) and change only chroma.
-
-With \(C_0=s j_0\), compress the excess \(e=C_t-C_0\) and recover lightness.
+Shadow and Highlight Saturation each range from −2 to +2 stops. Let
+\(d\) be the active control and \(H=\sqrt{J_A^2+66C}\). At the current
+lightness the desired raw saturation is
 
 $$
-C_{\rm out}=C_0+\frac{e}{(1+q\sqrt{e/100})^2},\qquad
-F(j_{\rm out})=F(j)+r(C_{\rm out}-C_t)\quad(j>0).
+s' = s\,2^{d\,w(H)},\qquad s=C/|J_A|.
 $$
 
-Restore the input sign of \(J_A\) and scale the opponent coordinates by
-the chroma ratio. Inverse Appearance finds the same intersection and
-recovers \(e=e_{\rm out}/(1-q\sqrt{e_{\rm out}/100})^2\) before undoing the
-two earlier adjustments. A nonpositive factor before squaring means the requested
-chroma lies outside the shoulder’s range.
+Multiply both opponent components by the gain. Scale the resulting
+triple along its ray to recover \(H\). The common scale cancels in
+\(C/|J_A|\), so hue and the sign of \(J_A\) stay fixed and the new
+ratio is exactly \(s'\). At full weight, +1 doubles the ratio. Because
+the achromatic component can move, absolute chroma need not double.
+
+The inverse reads the same \(H\), negates \(d\) and restores brightness
+on the original ray. Neutrals and pixels with zero \(J_A\) pass through
+unchanged. Black Level, Toning and global saturation follow this stage.
+Only the Gizmo converts saturation to a horizontal or radial position.
 
 ## Warp Exposure
 
 Use the final hue to interpolate Exposure stops linearly between the six
-primary angles. The weighting depends on saturation after compression,
+primary angles. The weighting depends on saturation after Toning and global adjustments,
 \(S=C/|J_A|\). For interpolated stops \(e\) and Neutral Protection \(h\),
 
 $$
@@ -133,5 +116,5 @@ The scale preserves hue and saturation so the inverse can divide by it.
 
 <p class="figure-caption">Exposure effectiveness rises from zero at neutral to one at high saturation.</p>
 
-After closing and decoding the chart, a forward grade may apply
-[RGB Output compression](hk-guard.md).
+After Warp Exposure, a forward grade may apply
+[RGB Output compression](hk-guard.md) in the same appearance coordinates.

@@ -1,0 +1,14 @@
+// Original, Power, Pivot, Tail, Full Strength and Bypass, in picker order.
+__DEVICE__ PGShoulder pg_shoulder(int model, float strength, float knee, float shape) {
+    PGShoulder result = {strength, knee, 1.0f-knee, .5f, 0.0f, 0.0f, 0, 0};
+    if (model < 0 || model > 5 || !pg_inside(strength, 0.0f, 1.0f) ||
+        !pg_inside(knee, 0.0f, PG_MAX_COMPRESSION_KNEE) || !pg_inside(shape, -1.0f, 1.0f))
+        return result;
+    result.valid = 1;
+    if (model == 1) result.power = .5f*_exp2f(2.0f*shape);
+    if (model == 2) result.pivot = shape;
+    if (model == 3) result.tail = shape;
+    if (model == 4) result.strength = 1.0f;
+    if (model == 5) result.strength = 0.0f;
+    return result;
+}

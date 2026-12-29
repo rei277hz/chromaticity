@@ -10,7 +10,7 @@ from .invariant_report import InvariantProofs, validate_bundle
 
 
 _BUILD_MODULES = frozenset({
-    'invariant_compiler', 'invariant_verification', 'compiler', 'verification',
+    'invariant_compiler', 'invariant_verification', 'invariant_spec', 'compiler', 'verification',
     'z3', 'z3_solver', 'rocq', 'coq', 'lean', 'proofs', 'assurance', 'tools',
     '__pycache__', '_generated',
 })
@@ -57,7 +57,7 @@ def _runtime_file(name, data, allowed_json):
     blocked_parts = set(path.parts) & _BUILD_MODULES
     if (blocked_parts or path.stem in _BUILD_MODULES
             or path.suffix in _BUILD_SUFFIXES or path.name == 'INVARIANT'
-            or path.name.endswith('_contracts.py')
+            or path.name.endswith(('_contracts.py', '_proof.py'))
             or path.name.endswith(('.manifest.json', '.receipt.json'))):
         raise ValueError('Build-only evidence or tooling in extension: ' + name)
     if path.suffix == '.json' and name not in allowed_json:

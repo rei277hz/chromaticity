@@ -1,0 +1,62 @@
+// Signed H-K brightness is continuous through J_A = 0. The displacement
+// from sqrt(66*C) carries the sign even when the sum would round it away.
+__DEVICE__ float3 pg_hk_compress(float3 xyz, float3 q, float3 rgb, PGSettings s) {
+    if (!color_finite3(q)) return q;
+    float chroma = pg_hypot(q.y, q.z);
+    float strength = s.shoulder.strength;
+    if (strength == 0.0f || chroma == 0.0f) return xyz;
+    int gamut = s.mode-2;
+    float axisX = q.y/chroma, axisY = q.z/chroma;
+    float base = _sqrtf(PG_HK*chroma);
+    float delta = q.x*(_fabs(q.x)/(pg_hypot(q.x, base)+base));
+    float originalH = base+delta;
+    float height = originalH;
+PG_GUIDE_HK
+    float hue = 57.2957795131f*_atan2f(axisY, axisX);
+    float boundary = pg_gamut_capacity(gamut, hue, height);
+    float compressed = (1.0f-strength)*chroma;
+    // Nonpositive H has no chromatic boundary in a positive RGB cone.
+    // Its zero-capacity limit retains H as the signed chroma fades out.
+    if (boundary > 0.0f) {
+        float p = chroma/(chroma+boundary);
+        float hb = height, cb = boundary;
+        if (s.density != 0.0f) {
+            hb = height*_exp2f(4.0f*s.density*(.5f-p));
+            cb = pg_gamut_capacity(gamut, hue, hb);
+        }
+        float knee = s.shoulder.knee, start = knee*cb;
+        if (chroma <= start) return xyz;
+        float retained = pg_half_power_excess(chroma-start, (1.0f-knee)*cb);
+        compressed += strength*_fminf(cb, start+retained);
+        if (compressed >= chroma) return xyz;
+        if (s.density != 0.0f && cb > 0.0f) {
+            float t = pg_ray_position(gamut, hue, hb, cb, s.density, p, chroma, compressed);
+            height *= _exp2f(4.0f*s.density*(t-p));
+        }
+    }
+
+    // u = H' - sqrt(66*C'). Use differences at the original point so a
+    // very small edit to a saturated pixel does not erase its signed J_A.
+    float root = _sqrtf(PG_HK*compressed);
+    float u = delta + (height-originalH) + (chroma-compressed)*(PG_HK/(base+root));
+    float j = _sqrtf(_fabs(u))*_sqrtf(_fabs(u)+2.0f*root);
+    return pg_leave(make_float3(u < 0.0f ? -j : j, axisX*compressed, axisY*compressed));
+}
+
+__DEVICE__ float3 pg_hk_output(float3 xyz, float3 q, PGSettings s) {
+    float strength = s.shoulder.strength;
+    if (strength == 0.0f || (q.y == 0.0f && q.z == 0.0f)) return xyz;
+    PGOutputGamut space = pg_output_gamut(s.mode-2);
+    float3 rgb = color_mv(space.to_rgb, xyz);
+    if (!color_finite3(rgb)) return rgb;
+    float peak = _fmaxf(rgb.x, _fmaxf(rgb.y, rgb.z));
+    float deficit = -_fminf(rgb.x, _fminf(rgb.y, rgb.z));
+PG_SPLIT_PRECISION
+    // Nonpositive RGB has no visible component to recover. Fade toward
+    // its nonpositive neutral instead of turning its chroma into light.
+    if (peak <= 0.0f) {
+        float3 gray = make_float3(peak, peak, peak);
+        return color_mv(space.to_xyz, rgb*(1.0f-strength) + gray*strength);
+    }
+PG_SIGNED_HK
+}

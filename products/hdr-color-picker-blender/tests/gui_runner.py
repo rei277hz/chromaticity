@@ -20,6 +20,7 @@ bpy.context.preferences.view.show_splash = False
 bpy.context.preferences.edit.use_global_undo = True
 picker = importlib.import_module('bl_ext.picker_tests.hdr_color_picker')
 picker.register()
+from bl_ext.picker_tests.hdr_color_picker import hdr_color_picker_core as model
 from bl_ext.picker_tests.hdr_color_picker.hdr_color_picker_blender import display, registered_session
 
 report = {'passed': False, 'events': []}
@@ -58,7 +59,7 @@ def brush_color():
 
 
 def emit(kind, value='NOTHING', point=(.5, .5), **modifiers):
-    window, area, region = viewport()
+    window, _, region = viewport()
     x, y = (region.x + 24 + int(240 * point[0]),
             region.y + 64 + int(240 * point[1]))
     assert window.event_simulate(type=kind, value=value, unicode=None,
@@ -76,6 +77,11 @@ def wait_for(predicate, message):
         if time.monotonic() > deadline:
             raise TimeoutError(message)
         yield
+
+
+def hover_picker():
+    emit('MOUSEMOVE')
+    yield from turns()
 
 
 def undo_key(*, redo=False):
@@ -101,7 +107,8 @@ def prepare_paint():
         bpy.context.tool_settings.gpencil_paint.brush.color = (.1, .2, .3)
         area.spaces.active.show_gizmo = True
         settings().visible = True
-        settings().lightness, settings().x, settings().y = .8, .4, .4
+        settings().mode = model.REC2020_HDR
+        settings().lightness, settings().x, settings().y = 150, -.2, -.2
     return window, area, region
 
 
@@ -120,12 +127,16 @@ def gizmo_scenario():
     del keymap
     # Give the real viewport time to compile/draw and register gizmo hit testing.
     yield from turns(40)
+    # Dismiss startup UI that can consume the first mouse press in Blender 5.3.
+    emit('ESC', 'PRESS')
+    yield from turns()
+    emit('ESC', 'RELEASE')
+    yield from turns()
     assert registered_session().current_controller() is not None, 'Viewport never drew the picker'
     assert not registered_session().current_controller().message, registered_session().current_controller().message
-    emit('MOUSEMOVE')
-    yield from turns()
+    yield from hover_picker()
     emit('LEFTMOUSE', 'PRESS')
-    yield from wait_for(lambda: abs(settings().x - .5) < 1e-5,
+    yield from wait_for(lambda: abs(settings().x) < 1e-5,
                         'Native mouse press did not invoke the picker gizmo')
     assert brush_color() == original, 'Press wrote the brush before confirmation'
     emit('MOUSEMOVE', point=(.55, .5))
@@ -137,12 +148,11 @@ def gizmo_scenario():
     emit('LEFTMOUSE', 'RELEASE')
     yield from turns()
     assert brush_color() == original, 'Escape changed the brush'
-    assert abs(settings().x - .4) < 1e-5 and abs(settings().y - .4) < 1e-5
+    assert abs(settings().x + .2) < 1e-5 and abs(settings().y + .2) < 1e-5
     record('cancel_left_brush_unchanged')
-    emit('MOUSEMOVE')
-    yield from turns()
+    yield from hover_picker()
     emit('LEFTMOUSE', 'PRESS')
-    yield from wait_for(lambda: abs(settings().x - .5) < 1e-5,
+    yield from wait_for(lambda: abs(settings().x) < 1e-5,
                         'Second press did not enter picker preview')
     emit('LEFTMOUSE', 'RELEASE')
     yield from wait_for(lambda: max(brush_color()) > 1,
@@ -180,7 +190,7 @@ def preview_scenario():
     devices = tuple(display._ocio().GetCurrentConfig().getDisplays())
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.wm.set_working_color_space(working_space='ACEScg')
-        settings().x = settings().y = .5
+        settings().x = settings().y = 0.
         assert bpy.ops.hdr_color_picker.confirm() == {'FINISHED'}
         committed = brush_color()
         assert max(committed) > 1
@@ -219,15 +229,33 @@ def preview_scenario():
     assert path.is_file() and max(image.pixels[:]) > 1
     check_pixels('ACEScg')
     first_uid = image.session_uid
-    first_peak = max(image.pixels[:])
+    center = (image.size[0] // 2, image.size[1] // 2)
+
+    def center_pixel():
+        image = preview_image()
+        index = 4 * (center[1] * image.size[0] + center[0])
+        return image.pixels[index:index + 4]
+
+    first_center = center_pixel()[0]
+    assert first_center > 1.
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.hdr_color_picker.open_native_preview() == {'FINISHED'}
         area.spaces.active.show_gizmo = False
-        settings().lightness = .9
+        settings().lightness = 180
+        assert preview_image() is None, 'Old image was still attached after the lightness edit'
     yield from wait_for(
-        lambda: preview_image() is not None and max(preview_image().pixels[:]) > first_peak,
+        lambda: preview_image() is not None and center_pixel()[0] > first_center,
         'Native preview did not refresh after lightness changed')
     assert len(bpy.context.window_manager.windows) == windows_before + 1
+    assert preview_image().session_uid == first_uid
+    settings().mode = model.REC709_SDR
+    assert settings().lightness == 180
+    assert preview_image() is None, 'Old image was still attached after switching mode'
+    yield from wait_for(preview_image, 'The native preview did not refresh for the SDR cube')
+    assert center_pixel()[3] == 0.
+    settings().mode = model.P3_HDR
+    yield from wait_for(preview_image, 'The native preview did not refresh for the P3 HDR cube')
+    assert center_pixel()[0] > first_center and center_pixel()[3] == 1.
     assert preview_image().session_uid == first_uid
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.wm.set_working_color_space(working_space='Linear Rec.709')
@@ -236,6 +264,7 @@ def preview_scenario():
         preview_image().colorspace_settings.name == 'Linear Rec.709',
         'Native preview did not refresh after the working space changed')
     check_pixels('Linear Rec.709')
+    assert settings().mode == model.P3_HDR
     del image
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.wm.save_as_mainfile(filepath=str(report_path.parent / 'preview-cleanup.blend'), copy=True)

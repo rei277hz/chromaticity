@@ -18,14 +18,18 @@ movement: "loop [press, then native moves]" {
     coordinator -> consumer: "node_begin / refresh"
     consumer -> blender: "apply authorized node action"
   }
+  opt authored numeric field: {
+    blender -> consumer: "property readback or explicit edit"
+    consumer -> coordinator: "authored(token, channel, value, frame observation)"
+  }
 }
 blender -> consumer: "finish_requested"
 consumer -> coordinator: "finish_requested"
 coordinator -> consumer: "schedule_finish"
-consumer -> blender: "schedule observation after final native value"
-blender -> consumer: "timer with final target observations"
+consumer -> blender: "request deferred observation on the shared timer"
+blender -> consumer: "deferred timer or persistent observer tick"
 consumer -> coordinator: "finish_observed(targets)"
-coordinator -> consumer: "node actions + optional undo_window"
+coordinator -> consumer: "node actions, eligible keys and optional undo_window"
 consumer -> blender: "apply authorized actions"
 opt changed adapter-owned gesture: {
   consumer -> blender: "push authorized undo_window checkpoint"

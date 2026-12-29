@@ -1,34 +1,41 @@
-"""Emit one standalone A02 grade per Resolve interface language."""
+"""Emit one standalone grade per Resolve interface language."""
 import argparse
+from decimal import Decimal
 import json
 from pathlib import Path
 import tomllib
 
 from color_tools.color_core import linear
-from color_tools.perceptual_grade_lut_fit import a02_linear, a02_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg01_linear, pg01_spec as spec
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
 TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,int p_X,int p_Y,"
                          "float p_R,float p_G,float p_B) {")
-HEADERS = ("common", "linear", "chart", "warp", "tone", "appearance", "output", "grade")
 MODES = ("PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709")
 BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
-TONE_KEYS = {"shadows": "SHADOW", "midtones": "MID", "highlights": "HIGH"}
 
 
-def number(value):
-    literal = format(value, ".12g")
-    if "." not in literal and "e" not in literal:
+def number(value, digits=12):
+    literal = format(value, f".{digits}g")
+    if "e" in literal:
+        literal = format(Decimal(literal), "f")
+    if "." not in literal:
         literal += ".0"
     return literal + "f"
 
 
 def constants():
     values = {k: getattr(spec, k) for k in (
-        "FL", "AW", "GAMMA", "HK", "REFERENCE", "TRANSITION", "MAX_BLACK", "MAX_STRENGTH",
-        "PIVOT", "MAX_SLOPE_KNEE", "MIN_HUE_GAP")}
-    for (name, key), j in zip(TONE_KEYS.items(), spec.TONE_J, strict=True):
+        "FL", "AW", "GAMMA", "HK", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT", "MIN_HUE_GAP",
+        "BLACK_ENDPOINT", "REGIONAL_PEAK", "DENSITY_MIN", "DENSITY_MAX")}
+    values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
+    values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
+    values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})
+    values["MIN_PROTECTION"], values["MAX_PROTECTION"] = spec.LIMITS["warp_neutral_protection"]
+    values["WARP_EV"] = spec.WARP_FIELDS["exposure_stops"][1]
+    keys = ("SHADOW", "MID", "HIGH")
+    for name, key, j in zip(spec.DESTINATIONS, keys, spec.TONE_J, strict=True):
         values[key + "_J"] = j
         values[key + "_NITS"] = spec.DESTINATIONS[name]
         values["MIN_" + key + "_EV"], values["MAX_" + key + "_EV"] = spec.LIMITS[f"input_{name}_ev"]
@@ -36,11 +43,23 @@ def constants():
     return values
 
 
+def picker(messages, name, options):
+    labels = ", ".join(messages[key] for key in options)
+    args = f"0, {{{', '.join(options)}}}, {{{labels}}}"
+    return name, "DCTLUI_COMBO_BOX", args, *messages[name]
+
+
 def controls(messages):
     """Resolve owns the presentation. Physical values come from the evaluator."""
-    choices = ", ".join(messages[key] for key in MODES)
-    yield "mode", "DCTLUI_COMBO_BOX", f"0, {{{', '.join(MODES)}}}, {{{choices}}}", *messages["mode"]
+    yield picker(messages, "mode", MODES)
     text = dict(messages)
+    for level, nits in spec.DESTINATIONS.items():
+        key = "input_" + level + "_ev"
+        label, tip = messages[key]
+        text[key] = label, tip.format(nits=f"{nits:.6g}")
+    for key, value in (("merged_black_level", spec.BLACK_ENDPOINT), ("saturation_contrast", spec.SATURATION_PIVOT)):
+        label, tip = messages[key]
+        text[key] = label, tip.format(value=value)
     for level, nits in zip(spec.TONING_NAMES, spec.TONING_NITS, strict=True):
         for axis in "ab":
             label = messages["toning_label"].format(level=messages["toning"][level], axis=axis)
@@ -54,15 +73,14 @@ def controls(messages):
             text[spec.warp_name(field, i)] = label, tip
     for control in spec.controls():
         name = control["name"]
-        if control["stage"] == "Output":
-            yield name, "DCTLUI_VALUE_BOX", number(control["default"]), *text[name]
-        else:
-            args = ", ".join(number(control[k]) for k in ("default", "min", "max", "step"))
-            yield name, "DCTLUI_SLIDER_FLOAT", args, *text[name]
+        args = ", ".join(number(control[k]) for k in ("default", "min", "max", "step"))
+        yield name, "DCTLUI_SLIDER_FLOAT", args, *text[name]
+    for name in ("clip_negative", "tone_curve_overlay"):
+        yield name, "DCTLUI_CHECK_BOX", "0", *text[name]
 
 
-def ui_header(version, items):
-    lines = [f"// Perceptual Grade {version} | A02 | Linear XYZ D65 in and out, reference white 203 nits."]
+def ui_header(version, model, items):
+    lines = [f"// Perceptual Grade {version} | {model} | Linear XYZ D65 in and out, reference white 203 nits."]
     names, labels, tooltips = set(), set(), []
     counts = {}
     for name, kind, args, label, tip in items:
@@ -81,13 +99,13 @@ def ui_header(version, items):
 
 def white_guard_source():
     """Project a custom white point onto the shared admissible CAT16 polygon."""
-    vertices = a02_linear.WHITE_POLYGON
+    vertices = pg01_linear.WHITE_POLYGON
     lines = ["__DEVICE__ float3 pg_source_vertex(int index) {"]
     for i, (x, y) in enumerate(vertices):
         lines.append(f"    if (index == {i}) return make_float3({number(x)}, {number(y)}, 0.0f);")
     lines.extend(["    return make_float3(0.3127f, 0.329f, 0.0f);", "}"])
     conditions = [f"({number(a)}*x + {number(b)}*y + {number(c)} >= 0.0f)"
-                  for a, b, c in a02_linear.WHITE_PLANES]
+                  for a, b, c in pg01_linear.WHITE_PLANES]
     return "\n".join(lines) + f"""
 __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
     x = _fminf(0.9f, _fmaxf(0.0f, x));
@@ -109,13 +127,25 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
+def vector_literal(values):
+    return "make_float3(" + ", ".join(map(number, values)) + ")"
+
+
+def matrix_literal(matrix):
+    return "color_mat(" + ", ".join(map(vector_literal, matrix)) + ")"
+
+
+def linear_axis_source():
+    """Bake the two unit-Y references and their Cb/Cr quarter turns in XYZ."""
+    lines = []
+    for color, (axis, turn) in zip(("RED", "BLUE"), spec.linear_axes(linear), strict=True):
+        lines.append(f"#define PG_{color}_AXIS {vector_literal(axis)}")
+        lines.append(f"#define PG_{color}_TURN {vector_literal(turn)}")
+    return "\n".join(lines) + "\n"
+
+
 def output_gamut_source():
     """Bake both directions of the adapted XYZ D65 to scene RGB transform."""
-    def vector(values):
-        return "make_float3(" + ", ".join(map(number, values)) + ")"
-
-    def matrix_literal(matrix):
-        return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
 
     lines = ["typedef struct { ColorMat to_rgb; ColorMat to_xyz; } PGOutputGamut;",
              "__DEVICE__ PGOutputGamut pg_output_gamut(int gamut) {", "    PGOutputGamut result;"]
@@ -125,7 +155,8 @@ def output_gamut_source():
         to_rgb = linear.mm(linear.xyz_to_rgb(space), to_white)
         branch = ("if (gamut == 0)", "else if (gamut == 1)", "else")[index]
         lines.extend((f"    {branch} {{", f"        result.to_rgb = {matrix_literal(to_rgb)};",
-                      f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};", "    }"))
+                      f"        result.to_xyz = {matrix_literal(linear.inverse(to_rgb))};"))
+        lines.append("    }")
     lines.extend(("    return result;", "}"))
     return "\n".join(lines) + "\n"
 
@@ -137,51 +168,86 @@ def entry_point():
     anchors = ",\n            ".join(
         "{" + ", ".join("ui_" + spec.warp_name(field, i) for field in spec.WARP_FIELDS) + "}"
         for i in range(len(spec.HUES)))
+    # Resolve identifies RGB transforms by the final return expression.
     return f"""{TRANSFORM_DECLARATION}
     PGSettings s = {{
         ui_mode,
         ui_exposure, ui_source_x, ui_source_y,
         ui_cr_balance, ui_yb_balance, ui_cr_spread, ui_yb_spread, ui_cr_heading, ui_yb_heading,
-        make_float3(ui_input_shadows_ev, ui_input_midtones_ev, ui_input_highlights_ev),
-        ui_tone_tangent_stops, ui_shadow_contrast, ui_color_follows_contrast, ui_merged_black_level,
+        make_float3(ui_input_low_midtones_ev, ui_input_midtones_ev, ui_input_highlights_ev),
+        ui_midtone_contrast, ui_shadow_contrast, ui_white_contrast, ui_merged_black_level,
         {{
             {tints}
         }},
-        ui_saturation_contrast, ui_saturation_stops, ui_sqrt_chroma_compression_strength,
-        ui_saturation_knee, ui_compression_slope,
+        ui_saturation_contrast, ui_saturation_stops, ui_shadow_saturation, ui_highlight_saturation,
         {{
             {anchors}
         }},
         ui_warp_neutral_protection,
-        make_float3(ui_output_cyan_threshold, ui_output_magenta_threshold, ui_output_yellow_threshold),
-        ui_output_shared_limit
+        pg_shoulder(ui_compression_strength, ui_compression_knee),
+        ui_compression_density, ui_clip_negative
     }};
-    float3 output = pg_grade(make_float3(p_R, p_G, p_B), s, p_Width, p_Height, p_X, p_Y);
+    PGGradeResult result = pg_grade(make_float3(p_R, p_G, p_B), s);
+    float3 output = result.xyz;
+    if (!result.valid)
+        output = pg_error_color();
+    else if (ui_tone_curve_overlay)
+        output = pg_tone_overlay(output, s, p_Width, p_Height, p_X, p_Y);
     return make_float3(output.x, output.y, output.z);
 }}
 """
 
 
-def numerical_source(source_dir, color_source, values):
-    macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in values.items())
-    headers = [(source_dir / (name + ".dctlh")).read_text(encoding="utf-8") for name in HEADERS]
-    return "\n".join([color_source.read_text(encoding="utf-8"), white_guard_source(),
-                      output_gamut_source(), macros, *headers])
+def cone_source(path):
+    """Embed the same FP32 primary angles and inverse capacities used by LUT-fit."""
+    import numpy as np
+
+    table = np.load(path, allow_pickle=False)
+    if (table.dtype != np.float32 or table.ndim != 3 or table.shape[0] != 3
+            or table.shape[1] != 33 or table.shape[2] < 6 or table.shape[2] % 3
+            or table.nbytes >= 48 * 1024 or not np.isfinite(table).all()):
+        raise ValueError("Invalid PG cone table")
+    _, rows, width = table.shape
+    values = table.ravel()
+    lines = []
+    # Nine significant decimal digits round-trip every float32 coefficient.
+    for start in range(0, len(values), 8):
+        lines.append("    " + ", ".join(number(x, 9) for x in values[start:start+8]))
+    return (f"#define PG_CONE_ROWS {rows}\n#define PG_CONE_WIDTH {width}\n"
+            f"#define PG_CONE_SECTOR {width // 3 - 1}\n"
+            f"__CONSTANT__ float pg_cone_table[{len(values)}] = {{\n"
+            + ",\n".join(lines) + "\n};\n")
+
+
+def numerical_source(source, color_source, cone_table):
+    macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in constants().items())
+    scaled = [[round(v * 1_000_000) / 2**20 for v in row] for row in linear.CAT16]
+    headers = [color_source.read_text(encoding="utf-8"), white_guard_source(),
+               output_gamut_source(), macros, linear_axis_source(), cone_source(cone_table)]
+    for name in ("common", "settings", "linear", "chart", "signed_cones", "chart_direct",
+                 "warp", "tone", "appearance", "capacity", "output", "grade"):
+        text = (source / (name + ".dctlh")).read_text(encoding="utf-8")
+        if name == "signed_cones":
+            text = text.replace("PG_SCALED_CAT16", matrix_literal(scaled))
+        headers.append(text)
+    return "\n".join(headers)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("output-dir", "source-dir", "color-source", "metadata"):
+    for arg in ("output-dir", "source-dir", "color-source", "metadata", "cone-table"):
         parser.add_argument("--" + arg, type=Path, required=True)
     args = parser.parse_args()
     version = tomllib.loads(args.metadata.read_text())["version"]
     locales = json.loads((args.source_dir / "cone-locales.json").read_text(encoding="utf-8"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    values = constants()
-    numerical = numerical_source(args.source_dir, args.color_source, values)
-    body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n" + entry_point()
+    numerical = numerical_source(args.source_dir, args.color_source, args.cone_table)
+    body = "/* PG_NUMERICAL_BEGIN */\n" + numerical + "\n/* PG_NUMERICAL_END */\n"
+    body += f"#define PG_OVERLAY_MAX_J {number(spec.TONE_J[-1])}\n"
+    body += (args.source_dir / "tone_overlay.dctlh").read_text(encoding="utf-8") + "\n"
+    body += entry_point()
     for locale, suffix in (("en", ""), ("zh_HANS", "-zh-HANS")):
-        header = ui_header(version, controls(locales[locale]))
+        header = ui_header(version, spec.MODEL, controls(locales[locale]))
         output = args.output_dir / f"Perceptual-Grade{suffix}.dctl"
         output.write_text(header + body, encoding="utf-8")
 

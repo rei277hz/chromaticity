@@ -1,0 +1,8 @@
+{
+  "en": {
+    "compression_density": ["Compression Density", "Adjust perceived brightness along the compression path. Positive values darken compressed colors and negative values brighten them. Zero follows the recovered HK brightness."]
+  },
+  "zh_HANS": {
+    "compression_density": ["压缩密度", "沿压缩路径调整感知亮度。正值使受压缩的颜色变暗，负值使其变亮。设为 0 时沿用恢复后的 HK 亮度。"]
+  }
+}

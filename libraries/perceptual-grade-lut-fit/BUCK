@@ -1,5 +1,17 @@
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
 load(":alternatives.bzl", "control_alternatives")
+load(":b19_study.bzl", "b19_study")
+load(":b20_study.bzl", "b20_study")
+load(":b21_pixels.bzl", "b21_pixels")
+load(":b21_study.bzl", "b21_study")
+load(":b22_fit.bzl", "b22_fit")
+load(":b22_weights.bzl", "b22_weights")
+load(":b23_study.bzl", "b23_study")
+load(":b24_cone.bzl", "b24_cone")
+load(":b24_study.bzl", "b24_study")
+load(":b25_study.bzl", "b25_study")
+load(":b27_study.bzl", "b27_study")
+load(":review.bzl", "review_libraries", "review_runner")
 load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
 load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
 
@@ -7,12 +19,147 @@ _PACKAGE = "color_tools.perceptual_grade_lut_fit"
 _ORACLE_ENV = {"JAX_ENABLE_X64": "1", "JAX_PLATFORMS": "cpu", "OPENBLAS_NUM_THREADS": "1"}
 
 export_file(name = "a02_spec_source", src = "src/a02_spec.py", visibility = ["PUBLIC"])
+export_file(name = "pg01_spec_source", src = "src/pg01_spec.py", visibility = ["PUBLIC"])
+export_file(name = "pg01_layout28", src = "pg01_layout28.json")
+
+python_library(
+    name = "editor_contract",
+    srcs = {"editor_contract.py": "src/editor_contract.py"},
+    base_module = _PACKAGE,
+    deps = [":a02_linear", ":a02_spec"],
+    visibility = ["//products/perceptual-grade-lut-editor:"],
+)
+
+alias(name = "editor_fixtures", actual = ":a02_fixtures", visibility = ["//products/perceptual-grade-lut-editor:"])
+
+alias(name = "pg01_capacity", actual = ":b27-cone", visibility = ["PUBLIC"])
+python_library(
+    name = "pg01_linear",
+    base_module = _PACKAGE,
+    srcs = {"pg01_linear.py": "src/pg01_linear.py"},
+    deps = [":a02_linear", ":pg01_spec", "//libraries/color-core:runtime"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_spec",
+    srcs = {"pg01_spec.py": "src/pg01_spec.py"},
+    base_module = _PACKAGE,
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_model",
+    srcs = {"pg01_model.py": "src/pg01_model.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_spec", ":pg01_linear", ":b26_white_model", ":b25_dynamic", ":b16_capacity", ":b22_capacity"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_reference",
+    srcs = {"pg01_reference.py": "src/pg01_reference.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_model", ":pg01_spec"],
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "pg01_fixtures_code",
+    srcs = {"pg01_fixtures.py": "src/pg01_fixtures.py"},
+    base_module = _PACKAGE,
+    deps = [":pg01_reference"],
+    visibility = ["PUBLIC"],
+)
+
+python_binary(
+    name = "pg01_fixtures_runner",
+    main_module = _PACKAGE + ".pg01_fixtures",
+    deps = [":pg01_fixtures_code"],
+)
+
+generate(
+    name = "pg01_fixtures",
+    outputs = {"json": "fixtures.json"},
+    tool = ":pg01_fixtures_runner",
+    visibility = ["PUBLIC"],
+)
+
+python_test(
+    name = "pg01_reference_tests",
+    srcs = ["tests/pg01_reference_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV | {
+        "PG01_FIXTURES": "$(location :pg01_fixtures[json])",
+        "LAYOUT28": "$(location :pg01_layout28)",
+    },
+    deps = [":pg01_fixtures_code", ":b26_frozen", ":b22_fit"],
+)
+
+python_test(
+    name = "pg01_output_tests",
+    srcs = ["tests/pg01_output_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV | {"PG01_AUDIT": "$(location :pg01-audit[report])"},
+    deps = [":pg01_reference", ":pg01_model", ":b27_capacity", ":pg01_spec"],
+)
+
+review_runner("pg01_audit", [":b16_cone", ":b27_audit", ":b27_capacity", ":pg01_model", ":pg01_spec"])
+generate(
+    name = "pg01-audit",
+    outputs = {"report": "audit.json"},
+    tool = ":pg01_audit_runner",
+)
+
+python_library(
+    name = "b22_spec",
+    srcs = {"b22_spec.py": "src/b22_spec.py"},
+    base_module = _PACKAGE,
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl:", "//libraries/perceptual-grade-lut-fit/dctl/tests:"],
+)
+
+python_library(
+    name = "b22_capacity",
+    srcs = {"b22_capacity.py": "src/b22_capacity.py"},
+    base_module = _PACKAGE,
+    deps = [":b16_capacity", ":b22_spec"],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
+)
+
+python_library(
+    name = "b22_audit",
+    srcs = {"b22_audit.py": "src/b22_audit.py"},
+    base_module = _PACKAGE,
+    deps = [":b22_capacity"],
+)
+
+python_binary(
+    name = "b22_audit_runner",
+    main_module = _PACKAGE + ".b22_audit",
+    deps = [":b22_audit"],
+)
+
+generate(
+    name = "b22-ray-audit",
+    outputs = {"report": "audit.json"},
+    tool = ":b22_audit_runner",
+)
+
+python_test(
+    name = "b22_capacity_tests",
+    srcs = ["tests/b22_capacity_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV | {"B22_AUDIT": "$(location :b22-ray-audit[report])"},
+    deps = [":b22_capacity"],
+)
 
 source_tree(
     name = "a02_sources",
     srcs = {p[len("src/"):]: p for p in glob(["src/**/*.py"])},
     visibility = ["PUBLIC"],
 )
+
+alias(name = "pg01_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
 
 python_library(
     name = "a02_spec",
@@ -39,6 +186,13 @@ python_library(
 
 python_binary(
     name = "evaluate",
+    main_module = _PACKAGE + ".pg01_reference",
+    visibility = ["PUBLIC"],
+    deps = [":pg01_reference"],
+)
+
+python_binary(
+    name = "a02_evaluate",
     main_module = _PACKAGE + ".a02_reference",
     visibility = ["PUBLIC"],
     deps = [":a02_reference"],
@@ -48,7 +202,7 @@ python_library(
     name = "a02_fixtures_code",
     srcs = {"a02_fixtures.py": "src/a02_fixtures.py"},
     base_module = _PACKAGE,
-    visibility = ["//products/perceptual-grade-dctl/tests:a02_reference"],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:a02_reference"],
     deps = [":a02_reference"],
 )
 
@@ -107,7 +261,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py", "src/b01_*.py", "src/b02_*.py", "src/b03_*.py", "src/b04_*.py", "src/b05_*.py", "src/b06_*.py", "src/b07_*.py", "src/b08_*.py", "src/b09_*.py", "src/b10_*.py", "src/b11_*.py", "src/b12_*.py", "src/b13_*.py", "src/b14_*.py", "src/b15_*.py", "src/b16_*.py", "src/b17_*.py", "src/b18_*.py", "src/b19_*.py", "src/b20_*.py", "src/b21_*.py", "src/b22_*.py", "src/b23_*.py", "src/b24_*.py", "src/b25_*.py", "src/b26_*.py", "src/b27_*.py", "src/pg01_*.py", "src/editor_contract.py", "src/review_render.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -166,6 +320,7 @@ python_library(
     name = "weight_generator_model",
     srcs = {"generate_photo_weights.py": "tools/generate_photo_weights.py"},
     base_module = "color_tools.perceptual_grade_lut_fit",
+    visibility = ["//products/perceptual-grade-blender/tools/reports:tone_comparison_code"],
     deps = [
         ":chart_inputs",
         ":weights",
@@ -181,6 +336,44 @@ python_binary(
     name = "weight_generator",
     main_module = "color_tools.perceptual_grade_lut_fit.generate_photo_weights",
     deps = [":weight_generator_model"],
+)
+
+python_library(
+    name = "b06_view",
+    srcs = {"b06_view.py": "src/b06_view.py"},
+    resources = {"b06_browser.js": "src/b06_browser.js"},
+    base_module = _PACKAGE,
+    deps = [":b06_model", ":weight_generator_model", "//third_party:pillow"],
+)
+
+python_library(
+    name = "b07_view",
+    srcs = {"b07_view.py": "src/b07_view.py"},
+    resources = {"b07_browser.js": "src/b07_browser.js"},
+    base_module = _PACKAGE,
+    deps = [":b06_view", ":b07_model", ":weight_generator_model", "//third_party:pillow"],
+)
+
+python_library(
+    name = "b08_view",
+    srcs = {"b08_view.py": "src/b08_view.py"},
+    resources = {"b08_browser.js": "src/b08_browser.js"},
+    base_module = _PACKAGE,
+    deps = [":b07_view", ":b08_model"],
+)
+
+python_library(
+    name = "b09_view",
+    srcs = {"b09_view.py": "src/b09_view.py"},
+    resources = {"b09_browser.js": "src/b09_browser.js"},
+    base_module = _PACKAGE,
+    deps = [":alt_order_run", ":b08_view", ":b09_model"],
+)
+
+python_binary(
+    name = "b09_view_runner",
+    main_module = _PACKAGE + ".b09_view",
+    deps = [":b09_view"],
 )
 
 python_test(
@@ -227,6 +420,13 @@ _INITIAL_PHOTOS = [
 ]
 
 _ALL_PHOTOS = glob(["photos/*.[eE][xX][rR]"])
+_B06_PHOTOS = ["photos/_DSC3158-rec2020_1.exr", "photos/_DSC3319-rec2020.exr"]
+[source_tree(
+    name = "inputs-b06",
+    srcs = {p[len("photos/"):]: p for p in _B06_PHOTOS},
+    visibility = ["//products/perceptual-grade-blender/tools/reports:tone_comparison"],
+) for _ in [None] if all([p in _ALL_PHOTOS for p in _B06_PHOTOS])]
+
 _PHOTO_SETS = {
     "initial": _INITIAL_PHOTOS if all([p in _ALL_PHOTOS for p in _INITIAL_PHOTOS]) else [],
     "all-photos": _ALL_PHOTOS,
@@ -1646,6 +1846,7 @@ _BROWSER_LIBS = dict(NATIVE_PACKAGES, **BROWSER_PACKAGES)
 
 generate(
     name = "browser_libs",
+    visibility = ["//products/perceptual-grade-blender/tests:capacity_comparison"],
     args = [arg for name in _BROWSER_LIBS for arg in [
         "--archive", "$(location :browser_" + name + ")",
     ]],
@@ -1742,3 +1943,16 @@ _AUDIT_ARGS = [
     ("audit-grades-shadow", []),
     ("audit-fits-shadow", ["--fits", "$(location :control-study-shadow)"]),
 ] if "shadow" in _DATASETS]
+
+review_libraries()
+b19_study(_ALL_PHOTOS)
+b20_study()
+b21_study(sorted(glob(["scores/B21-round-*-scores.json"])), read_config("lut_fit", "b21_final_round", ""))
+b21_pixels()
+_B22_CORPUS = b22_weights()
+b27_study(_B22_CORPUS, glob(["scores/B27-round-001-scores.json"]), glob(["scores/B27-round-002-scores.json"]))
+b23_study(_B22_CORPUS, sorted(glob(["scores/B23-round-*-scores.json"])))
+b24_cone()
+b24_study()
+b22_fit(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART, read_config("lut_fit", "pg01_steps", ""), _B22_CORPUS)
+b25_study(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART)

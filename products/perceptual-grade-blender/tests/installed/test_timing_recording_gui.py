@@ -50,14 +50,20 @@ class TimingRecordingGuiTests(unittest.TestCase):
                     "--", str(repository), str(fixture), str(source), str(root),
                 ], cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, start_new_session=True)
+                progress = root / "progress.json"
                 try:
-                    output, _ = process.communicate(timeout=200)
+                    # Includes shader compilation, native GUI edits, two renders,
+                    # the 180 s branch probe and four interrupted probes.
+                    output, _ = process.communicate(timeout=420)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     output, _ = process.communicate(timeout=10)
-                    self.fail("Installed timing recording test timed out\n" + output[-16000:])
+                    self.fail("Installed timing recording test timed out\n" + output[-16000:]
+                              + "\n" + (progress.read_text() if progress.exists() else "No progress"))
 
             details = output[-16000:]
+            if progress.exists():
+                details += "\n" + progress.read_text(encoding="utf8")
             status_path = root / "status.json"
             status = json.loads(status_path.read_text(encoding="utf8")) if status_path.exists() else {}
             self.assertEqual(process.returncode, 0, details)

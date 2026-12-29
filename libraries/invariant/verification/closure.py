@@ -36,13 +36,13 @@ def validate(root, source, requirements, *, properties, witnesses, mutations,
     hashes = file_hashes(root)
     verifier = {p.name: digest(p.read_bytes()) for p in verifier_dir.glob('*.py')
                 if p.name != '__init__.py'}
-    expected = {'source.py', 'requirements.inv', 'inventory.json', 'solver/z3.whl'}
+    expected = {'source.py', 'proof.py', 'inventory.json', 'solver/z3.whl'}
     expected.update('verifier/' + name for name in verifier)
     if set(hashes) != expected:
         raise ValueError('Proof input closure inventory differs')
     if hashes['source.py'] != digest(Path(source).read_bytes()):
         raise ValueError('Proof source differs from declared closure')
-    if hashes['requirements.inv'] != digest(Path(requirements).read_bytes()):
+    if hashes['proof.py'] != digest(Path(requirements).read_bytes()):
         raise ValueError('Proof requirements differ from declared closure')
     inventory = json.loads((root / 'inventory.json').read_text())
     required = {'version': 1, 'properties': sorted(set(properties)),
@@ -64,12 +64,3 @@ def validate(root, source, requirements, *, properties, witnesses, mutations,
             elif digest(wheel.read('z3/' + name)) != value:
                 raise ValueError('Running solver wrapper differs from declared wheel')
     return hashes
-
-
-def bind_receipt(output, hashes):
-    """Bind the successful proof receipt to its exact verifier input closure."""
-    output = Path(output)
-    receipt_path = output / 'receipt.json'
-    receipt = json.loads(receipt_path.read_text())
-    receipt.update(input_sha256=hashes, closure_sha256=closure_digest(hashes))
-    receipt_path.write_text(json.dumps(receipt, sort_keys=True, indent=2) + '\n')

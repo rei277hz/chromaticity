@@ -1,0 +1,31 @@
+// Primary angles and r/C samples are interpolated in r/(r+200), including
+// the limiting rows at black and arbitrarily bright highlights.
+__DEVICE__ float pg_cone_sample(int row, float w, int column) {
+    float a = pg_cone_table[row+column];
+    float b = pg_cone_table[row+column+PG_CONE_WIDTH];
+    return a + (b-a)*w;
+}
+
+__DEVICE__ float pg_gamut_capacity(int gamut, float hue, float height) {
+    float r = (PG_AW/3.05f)*_powf(.01f*height, 1.0f/PG_GAMMA);
+    // Concentrate rows where the opened cone response changes branch.
+    float d = r/(r+200.0f)-.5f, offset = _fabs(d);
+    float distance = _fminf(96.0f*offset, _fminf(4.0f+32.0f*offset, 8.0f+16.0f*offset));
+    float y = d < 0.0f ? 16.0f-distance : 16.0f+distance;
+    int j = (int)_fminf(y, (float)(PG_CONE_ROWS-2));
+    int row = (gamut*PG_CONE_ROWS+j)*PG_CONE_WIDTH;
+    float w = y-j;
+    float red = pg_cone_sample(row, w, 0);
+    float green = pg_cone_sample(row, w, 1);
+    float blue = pg_cone_sample(row, w, 2);
+    if (hue < red) hue += 360.0f;
+    int sector = (hue >= green) + (hue >= blue);
+    float a = sector == 0 ? red : (sector == 1 ? green : blue);
+    float b = sector == 0 ? green : (sector == 1 ? blue : red+360.0f);
+    float x = PG_CONE_SECTOR*(hue-a)/(b-a);
+    int i = (int)_fminf(x, (float)(PG_CONE_SECTOR-1));
+    int index = sector*PG_CONE_SECTOR+i;
+    float left = pg_cone_sample(row, w, 3+index);
+    float right = pg_cone_sample(row, w, 3+(index+1)%(3*PG_CONE_SECTOR));
+    return r/(left + (right-left)*(x-i));
+}

@@ -1,6 +1,6 @@
 # Active scene display transform
 
-The Blender 5.3.1 picker follows the bundled configuration's sRGB, Display P3,
+The picker follows Blender's bundled sRGB, Display P3,
 Rec.1886, Rec.2020, Rec.2100-PQ and Rec.2100-HLG devices and the views
 available under each. Both Automatic and Off display emulation use the active
 scene view, look, exposure and gamma. ACEScg and Linear Rec.709 are supported
@@ -9,13 +9,14 @@ remain outside the picker's display contract.
 
 ## 3D Viewport
 
-The slice contains scene-linear ACEScg values. The preview uses OCIO to convert
-those values to the selected display. Automatic emulation then converts from
+The five picking modes constrain the scene-linear RGB cube available for
+selection. They share the same preview pipeline. The slice contains
+scene-linear ACEScg values, which OCIO processes through the active Blender
+view, such as Standard, AgX, or ACES 2.0. Automatic emulation then converts from
 the simulated display to Blender's window encoding. The GPU shader compensates
 for Blender's gamma-2.2 overlay merge. Its 8-bit sRGBA attachment bounds the
 visible range, including on HDR windows. Brush confirmation uses the scene
-value at the selected coordinate. The Rec.2020/P3 authoring gamut control
-determines which coordinates are selectable.
+value at the selected coordinate, before the view and display transforms.
 [Blender 5.3.1 viewport attachments](https://github.com/blender/blender/blob/v5.3.1/source/blender/gpu/intern/gpu_viewport.cc#L141-L150)
 
 ## Native preview
@@ -23,10 +24,12 @@ determines which coordinates are selectable.
 Choose **Open Native Preview** in the HDR Color sidebar. The separate Image
 Editor follows the current slice and selection while picking stays in the
 painting viewport. Its private float EXR uses **View as Render**, so Blender
-applies the display transform and window emulation itself. The preview status
-uses the capability of that window. An SDR window can show Blender's SDR
-presentation of an HDR view. The temporary image and file are released on
-close, save, file load, undo or extension disable.
+applies the display transform and window emulation itself. For HDR output,
+select an HDR display device such as Rec.2100-PQ or Rec.2100-HLG and an HDR view
+available for that device. The OS, display, and Blender backend must support
+HDR for the preview window. Check for **Native HDR preview** in the sidebar.
+An SDR window shows Blender's SDR presentation of an HDR view. The temporary
+image and file are released on close, save, file load, undo or extension disable.
 [Blender Image Editor view selection](https://github.com/blender/blender/blob/v5.3.1/source/blender/draw/intern/draw_color_management.cc#L65-L81)
 
 ## Acceptance

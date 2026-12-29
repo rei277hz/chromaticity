@@ -1,0 +1,15 @@
+typedef struct {
+    int mode;
+    float exposure, sourceX, sourceY;
+    float redBalance, blueBalance, redSpread, blueSpread, redHeading, blueHeading;
+    float3 sourceEV;
+    float contrastMid, contrastShadow, PG_WHITE_FIELD lift;
+    float3 tint[5];
+    float contrastSat, saturationEV, shadowSat, highlightSat;
+    PGAnchor anchors[6];
+    float protection;
+    PGShoulder shoulder;
+    float density;
+    int clipNegative;
+} PGSettings;
+

@@ -7,7 +7,43 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## A02_1000 in Blender 5.2.6
+## PG 0.1 in Blender 5.2.6
+
+| Native graph | Nodes | Pixel operations | CPU weight | GPU weight |
+| --- | ---: | ---: | ---: | ---: |
+| Compositor | 811 | 972 | 1,957 | 1,511 |
+| Shader | 839 | 1,007 | 1,999 | 1,567 |
+
+Direct regional gain in raw saturation removes 55 nodes in each editor
+and 61 scalar operations per pixel. The previous complete graphs with
+[Relative Chroma](../kernel/OUTPUT.md) used 866 Compositor and 894 Shader
+nodes. Output and validity still account for 358 Compositor nodes and
+355 Shader nodes. Grade Stack uses the same
+Output stage after LUT interpolation. Its complete graph has 605 nodes
+in the Compositor and 568 in the Shader Editor.
+
+Output evaluates capacity at the original and final lightness. Each
+evaluation reads two primary-angle rows and one packed cell. This takes
+six pixel-dependent texture lookups, down from 24. Output uses 456 scalar
+operations per pixel, with CPU weight 887 and GPU weight 687, in either
+editor. These figures estimate work before backend optimization.
+
+In the installed PG 0.1 run (`grade_tree_benchmark.run_id=pg01-raw-saturation`),
+the 12 controls each received five edits in each editor. The ranges
+span the per-control medians, excluding scheduler waits, viewport
+rendering and Gizmo plot delivery.
+
+| Graph | Preparation | Edit through publication |
+| --- | ---: | ---: |
+| Compositor | 2.095–2.445 ms | 14.738–16.003 ms |
+| Shader | 1.895–2.195 ms | 15.118–16.359 ms |
+
+Publication used most of that time. Each edit wrote one 8,192-byte
+parameter bank. All edits reused the 54,384-byte capacity image without
+writing to it. The historical run used six controls, so the two timing
+ranges describe different workloads.
+
+## Historical comparison in Blender 5.2.6
 
 The reference is revision `867be55facef`. Both revisions used the same
 [operation counter](../../tools/generate_node_templates.py) on the generated
@@ -17,19 +53,19 @@ counter to a separate checkout and kept the original graph unchanged.
 | Graph | Nodes | Per-pixel scalar operations | CPU estimate | GPU estimate |
 | --- | ---: | ---: | ---: | ---: |
 | Compositor reference | 779 | 758 | 1,641 | 1,211 |
-| Compositor A02_1000 | 537 | 610 | 1,206 | 942 |
+| Compositor previous model | 537 | 610 | 1,206 | 942 |
 | Reduction | 31.1% | 19.5% | 26.5% | 22.2% |
 | Shader reference | 834 | 768 | 1,653 | 1,227 |
-| Shader A02_1000 | 568 | 645 | 1,248 | 998 |
+| Shader previous model | 568 | 645 | 1,248 | 998 |
 | Reduction | 31.9% | 16.0% | 24.5% | 18.7% |
 
-The package test requires every count to stay below the corresponding
-reference. Halving both costs would require at most 389 nodes and 379
+The earlier package test required every count to stay below the corresponding
+reference. Halving both costs would have required at most 389 nodes and 379
 scalar operations for Compositor, or 417 nodes and 384 operations for
 Shader. Linear, chart decoding and Output together use 297 operations
 in each graph, leaving 82 or 87 for all other stages under that target.
 
-### Work by stage
+### Historical work by stage
 
 | Stage | Compositor nodes | Compositor operations | Shader nodes | Shader operations |
 | --- | ---: | ---: | ---: | ---: |
@@ -44,20 +80,20 @@ in each graph, leaving 82 or 87 for all other stages under that target.
 | Output and validity | 73 | 95 | 73 | 95 |
 | Bank binding, endpoints and alpha | 8 | 0 | 3 | 0 |
 
-Warp and Tone share one rescaling along the final ray because Warp
-preserves the magnitude that Tone reads. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
+The previous model shared one rescaling between Warp and Tone because Warp
+preserved the magnitude that Tone read. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
 establishes this equivalence in `fused_matches_stages`. The direction after Toning
-stays fixed through Saturation, Compression and Exposure. The graph
-reuses this direction and its eccentricity through decode. Output
-chooses the positive or negative shoulder width in each channel and
-evaluates one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
+stayed fixed through Saturation, Compression and Exposure. The previous graph
+reused this direction and its eccentricity through decode. Its Output stage
+chose the positive or negative shoulder width in each channel and
+evaluated one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
 still use two 8 KiB images and nearest reads of exact segment data.
 The old parameter layout assigned 285 texels, including 257 samples
-for Tone. A02_1000 assigns 73 texels in total. Four exact Tone segments
+for Tone. The previous model assigned 73 texels in total. Four exact Tone segments
 take eight texels for endpoints and coefficients. Preparation computes
 these values directly from the controls, with no per-color grid sweep.
 
-### Counting method
+## Counting method
 
 ```sh
 buck2 build --remote-only --show-output '//products/perceptual-grade-blender:node_templates[report]'
@@ -88,7 +124,7 @@ These estimates precede compiler optimization. Throughput depends on
 the backend, texture cache behavior and hardware. Measure playback
 and render time independently.
 
-## Installed preparation times
+## Historical installed preparation times
 
 In the [Blender 5.2.6 benchmark](grade-tree-baseline.json), each of six
 controls was edited five times per tree. The ranges below span the six
@@ -126,7 +162,9 @@ so a timing speedup cannot be inferred from the two runs.
 
 The report checks each complete Grade tree against a strict limit of
 1,000 nodes and each mutable bank against a strict limit of 10 MiB.
-These two limits are diagnostic. CI enforces the stricter reference counts above.
+CI enforces the node limit and checks the open graph and Output
+separately. The Output budgets use the measured values above. The bank
+size limit is diagnostic.
 Check its exact image shape, per-edit writes and reuse when reviewing a
 change to parameter storage.
 

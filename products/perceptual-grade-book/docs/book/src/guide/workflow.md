@@ -2,31 +2,38 @@
 
 ## Blender
 
-Both hosts use the same A02_1000 grade. In Blender, start in **Linear**
+Both hosts use the same PG 0.1 model. In Blender, start in **Linear**
 with exposure and white balance. Use **Warp** to rotate a hue or adjust
 its density. **Tone** sets the brightness curve and **Black Level** lifts
 the deepest shadows. Use **Toning** to tint five lightness regions.
 
 Adjust **Appearance** while watching skin, neutrals and saturated objects.
 The **Exposure** sliders in Warp use the resulting hue, so revisit them
-after setting saturation and compression. A Grade or Stack node applies
-its own **Output** once, at the end. Disable the limiter to retain negative
-RGB values. A Grade affects the whole image, so check the source color
-profile and correct any local lighting problems separately.
+after setting saturation. A Grade or Stack node applies its own **Output**
+once, at the end. Leave Compression Strength at zero and Clip Negative off
+to keep the open result.
+
+The circular arrow in the Gizmo header resets the current page in one undo
+step. Linear owns Exposure, even when adjusted on the Tone page. Warp also
+resets Toning. Tone includes Black Level and Appearance. Output resets the
+three compression sliders and Clip Negative.
 
 ## DaVinci Resolve
 
 Use one **Perceptual Grade** DCTL. Start with **Open Forward**. At reset it
 passes signed XYZ through unchanged. Adjust Linear, hue and density, then
-Tone and Black Level. Use Toning to tint five lightness regions and adjust
-saturation and compression. The per-hue Exposure adjustments run last in
-the open grade.
+Tone and Black Level. Use Toning to tint five lightness regions. Adjust
+global and regional saturation, then revisit exposure by hue.
 
-To undo an open grade, copy its settings to a second node and select
-**Open Inverse**. This reverses the whole grade, including Linear, when
-the settings are invertible. For a final gamut limit choose **Forward ACEScg
-AP1**, **Forward Rec.2020** or **Forward Rec.709**. These modes all return
-linear XYZ D65. Clipping can discard information that an inverse cannot recover.
+To undo an open Grade, copy its settings to a second node and choose
+**Open Inverse**. Both open modes ignore Output. The inverse requires an
+invertible Linear matrix, so keep both spreads above −100% and avoid
+aligning the two color axes.
+
+For a final compression pass, choose **Forward ACEScg AP1**,
+**Forward Rec.2020** or **Forward Rec.709** and increase **Compression
+Strength**. These modes return linear XYZ D65. Compression and clipping
+are forward-only. Keep an open copy if you need to reverse the Grade.
 
 Keep exposure, view transform, and input decoding consistent while comparing
 versions. Scene-linear values can exceed display white, so judge them through

@@ -51,8 +51,8 @@ The common safety rules are:
 * The consumer executes effects in order and reports success or failure. Policy
   code never performs a best-effort side effect in an exception handler.
 
-The `.inv` files in `src/requirements/` and beside feature policy packages
-describe these transition contracts and examples. The verifier checks the
+The `proofs/*_proof.py` modules describe these transition contracts and
+examples. Invariant parses each module as restricted Python and checks the
 declared properties against the Python source under their stated assumptions.
 It does not prove Blender's native observations, image validity, thread
 affinity, worker implementation, or collection bookkeeping. The runtime tests
@@ -98,7 +98,7 @@ and float32 representations. Each gap must be at least 0.0001 degrees.
 A midpoint lies between 5% and 95% of its destination interval, and all
 primary and midpoint density gains are positive. These constraints let
 the inverse locate a unique half-sector, recover the source hue and undo
-the density gain. Warp Exposure runs after compression. Its common
+the density gain. Warp Exposure runs after global saturation. Its common
 positive gain preserves the ratio used by Neutral Protection.
 
 ![Blender Warp authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
@@ -123,19 +123,35 @@ when a newer request exists, authorizes the newest successor.
 
 Progressive Stack preparation can publish an intermediate LUT while its worker
 continues toward the final resolution. Direct Grade preparation produces one
-full result. In both lanes, only the running job's final receipt frees the
-physical slot, even after the caller withdraws demand.
+full result. `src/policy/host_preparation.py` governs the physical Stack writer.
+Preview delivery and cancellation keep the writer occupied. If closing the
+writer fails, the runtime can deliver the failure while it retries retirement.
+The slot remains blocked until close succeeds or the backend confirms shutdown.
 
 The owning runtime also fences source lifetimes. `runtime/preparation.py`
 coordinates the asynchronous Grade preparer and the main-thread-polled Stack
 helper. The Grade preparer owns its worker pool. Withdrawing demand leaves the
 physical slot occupied until the Grade work or Stack helper retires.
+When a serial worker reaches a withdrawn request, it reports withdrawal.
+If demand changes from A to B and back to A before that receipt arrives,
+the coordinator starts A again after the old attempt retires.
+
+The coordinator and host use the same replacement rule for staged receipts.
+A late preview cannot overwrite a full result waiting for the same input.
+Collection excludes removed readers and suppresses previews where only a
+full result is allowed. Starting the next scheduled request waits for the
+prior receipt and for frame reconciliation. A current reader can withdraw
+redundant work. Frame evaluation also fences publication itself.
 
 If the coordinator itself fails, it keeps the original exception and discards
 undelivered preparations. Later requests and render waits report that cause.
-The main-thread timer waits for publication admission, clears pending
-installations, and delivers the error output once. Active helper work remains
-owned and polled until retirement.
+The scheduler and the legacy timer both use `src/policy/preparation_failure.py`.
+Once the publication gate admits a pass, the host withdraws queued work,
+clears pending installations and installs error output on readable nodes.
+Acknowledgement requires a complete scan and verified fallback groups for
+every reader in the same lifecycle generation. A new unprotected reader
+requires another pass. The failed coordinator stays unavailable for ordinary
+requests. Active helper work remains owned and polled until retirement.
 
 Each physical job records the playback session that requested it, or `None`
 for ordinary requests. The job's preview and final receipts carry the
@@ -149,8 +165,8 @@ moved on.
 
 <a id="grade-policy.preparation-join"></a>
 
-A worker prepares the complete six-stage Grade from one frozen settings
-snapshot, including the full Tone table. After that worker returns, a second
+A worker prepares the complete open Grade from one frozen settings
+snapshot, including the Tone spline coefficients. After that worker returns, a second
 executor call packs the prepared parameters into an immutable RGBA32F image.
 Only then can the runtime deliver the Grade for publication.
 
@@ -203,6 +219,20 @@ visible and retry with bounded backoff. Saving never serializes executor
 queues. Load recovery discards plot demand and reconstructs consistency from
 authoritative settings, receipts, and Bake provenance before accepting new
 plots.
+
+The application lifecycle uses `src/policy/application.py` to order partial
+registration, rollback, shutdown, and timer retry. Grade observers, critical
+render admission, scheduler dispatch, and receipt collection are separately
+serviced so one observer failure cannot suppress unrelated authorized work.
+`src/policy/compositor_probe.py` owns the timing probe's configuration,
+playback, evaluation draining, restoration, and wrapper lease release. The
+Blender adapter reports each native receipt to that same policy. During
+measurement, frame reconciliation preserves the connected or isolated
+inputs only while the leased topology, image and selected branch match.
+A failed restoration remains pending. A confirmed file replacement lets
+the probe discard obsolete native references. Neither policy proves native
+API behavior or scheduler fairness. Runtime and installed tests check those
+boundaries.
 
 The scalar policy proof is paired with scheduler selection, coalescing,
 startup and recovery admission, synchronous render dispatch, and source-scoped
@@ -287,8 +317,8 @@ tree for each socket.
 
 Both standalone Grade templates apply [Output](../theory/hk-guard.md)
 in linear working RGB after decoding. Stack templates apply it after the
-open result returns from the ACEScg grid. Each consuming node owns one
-switch and seven static values. The node effect consumer binds those inputs
+open result returns from the ACEScg grid. Each consuming node owns
+Compression Strength, Knee, Density and Clip Negative. The node effect consumer binds those inputs
 and checks their values on reconciliation.
 
 The graph checks the source, chart and decoded RGB values, and the final
@@ -322,6 +352,32 @@ kernel, pending presentation may use an identity placeholder. A current error
 selects visible magenta output with alpha preserved; render preflight must not
 release a frame with this error or with merely pending/preview output.
 
+An ordinary pending or error group can replace a graph only after the
+publication gate checks for native readers. A blocked replacement is retried
+while its node record and demand still match. A later edit or lifecycle
+change prevents the old effect from overwriting newer output.
+
+Live Output changes and Stack installation share a synchronous reader
+transaction in `src/features/grade/policy/delivery.py`. The adapter checks the
+reader's ownership and graph admission before writing. It reads back the
+binding before notifying consumers and checks it again after delivery.
+An old request cannot roll back a newer owner's settings. Failed delivery
+requires rollback and visible error output while the request still owns the
+reader.
+
+Shared Grade and Stack edits use the indexed consumers for ordinary updates.
+If the index or a reader is unavailable, `reconciliation.py` retains a
+revision for the pending scan. All readers must have accepted current demand
+or verified error protection before that revision can settle. A newer edit
+invalidates the earlier scan, including when the edit arrives during refresh.
+
+The Compositor also waits for the Viewer. Each live scene and node pair
+gets a new generation on publication, reattachment or return from Bake.
+The Viewer policy checks each visible scene against the newest successful
+evaluation's start snapshot. An incomplete scan preserves existing bindings
+and keeps the node marked Updating. A failed request rolls back its own
+changes only, and the retry receives a fresh generation.
+
 ![Node output and installation policy](../assets/illustrations/grade-policy/02-node.svg)
 
 <p class="figure-caption">Presentation is derived from authoritative demand and installation facts. A stale receipt cannot replace a current result, and a preview is never render-ready.</p>
@@ -341,6 +397,19 @@ policy helper could authorize that reconciliation while the lifecycle reducer
 continues to own presentation. This is a possible organizational reduction,
 not evidence of redundant stored state. Keep reconciliation behind an effect
 consumer, including on these state-preserving transitions.
+
+### Changing Grade ownership
+
+<a id="grade-policy.conversion"></a>
+
+Converting between shared and Per-Node Grades changes which object owns
+settings and animation. The conversion policy checks the staged settings,
+kernel, Output, connections and animation before migration and again before
+source removal. Once removal has been authorized, confirmed source absence
+commits the replacement even if its native deletion callback raised.
+If the source survives, restoration must be verified before backup release.
+Uncertain removal or failed restoration blocks the affected output and
+preserves recovery data.
 
 ## Helper process lifecycle
 
@@ -364,6 +433,11 @@ remains occupied. A final result or cancellation retires that slot and can
 dispatch the next queued job. A cancel request keeps the slot occupied until a
 matching final receipt or physical exit. Timeout events carry the deadline
 stage and have an effect only when that stage matches the current phase.
+
+The adapter enumerates queued jobs in order. The policy keeps the first live
+candidate other than the finishing owner. Before sending a command, dispatch
+checks that the job is still queued, owns the slot and belongs to the probing
+or ready phase.
 
 ![Helper process lifecycle](../assets/illustrations/grade-policy/03-helper.svg)
 
@@ -401,11 +475,9 @@ only `closed` has the absorbing-state border.
 
 One selector switches each native Grade kernel between two parameter banks.
 Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
-The first 257 texels hold the Tone residual's value, slope, and curvature at
-the endpoints of its 256 lookup cells.
-The remaining used texels hold conversion matrices, Tone anchors and scalars,
-stage flags, the six Warp anchors and Neutral Protection, the four
-five Toning targets, and the Appearance controls. Output edits leave both banks untouched.
+The image stores conversion matrices, Tone anchors and spline coefficients,
+stage flags, Warp anchors and interpolation coefficients, Neutral Protection,
+five Toning targets and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
 Before selection, the consumer checks the parameter schema, the
@@ -418,7 +490,8 @@ images before reporting a clean staging result.
 
 The consumer reads the selector back before delivery. Delivery invalidates
 the selected image, records the bound generation, and dispatches installation
-results to the affected nodes. It then requests compositor recalculation for
+results to the affected nodes. It verifies the actual installation and
+signature on each current reader, including a preview. It then requests compositor recalculation for
 each consuming scene, including nested Grade users, by assigning the scene's
 current `compositing_node_group` through its RNA setter.
 
@@ -432,12 +505,16 @@ current `compositing_node_group` through its RNA setter.
 
 The reducer derives the candidate as `1 - active_bank` from a valid active
 index. An invalid active image enters `repair_gate` and requests failure-output
-closure. A confirmed closure enters `stage` with the repair effect, which
+closure. The host checks for a complete set of affected readers and reads
+back each visible error group before repair. A confirmed closure enters
+`stage` with the repair effect, which
 rebuilds both banks. Ordinary staging enters the same phase and updates the
 inactive bank.
 
 A failed stage or unclean pack requests failure output. A selector readback or
 delivery failure first attempts to restore the old selector and graph bindings.
+If the original readers or lifecycle no longer authorize the transaction,
+the policy stops it before it can overwrite a successor.
 The reducer authorizes one retry at each closure phase. A second failed
 closure reports `indeterminate`. Confirmed final closure reports
 `failed_closed`, and successful delivery reports `committed`. All three
@@ -465,18 +542,28 @@ source observations, and output selection. It retries deferred selector
 changes under the graph gate, including changes on nodes without a receipt.
 
 `src/features/bake/policy/bake.py` stores the request phase and optional request signature.
-The signature is present from acceptance through the active request and absent
-in `idle` and `terminal`. Terminal effects carry errors for the manager to
+The signature correlates the accepted request until retirement or withdrawal.
+Restoration and containment retain the transaction's recovery data independently
+of that signature. Terminal effects carry errors for the manager to
 report. A successful request follows
-`idle -> queued -> running -> ready -> publishing -> activating -> terminal`.
+`idle -> queued -> checking -> freezing -> frozen -> running -> ready -> publishing -> activating -> terminal`.
 `cancelling` is entered when a running helper must be withdrawn. A request is
 accepted only with a non-empty signature, a free queue slot, and no other
 request for that node. `can_enqueue()` is a stateless predicate over queue
 capacity and per-node ownership. Queued, running, and deferred-publication
-requests together are bounded at eight. The manager snapshots the route and
-scene at click time, then dispatches requests through one serialized helper
-lane. Each request has a unique artifact directory and uses the fixed filename
-`bake.exr` within it.
+requests together are bounded at eight. At click time the manager accepts
+the route and source revision. Preparation requests consistency, and a later
+turn verifies the live graph under admission immediately before freezing the
+scene. That verification checks full-quality kernels, the actual output
+selectors, ordinary output outside inspection, and the current input sources.
+The adapter checks the observations again after freezing. Only a matching
+snapshot can reach `frozen`, and the helper starts after a final signature check.
+Cooperative pause retains an eligible frozen snapshot until the old helper
+retires. Each request has a unique artifact directory containing `bake.exr`.
+
+The manager alternates regular work and publication or recovery when both
+need service. A later request can pass a blocked one only when their
+destinations and inputs are known to be independent.
 
 The manager associates later policy events with their accepted request. Node
 deletion withdraws the accepted request by its saved identity, so retirement
@@ -518,7 +605,7 @@ input receipt.
 
 ![Bake request workflow](../assets/illustrations/grade-policy/09-bake-sequence.svg)
 
-<p class="figure-caption">The helper writes bake.exr in the request's private artifact directory. A changed graph/settings digest or dependency generation before publication discards the artifact. The gate commits a managed float Image, activates the requesting node, and synchronizes shared readers. A publication or activation error restores the ImageSnapshot. Load and undo restore the selection and receipt and rebaseline transient source generations.</p>
+<p class="figure-caption">The helper writes bake.exr in the request's private artifact directory. A changed graph/settings digest or dependency generation before publication discards the artifact. The gate commits a managed float Image, activates the requesting node, and synchronizes shared readers. A publication or activation error triggers restoration or containment. Load and undo restore the selection and receipt and rebaseline transient source generations.</p>
 
 ### Route selection and source constraints
 
@@ -564,10 +651,9 @@ receipt codec. Blender evaluates mesh attributes, vertex weights, and custom
 normals from the saved mesh. Their values are not scanned for a digest.
 Observing these facts reads no source Image pixels or
 packed/external Image bytes. Source and bake payloads are never hashed; small
-graph/settings and metadata digests are allowed. At request acceptance, each
-unique source Image is copied once into
-the click-time snapshot so the helper evaluates a stable request; the `.blend`,
-`.npy`, and `.exr` payloads are not hashed.
+graph/settings and metadata digests are allowed. During the admitted freeze,
+the adapter copies each unique source Image once so the helper evaluates a
+stable snapshot. The `.blend`, `.npy`, and `.exr` payloads are not hashed.
 
 The helper returns the request signature with its pixels. For an output that
 uses the scene canvas, this signature includes the expected pixel dimensions
@@ -598,13 +684,13 @@ Output selection separately fails closed for an invalid Image or failed live
 Grade.
 
 Dependency notifications advance generations for changed Images, Mesh geometry,
-and Object transforms. When Blender supplies update flags, an Object notification
-with geometry or shading set but no transform update is ignored: Blender also
-emits those flags for material changes, node changes, and derived selector
-reconciliation. Mesh data has its own generation, while Object transforms,
-material slots, modifiers, and other relevant metadata are observed separately.
-Mesh shading-only notifications are also ignored. Recovery and synchronization
-of the managed graph can emit these notifications.
+Object transforms and changes to evaluated geometry. Bake and Gizmo share
+the Object classifier. Plain meshes report their own geometry changes.
+Objects with modifiers or shape keys can change evaluated geometry even when
+their base mesh is unchanged. Shading-only notifications can come from
+selector reconciliation and leave the input intact. An incomplete update
+batch invalidates all tracked Bake sources, including pending work. A
+replacement ID behind the same route also invalidates the source receipt.
 
 After file load or undo, transient per-ID generations are rebaselined against
 the cheap persisted metadata. A matching receipt with no recorded source update
@@ -676,16 +762,23 @@ packing, metadata, activation, or signature admission restores that snapshot
 and synchronizes all readers. A successful rollback returns the initiating node
 to live output with a visible bake error. Failed restoration invalidates the
 managed Image and closes affected readers with visible failure output.
+Rollback requires the same lifecycle generation, operation and complete set
+of readers. Metadata and selection readback must agree before restoration
+can succeed. After a failed restoration the manager retries containment
+without replaying old pixels. Each attempt checks the invalid schema and
+confirms protection through a fresh reader inventory.
 
 ## Resource adoption and retirement
 
 <a id="grade-policy.resources"></a>
 
-`src/policy/resources.py` contains two related decisions. `may_adopt()` is a
-predicate over owner, node, space, completeness, image validity, and image
-agreement. `features/grade/resources.py`
-uses it at the boundary where a persisted host resource is considered the
-installed resource.
+`src/policy/resources.py` checks ownership, working space, completeness
+and image validity before adopting a resource. All Shader and Compositor
+readers of the same Grade must agree on the two bank identities, selected
+bank and generation. For a direct Grade, `kernel_status()` checks the graph
+signature and both the kernel and active image preparation receipts against
+the same settings snapshot. A validated older graph can supply an updating
+preview during undo. A matching graph with a mismatched bank is rejected.
 
 Local Grade ownership uses the containing datablock and a UUID stored on the
 node. Renaming a node preserves its ownership, and copying a node gives the copy
@@ -698,7 +791,10 @@ The lifecycle coordinator attempts gesture restoration, subscription cleanup,
 Bake withdrawal, and cache invalidation before Blender replaces IDs on load,
 undo, or redo. A failed gesture restoration still allows the remaining steps
 to run. Reconciliation releases the pinned resources and repairs installed
-output after Blender finishes replacing the data.
+output after Blender finishes replacing the data. `src/policy/lifecycle.py`
+tracks the generation of each replacement and ignores receipts from an older
+generation. Recovery needs a complete inventory and a fresh check that
+published outputs are current before it can reopen ordinary work.
 
 The reducer sequences disposal, retention, and retirement. Disposal fences subscriptions,
 then detaches the node's Grade and kernel references. Retirement observes the
@@ -813,8 +909,32 @@ final value; observation then authorizes participant completion. Activation
 begins a node gesture unless another active participant already owns it, in which
 case it requests a refresh. An armed gesture that finishes without activating
 refreshes a changed target. Only the final active participant releases a node.
-Native gestures do not authorize a manual undo checkpoint;
-manual undo is allowed only for an adapter-owned changed gesture.
+Manual undo requires a confirmed, changed, adapter-owned gesture. Auto Key
+also requires confirmation and a live target.
+
+Cancellation belongs to the gesture token. A new press cannot confirm a
+cancelled Warp edit while Blender's finish callback is outstanding. The
+adapter retains the original fields through a failed restoration and retries
+on the observer timer. Readback and reader notification must succeed before
+release. A removed owner or a replacement frame ends the obligation without
+writing old values into the new scene state.
+
+Deferred handoff and finish observations are obligations retained by the
+gesture record. A single stable timer services them, and the persistent window
+observer remains a recovery path if timer installation fails. A matching
+observer token must consume a handoff. Repeated callback registration does not
+grow the host timer registry. If the window list is unreadable, the observer
+retains missing windows until a complete scan can confirm their removal.
+
+Auto Key stores field-level authored receipts from the active gesture, along
+with its press frame and animation binding. It excludes frame-evaluation and
+sync writes. If the playhead moved after a confirmed authored edit, the
+recorded value is inserted into the original bound channel only when that
+channel is uniquely identifiable and safe to edit. Ambiguous ownership reports
+the existing visible animation error. The pre-evaluation callback may restore
+an active Gizmo edit while the original values are still live. Once a new
+frame evaluates, even returning to the same frame number cannot authorize a
+delayed cancellation to restore the original fields.
 
 ![Gesture participation in the runtime coordinator](../assets/illustrations/grade-policy/07b-gesture-participants.svg)
 
@@ -836,13 +956,23 @@ match a publication to that ticket and lease.
 
 The main-thread consumer resolves the requested scene, sets its requested
 frame and subframe, reconciles the affected Grade nodes, and waits for their
-preparations. It validates the exact Grade signature and current outputs, then
+preparations. Affected Only inspection temporarily selects the live branch
+without changing Use Bake. The host restores normal output under the graph
+writer and verifies the inspection control, actual Image and selectors,
+including both Color and Alpha in a Shader wrapper. Every frame requires
+fresh graph validation because a handler can modify a native selector
+without changing Grade settings. The consumer validates the exact Grade signature and current outputs, then
 reads the live Blender scene and time again before publishing. Publication
 rechecks that this remains the sole native evaluation and that no other host
 reader is active. Only a receipt for the active ticket with matching scene,
 time, and Grade signature releases the render. Any mismatch or failure
 enters `failed` with an error. The consumer attempts to install visible
-failure output before delivering the failed ticket. When a render lease
+failure output before delivering the failed ticket. This needs fresh
+exclusive access for the same parked ticket. Render and lifecycle repair
+both rescan the live readers and verify their error groups. An incomplete
+scan or a silent write failure permits one immediate retry. A failure to
+establish protection is reported and cannot release a successful frame.
+When a render lease
 ends, the gate invalidates and wakes any ticket bound to that lease.
 
 The foreground timer services render preflight before collecting compositor
@@ -867,6 +997,13 @@ native jobs from start to matching finish and protect image writes while
 those jobs run. Render preflight admits an exclusive main-thread scope for
 its own render lease when other activity permits it.
 
+Ordinary publication reserves the writer and repeats native inspection
+before entry. A nested graph write also checks for readers, including any
+evaluation that began after the outer writer entered. The publication policy
+defers on unreadable native activity or a change of epoch during inspection.
+Releasing resources after a lifecycle reset requires the same quiescent
+epoch and no pending ticket.
+
 ## Live Grade scopes
 
 <a id="grade-policy.vectorscope"></a>
@@ -876,14 +1013,33 @@ histogram, Appearance Distribution and Output chromaticity diagram. The runtime 
 Compositor Image directly when its buffer preserves the evaluated values.
 Native captures use an isolated Compositor tree or Shader AOVs with the active
 viewport projection. Bake and the scopes share a native capture helper and
-submit independent jobs. Each feature keeps its snapshot files until its job
-retires.
+submit independent jobs. The capture ownership policy keeps each snapshot
+until the exact attempt confirms retirement. A thrown poll can report failure
+while the helper still reads the snapshot. The adapter retains the outcome,
+retries failed cancellation, and checks retirement before releasing the files
+or restarting the request.
 
 The scope tracks source identity separately from the analysis requested for
 those pixels. A Linear or Tone edit reuses matching Grade input samples. A
 frame change, viewport change, or upstream edit can require a fresh capture.
 The host scheduler selects eligible plot work by foreground editor and then
 request priority. Repeated edits replace the queued analysis for that editor.
+
+The capture ticket reserves a turn. Both direct Image reads and helper
+snapshots check the current route signature, source identities, capture
+epoch and upstream readiness during acquisition and again at handoff.
+If an Image link changes from A to B before the read and returns to A
+before the next scheduler turn, B's pixels cannot enter A's cache.
+Intentional playback pins still permit reuse of previously captured data.
+
+The invalidation policy combines all observations in a dependency update.
+An output-only change can leave input samples intact. A transform can be
+checked against a fresh route signature. Evaluated geometry changes such
+as shape-key edits can change pixel coverage while the base mesh stays
+identical. Those changes and incomplete observations invalidate captured
+pixels. Replacing an input with a same-named Blender ID retires the old
+capture and playback pin. Current or former outputs that also supply input
+pixels remain dependencies. Both Tone plots receive the same invalidation.
 
 After capture, one CPU worker applies the open Grade and node Output to the input
 pixels and re-encodes the resulting working RGB in the appearance chart. For
@@ -912,27 +1068,47 @@ edits, source changes, and playback.
 
 ## How the proofs should be read
 
-The policy requirements are executable contracts, not a model of all Blender
-behavior. For example:
+A proof describes properties of the policy under stated assumptions.
+Runtime and installed tests check the observations supplied by Blender.
 
-* `src/requirements/preparation.inv` proves latest-demand replacement and receipt
-  correlation; it does not prove executor cancellation.
-* `src/requirements/scheduler.inv` checks scalar priority comparisons,
+* `proofs/preparation_proof.py` proves latest-demand replacement and receipt
+  correlation. `proofs/host_preparation_proof.py` checks exclusive writer
+  admission and retirement. Worker tests cover executor cancellation.
+  `proofs/preparation_failure_proof.py` checks admission, retry and
+  acknowledgement of coordinator failures.
+* `proofs/lifecycle_proof.py` checks generation fencing, complete inventory
+  admission and the conditions for reopening after recovery.
+* `proofs/application_proof.py` checks ordered shutdown and retry after
+  partial startup or failed retirement. `proofs/compositor_probe_proof.py`
+  checks playback, draining and restoration before probe completion.
+* `proofs/scheduler_proof.py` checks scalar priority comparisons,
   preemption, lifecycle admission, and bounded retry delays. Runtime tests
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
   real Grade and Stack nodes.
-* The A02 Lean proofs check real-arithmetic properties of the Linear map,
-  spline and chroma operations. Numerical parity tests exercise finite
+* The PG 0.1 Lean proofs check real-arithmetic properties of the Linear map,
+  spline, regional saturation and Output. Numerical parity tests exercise finite
   precision. The Warp certificate checks wrapped hue gaps and one full turn.
 * Runtime Grade preparation tests cover numerical preparation followed by image
   assembly, failure delivery, and cancellation that waits for worker retirement.
-* `src/features/grade/requirements/node.inv` proves current/full/error presentation decisions;
-  runtime checks and host tests must establish kernel structure, image contents,
+* `proofs/node_proof.py` proves current/full/error presentation decisions.
+  Runtime checks and host tests must establish kernel structure, image contents,
   and graph ownership.
-* `src/requirements/helper.inv` proves job and deadline-stage fencing, escalation,
-  exit ordering, and cleanup ownership; transport session/token validation and
-  queue ordering remain adapter contracts.
+* `proofs/delivery_proof.py` checks reader admission, notification and commit.
+  `proofs/reconciliation_proof.py` protects intervening edits from an earlier
+  inventory pass. `proofs/conversion_proof.py` checks conversion, recovery
+  and release of backups.
+* `proofs/resources_proof.py` checks kernel adoption and bank agreement.
+  `proofs/compositor_proof.py` checks binding generations and acknowledgement
+  of visible results. Scene discovery and native pixel checks remain adapter
+  responsibilities.
+* `proofs/publication_proof.py` checks exclusion of readers at writer entry
+  and nested graph writes. `proofs/capture_ownership_proof.py` checks that
+  release requires physical retirement of the current attempt.
+* `proofs/helper_proof.py` proves job and deadline-stage fencing, successor
+  selection, dispatch, escalation, exit ordering and cleanup ownership.
+  Transport session and token validation and queue enumeration remain adapter
+  contracts.
 * The bank and resource requirements prove fail-closed sequencing and
   eligibility predicates, including the bank's per-phase closure retry bound
   and save-packing decision. Their consumers perform native operations and
@@ -940,16 +1116,20 @@ behavior. For example:
   `retain_for_undo` observation cannot authorize removal; native undo pointer
   lifetimes, fake-user persistence, and acyclic restored graphs remain host-test
   premises.
-* `src/features/interaction/requirements/gesture.inv` proves scalar token, phase, participant, and undo
-  decisions. It does not prove the coordinator's collection bookkeeping.
-* `src/requirements/render_preflight.inv` proves scene/time correlation, exact
+* `proofs/gesture_proof.py` checks token ownership, deferred handoff,
+  cancellation, restoration, participant release, keyframing and undo.
+  Native tests check field provenance across frame evaluation, F-Curve
+  readback and recovery from timer registration failure.
+* `proofs/render_preflight_proof.py` proves scene/time correlation, exact
   publication signatures, and fail-closed mismatches. It does not prove
   Blender's live scene observations or exclusive host-scope premises.
-* `src/features/vectorscope/requirements/authority.inv` proves scalar
-  publication conditions. `scope.inv` proves per-scope freshness and active
-  capture admission. The runtime owns editor-keyed storage, establishes
+* `proofs/vectorscope_proof.py` proves scalar
+  publication conditions. `proofs/vectorscope_scope_proof.py` proves per-scope freshness and active
+  capture admission. `proofs/vectorscope_invalidation_proof.py` checks
+  dependency classification, batch precedence and cache reuse.
+  The runtime owns editor-keyed storage, establishes
   capture identity, and applies publication effects on Blender's main thread.
-* `src/features/bake/requirements/bake.inv` proves bounded queue capacity, signature admission,
+* `proofs/bake_proof.py` proves bounded queue capacity, signature admission,
   current-input checks, stale-result discard, cancellation, publication and
   activation rollback, and the derived live/baked/error output policy.
   `src/features/bake/manager.py` consumes those decisions. `src/features/bake/routes.py` and
@@ -1028,17 +1208,17 @@ The generated figure hashes, layout flags, and renderer pin are recorded in the
 The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
-* Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/preparation.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
-* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [A02 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/a02_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
+* Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/preparation_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
+* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [PG 0.1 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/pg01_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
 * The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/runtime/test_grade_preparation.py).
-* Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/requirements/node.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
-* Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/helper.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).
-* Production bank publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/bank_publication.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/requirements/bank_publication.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/bank_publication.py), called from `features/grade/host.py`.
-* Resource lifecycle: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/resources.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/resources.inv) · [consumers](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/resource_lifecycle.py), [Grade resources](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/resources.py), and [fallback acquisition](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
-* Gesture coordination: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/policy/gesture.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/requirements/gesture.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/runtime.py).
-* Render preflight: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/render_preflight.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/requirements/render_preflight.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/publication.py), resolved from `features/grade/host.py`.
-* Bake requests: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/policy/bake.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/requirements/bake.inv) · [manager](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/manager.py) · [routes](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/routes.py) · [worker](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/worker.py) · [wrapper graph](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/graph.py).
-* Live scope publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py) · [publication requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/requirements/authority.inv) · [scope requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/requirements/scope.inv) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/runtime.py).
+* Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/node_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
+* Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/helper_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).
+* Production bank publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/bank_publication.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/bank_publication_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/bank_publication.py), called from `features/grade/host.py`.
+* Resource lifecycle: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/resources.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/resources_proof.py) · [consumers](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/resource_lifecycle.py), [Grade resources](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/resources.py), and [fallback acquisition](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
+* Gesture coordination: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/policy/gesture.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/gesture_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/interaction/runtime.py).
+* Render preflight: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/render_preflight.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/render_preflight_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/publication.py), resolved from `features/grade/host.py`.
+* Bake requests: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/policy/bake.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/bake_proof.py) · [manager](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/manager.py) · [routes](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/routes.py) · [worker](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/worker.py) · [wrapper graph](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/bake/graph.py).
+* Live scope publication: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/policy/scope.py) · [publication requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/vectorscope_proof.py) · [scope requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/vectorscope_scope_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/vectorscope/runtime.py).
 
 Regenerate the diagram assets and both English reading formats from the
 repository root with the declared Buck2 targets:
@@ -1078,6 +1258,5 @@ buck2 test //products/perceptual-grade-blender/tests:vectorscope \
 ```
 
 These checks are deliberately scoped to `products/perceptual-grade-blender`.
-They complement runtime and installed-host tests; passing the `.inv` proofs
-alone is not evidence that a native image write, process operation, or gesture
-observer succeeded.
+The proofs establish the policy decisions. Runtime and installed-host tests
+exercise native image writes, process operations and gesture observers.

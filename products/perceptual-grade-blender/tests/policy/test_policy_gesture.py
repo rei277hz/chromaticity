@@ -224,6 +224,80 @@ class GesturePolicyTests(unittest.TestCase):
                             observed=(p.Target(20, "c"), p.Target(30, "a")))
         self.assertEqual([(a.kind, a.node_id) for a in actions], [("node_release", 20)])
 
+    def test_cancel_beats_replacement_press_and_late_finish_observation(self):
+        observer = self.observer()
+        targets = (p.Target(10, "before"),)
+        changed = (p.Target(10, "changed"),)
+        self.send("press", window_id=1, token=observer, frame=6.25, targets=targets)
+        token = p.current_gesture(self.state, 1)
+        self.send("activate", window_id=1, gesture_token=token)
+        self.send("finish_requested", window_id=1, token=observer, gesture_token=token)
+        # A cancellation can arrive after the one native observation was queued.
+        self.assertEqual(self.send("finish_requested", window_id=1, token=observer,
+                                   gesture_token=token, cancelled=True), ())
+        self.assertEqual(p.cancellation(self.state, 1), "deferred")
+        actions = self.send("press", window_id=1, token=observer, targets=changed, observed=changed)
+        self.assertEqual(actions, (p.Action("restore_native_warp", 1, gesture_token=token),))
+        self.assertEqual(p.current_gesture(self.state, 1), token)
+        self.assertTrue(p.active_for(self.state, 10))
+        self.assertEqual(self.send("finish_observed", window_id=1, gesture_token=token,
+                                   observed=changed), ())
+        self.assertEqual(self.send("restore_result", window_id=1, gesture_token=token,
+                                   success=True, observed=targets),
+                         (p.Action("node_release", node_id=10),))
+        self.assertIsNone(self.effects.undo_window)
+        new_token = self.press(observer=observer)
+        self.assertGreater(new_token, token)
+        for kind in ("finish_observed", "restore_result", "retry_restore"):
+            before = self.state
+            self.assertEqual(self.send(kind, window_id=1, gesture_token=token,
+                                       success=True, observed=changed), ())
+            self.assertEqual(self.state, before)
+
+    def test_failed_restore_preserves_owner_and_active_participants_until_retry(self):
+        targets = (p.Target(10, "before"),)
+        self.send("press", window_id=1, undo_owner="adapter", color_pair=True,
+                  frame=2., targets=targets)
+        token = p.current_gesture(self.state, 1)
+        self.send("activate", window_id=1, gesture_token=token)
+        other = self.press(window=2)
+        self.send("activate", window_id=2, gesture_token=other)
+        self.send("cancel_color_pair", window_id=1, gesture_token=token)
+        self.assertEqual(self.send("restore_result", window_id=1, gesture_token=token), ())
+        self.assertEqual(p.cancellation(self.state, 1), "retry")
+        for kind in ("finish", "cancel_color_pair", "edit_color_pair", "restore_result"):
+            before = self.state
+            self.assertEqual(self.send(kind, window_id=1, gesture_token=token, success=True,
+                                       color_values=(2.,), observed=(p.Target(10, "after"),)), ())
+            self.assertEqual(self.state, before)
+        self.assertEqual(self.send("finish", window_id=2, gesture_token=other, observed=targets), ())
+        self.assertTrue(p.active_for(self.state, 10))
+        self.assertEqual(self.send("retry_restore", window_id=1, gesture_token=token),
+                         (p.Action("restore_color_pair", 1, gesture_token=token),))
+        self.assertEqual(self.send("restore_result", window_id=1, gesture_token=token,
+                                   observed=targets, success=True),
+                         (p.Action("node_release", node_id=10),))
+        self.assertIsNone(self.effects.undo_window)
+        self.assertFalse(p.active_for(self.state, 10))
+
+    def test_install_replays_cancel_and_disposed_target_cannot_key(self):
+        observer = self.observer()
+        token = self.press(observer=observer)
+        self.send("handoff_due", window_id=1, token=observer, gesture_token=token)
+        candidate = p.pending_observer(self.state, 1)
+        self.send("observer_install_result", window_id=1, token=candidate,
+                  gesture_token=token, success=True, latest="finish", cancelled=True)
+        self.assertEqual(p.cancellation(self.state, 1), "deferred")
+        actions = self.send("finish_observed", window_id=1, gesture_token=token)
+        self.assertEqual(actions, (p.Action("restore_native_warp", 1, gesture_token=token),))
+        self.send("node_disposed", node_id=10)
+        self.assertEqual(self.send("restore_result", window_id=1, gesture_token=token,
+                                   owner_gone=True), ())
+        self.assertIsNone(p.current_gesture(self.state, 1))
+        self.send("press", window_id=1, frame=6.25, targets=(p.Target(10, "before"),))
+        self.assertEqual(self.send("finish", window_id=1, gesture_token=p.current_gesture(self.state, 1)),
+                         ())
+
     def test_disposal_removes_empty_windows_and_keeps_other_targets(self):
         for window, targets in ((1, (p.Target(10, "a"), p.Target(20, "b"))),
                                 (2, (p.Target(10, "a"), p.Target(30, "c"))),

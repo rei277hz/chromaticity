@@ -75,8 +75,7 @@ def check_stage_panels(nodes, tree):
                               for index in range(6)))),
         (nodes.PG_PT_toning, tuple(f"toning_{axis}_{i}" for i in range(5) for axis in "ab")),
         (nodes.PG_PT_appearance, nodes._APPEARANCE_FIELDS),
-        (nodes.PG_PT_output, ("limit_to_gamut", "cyan_threshold", "magenta_threshold",
-                              "yellow_threshold", "shared_limit")),
+        (nodes.PG_PT_output, ("clip_negative", *nodes.OUTPUT_LIMITS)),
     )
 
     def assert_settings(node, owner, enabled=True):
@@ -91,7 +90,7 @@ def check_stage_panels(nodes, tree):
             ]
             if panel == nodes.PG_PT_output:
                 expected = [
-                    (node.as_pointer(), field, field == "limit_to_gamut" or node.limit_to_gamut)
+                    (node.as_pointer(), field, True)
                     for field in fields
                 ]
                 assert nodes._working_space() in layout.labels
@@ -123,17 +122,17 @@ def check_stage_panels(nodes, tree):
         second = stack.pg_stack_entries.add()
         second.grade = other
         assert_settings(stack, grade.pg_settings)
-        assert stack.limit_to_gamut
+        assert not stack.clip_negative
         original = nodes._settings_signature_for(stack)
-        stack.shared_limit = 1.75
+        stack.compression_strength = .75
         assert nodes._settings_signature_for(stack) == original
-        assert nodes._output_settings(stack).shared_limit == 1.75
-        assert not hasattr(grade.pg_settings, "shared_limit")
-        stack.limit_to_gamut = False
+        assert nodes._output_settings(stack).compression_strength == .75
+        assert not hasattr(grade.pg_settings, "compression_strength")
+        stack.clip_negative = True
         stack.pg_active_index = 1
         assert_settings(stack, other.pg_settings)
-        assert not stack.limit_to_gamut
-        assert shared.limit_to_gamut
+        assert stack.clip_negative
+        assert not shared.clip_negative
         assert all(not hasattr(entry.settings, "output")
                    for entry in nodes._settings_for_node(stack))
         second.enabled = False

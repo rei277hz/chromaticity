@@ -1,0 +1,51 @@
+__DEVICE__ PGShoulder pg_shoulder(float strength, float knee, int path) {
+    PGShoulder result = {strength, knee, 0.0f, 0.0f, 0.0f, 0.0f, path, 0};
+    result.valid = pg_inside(strength, 0.0f, 1.0f) &&
+        pg_inside(knee, 0.0f, PG_MAX_COMPRESSION_KNEE) && (path == 0 || path == 1);
+    return result;
+}
+
+__DEVICE__ float3 pg_output_chart(float3 q, PGSettings s) {
+    float height = _fabs(q.x), chroma = pg_hypot(q.y, q.z);
+    if (chroma == 0.0f) return q;
+    float hue = 57.2957795131f*_atan2f(q.z, q.y);
+    int gamut = s.mode-2;
+    float capacity = pg_gamut_capacity(gamut, hue, height);
+    float start = s.shoulder.knee*capacity;
+    if (chroma <= start) return q;
+
+    // Keep B16's original square-root calculation. This form also covers
+    // a collapsed contour at zero lightness.
+    float excess = chroma-start;
+    float span = _sqrtf((1.0f-s.shoulder.knee)*capacity);
+    float ratio = span/(span+_sqrtf(excess));
+    float retained = ratio*ratio;
+    float flat = (1.0f-s.shoulder.strength)*chroma + s.shoulder.strength*(start + retained*excess);
+    float gain = flat/chroma;
+    if (s.density != 0.0f && capacity > 0.0f) {
+        float removed = s.shoulder.strength*excess*(1.0f-retained);
+        float moved = height;
+        if (s.shoulder.densityPath == 0) {
+            // Original Lightness uses the T17 reciprocal shadow axis.
+            float slope = .9f*s.density/_fmaxf(.45f, s.shoulder.knee);
+            float shift = -slope*removed;
+            float square = PG_DENSITY_ANCHOR*PG_DENSITY_ANCHOR;
+            float axis = height < PG_DENSITY_ANCHOR ? 2.0f*PG_DENSITY_ANCHOR-square/height : height;
+            axis += shift;
+            if (shift != 0.0f)
+                moved = axis < PG_DENSITY_ANCHOR ? square/(2.0f*PG_DENSITY_ANCHOR-axis) : axis;
+        } else {
+            // Shared Path uses a constant log-lightness slope against u/(1+u).
+            float delta = -(removed/(chroma+capacity))*(capacity/(flat+capacity));
+            moved = height*_exp2f(4.0f*s.density*delta);
+        }
+        // Preserve the new fraction of the gamut at the new lightness.
+        if (moved != height) {
+            gain *= pg_gamut_capacity(gamut, hue, moved)/capacity;
+            q.x = q.x < 0.0f ? -moved : moved;
+        }
+    }
+    q.y *= gain;
+    q.z *= gain;
+    return q;
+}

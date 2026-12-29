@@ -1,16 +1,104 @@
 # Grade Policies
 
-The product-owned `policy` package owns Grade preparation scheduling, per-node
-output decisions, helper lifecycle, generated-resource retirement, parameter
-bank publication, bake scheduling, and gesture coordination. These host-free
+The Blender product's policies govern Grade and Gizmo scheduling, physical
+worker ownership, lifecycle recovery, render admission, per-node output,
+helper lifetime, generated-resource retirement, parameter bank publication,
+Bake scheduling, and gesture coordination. These host-free
 policies use the Invariant verifier. Packaging requires source-bound evidence
 for every policy module. Proof evidence remains a separate build artifact.
+
+Follow a decision across every event, scheduled turn and receipt. The same
+production policy owns all steps needed to enforce a shared property, even
+when different callbacks supply the events. A scheduler turn only grants the
+opportunity to make progress. When a native observation must remain true
+through a write, perform both inside one admission and verify the receipt
+before releasing it. Across a yield, retain the outstanding obligation and
+its identity, then recheck the facts needed by the next operation.
+
+Application policy orders feature registration, partial startup rollback and
+shutdown. Retiring the shared capture helper precedes final feature release.
+A failed shutdown step remains owned until retry. A failed work observation
+fences ordinary scheduling while critical work remains eligible. The
+Compositor timing probe follows a separate policy through link configuration,
+playback, evaluation draining and restoration. Frame reconciliation preserves
+the probe's connected or isolated inputs only while the leased wrapper,
+image, links and selected mode still match. An actual Bake or inspection
+change takes precedence. A failed restoration retains
+the obligation to recover the original links, mode and scene state. Confirmed
+replacement of the native owner permits the probe to discard its obsolete
+references. A failed timer removal can retry without replaying graph edits.
 
 Preparation stores only optional desired and running signatures. While one
 snapshot prepares, each request replaces the newest demand. Completion retires
 the active work and immediately authorizes the latest successor. A successful
-superseded result can become a pending preview; an obsolete failure does not
-invalidate the newest demand. Absence is `None`, never an empty signature.
+superseded result can become a pending preview. An obsolete failure leaves
+the newest demand intact. Absence is `None`, never an empty signature.
+Serial workers check demand again when they reach the front of the queue.
+Withdrawal retires that attempt. If the same signature is requested again
+before its receipt arrives, the coordinator starts it again.
+
+The coordinator and host use the same policy to stage receipts. Once a
+full result is waiting, a later preview for that input cannot replace it.
+Collection rejects removed readers and previews on non-progressive lanes.
+The scheduler waits for outstanding publication and frame reconciliation
+before starting a successor. If the reader is already current, the policy
+withdraws redundant demand. Each recipient is checked again after an earlier
+reader's native callbacks. A changed state may require a fresh decision.
+A replaced receipt, a lost owner or an obsolete failure cannot override the
+current reader, even when a newer receipt has the same signature.
+
+If the coordinator itself fails, ordinary preparation stops. Both the scheduler
+and the legacy timer use the same admitted delivery pass. It withdraws queued
+preparation, clears deferred publications and installs error outputs for
+readable owners. Acknowledgement requires a complete inventory and verified
+error groups on every reader in the same lifecycle generation. An unreadable
+owner, failed write or displaced pass leaves work pending. An unprotected
+reader appearing after delivery reopens the obligation. Acknowledgement
+leaves the failed coordinator closed to work.
+
+The host preparation policy owns the physical Stack writer. The runtime
+observes demand across all subscriptions sharing the same request and
+correlates receipts by work identity. A cooperative cancellation can race
+with a successful final result. On confirmed cancellation, a still-demanded
+request can restart once the writer has retired. A failed close settles the
+logical request with an error and keeps the slot occupied until a successful
+close or confirmed backend shutdown. Retirement retries leave the scheduler
+free to deliver failures. GPU capture still requires physical retirement.
+
+Bake and Gizmo use the same capture ownership policy for each helper attempt.
+An exception from polling is a logical failure. Only a positive retirement
+observation for the same attempt releases its snapshot or permits a restart.
+The adapter retains the result until then, retries failed cancellation and
+checks retirement again after unreadable observations. Bake can still accept
+a successful result that races with a cooperative pause.
+
+Promoted consistency tasks inherit ordering from the requesting plot. The
+scheduler addresses pause effects to the actual owner. The scope adapter
+reconciles queued work when cached samples are evicted.
+
+The plot capture policy checks the active request, live route, source
+identities, capture epoch and upstream readiness on both sides of a direct
+Image read or helper snapshot. Only a matching handoff can supply samples.
+Cached slider updates and authorized playback pins retain their own reuse
+conditions.
+
+Gizmo invalidation combines dependency observations into the strongest
+required action. A route change requests a fresh signature comparison.
+Changed pixels, unverified evaluated geometry and incomplete observations
+invalidate the captured samples. Output-only updates leave input samples
+intact, unless the output is also a sampled input. Replacing a live input
+ID retires its capture and playback pin even if its name stays the same.
+The Tone histogram and Appearance Distribution receive the same
+invalidation. Reusing an analysis requires matching source, source generation,
+capture and analysis signatures.
+
+Gizmo playback begins and ends once per scene. Each editor can freeze cached
+samples or retain the exact worker producing its input. A compatible earlier
+capture can replace a queued frame after the editor releases that demand.
+Without either source, the scheduler can offer one synchronous capture turn
+at playback start, subject to its ordinary readiness checks. Losing the worker
+without usable samples releases both Tone plots. Frozen plots remain marked
+as updating. Stopping playback releases the pin and allows fresh demand.
 
 Per-node policy stores desired and last-applied kernel signatures, the current
 preparation correlation signature, applied quality, gesture state, and an
@@ -21,12 +109,26 @@ reconciliation, whether an async receipt may authorize a kernel build, and
 derives current, preview, pending, or error presentation. Blender translates
 host and runtime receipts into policy events and applies only effects the
 reducer returns. A last-good kernel remains visible as an updating preview until
-replacement;
-when none exists, pending policy allows an identity placeholder. Only an exact
+replacement. When none exists, pending policy allows an identity placeholder. Only an exact
 full-quality current installation is ready for rendering. A current failure
 selects magenta output until a new request. Reducer effects alone authorize
 preparation, reconciliation, result delivery, graph installation, and
 presentation.
+
+Live Output writes, inspection, Stack installation and Compositor adoption
+share a delivery policy. The current owner must have graph admission to change
+a binding. Adoption checks an existing graph without rewriting it. Native
+readback precedes delivery, and a second check follows notification. Only a
+verified delivery commits. Superseded work cannot restore over a successor.
+The reconciliation policy coalesces incomplete Grade or Stack reader scans.
+An intervening edit supersedes the scan revision even during refresh.
+Completion requires all readers to have accepted current demand or verified
+error protection within the same lifecycle generation.
+
+Inspection temporarily selects the live branch without changing Use Bake.
+The host rechecks the current reader under the graph writer before changing
+or restoring inspection. Verification checks the actual inspection control,
+bound Image, Color selector and independent Shader Alpha selector.
 
 Native template instantiation is part of those existing graph-installation and
 bank-staging effects. The consumer appends a schema-checked bundled tree, binds
@@ -43,8 +145,10 @@ publishes its result and enters `ready` with the work slot idle. Ordinary work
 is submitted afterward. Physical process exit settles job outcomes before
 fallible cleanup, so cleanup failure cannot hide the worker
 error. An incompletely cleaned helper remains owned until an explicit close
-retry succeeds. Queue ordering, payload transfer, and joins retain their existing
-adapter contracts and are not certified by this process-lifecycle proof.
+retry succeeds. Selection keeps the first queued candidate other than the
+finishing owner. Dispatch rechecks the active identity, queued status and
+helper phase. Queue enumeration, payload transfer and joins remain adapter
+contracts.
 Protocol version 2 and the session field are shared by the host and worker.
 Every frame carries the helper owner's session UUID; the initial worker hello
 also carries the protocol version and a random token checked by the host. Work
@@ -61,20 +165,78 @@ An invalid wrapper can authorize eviction, never another native deletion. Native
 counts and host identities remain observations rather than a duplicate Python
 ownership ledger.
 
-File load, undo, and redo fence ordinary Grade work before Blender replaces
-data. The lifecycle coordinator reopens admission after it releases retained
-resources and reconciles the output registry and node presentation. A
-temporary publication conflict schedules another attempt. An unexpected
-failure authorizes visible error output and leaves recovery pending. A render
-preflight admitted by an active render lease can reconcile its scene and
-frame while the global fence is pending. A render may use banks verified
-against its settings. It reports an error if recovery needs to update banks
-also attached to nodes outside the preflight. The preflight's permission
-expires when it ends or a newer lifecycle begins.
+The resource policy also classifies installed kernels. For a direct Grade,
+the graph and preparation signatures come from one settings snapshot. The
+kernel and its selected image must both carry that preparation signature.
+Shader and Compositor readers for one owner and working space must agree
+on bank identities, selector and generation. A validated older frame may
+remain a preview during recovery. A matching graph with the wrong bank
+cannot use this exception. Only full quality can be current.
+
+Grade conversion authorizes staging, animation migration and source removal
+in order. Before migration and again before removal, the adapter checks the
+authoritative settings, full-quality kernel, Output binding, connections and
+animation targets. Confirmed source removal commits the change even if a
+native callback raised after deleting the node. If the source survives,
+rollback must verify restoration before releasing backups. Uncertain removal
+or failed restoration keeps recovery data and blocks unverified output.
+
+File load, undo and redo start a new lifecycle generation. The policy fences
+ordinary work before cleanup and rejects receipts from superseded generations.
+After invalidation and quiescent release, recovery inventories the live nodes,
+refreshes changed demand and publishes at most one source per turn. Reopening
+requires settled queues and a fresh check of ownership, authoritative Grade
+settings, full-quality graphs and Output bindings after Bake reconciliation.
+Temporary conflicts retry after 20 ms. Repair failures authorize visible error
+output and retry after 200 ms. Scoped render permits expire on exit or a new
+generation and cannot complete global recovery. A render may use banks already
+verified against its settings. It fails if updating them would affect nodes
+outside its scope.
+
+An empty scan establishes absence only when all owners were readable in the
+same lifecycle generation. Startup replaces the Grade consumer and Stack
+entry indexes together. Partial scans preserve prior ownership, keep frame
+updates queued and prevent lifecycle recovery from reopening. Readable nodes
+can still receive error output. Render admission requires complete scene
+inventories both before and after publication, even when the two signatures
+agree.
+
+Render preflight policy correlates a ticket with the exact native render
+lease, scene, frame, subframe and published Grade signature. The adapter
+observes ticket identity, queue membership and native activity under the
+gate's synchronization rules. A waiting worker can defer before admission.
+Inline render callbacks require immediate service of their own ticket. A
+live failure requests visible error output before delivery. Every frame
+requires fresh validation of native graphs and effective output bindings.
+The failed ticket must reacquire exclusive access before changing any graph.
+Render and lifecycle failures recheck the live inventory after installing
+error groups and retry once on incomplete or unverified protection. Detached or
+lifecycle-invalidated tickets cannot revoke a replacement render's output.
+The gate delivers each terminal result once. Thread wakeups, native activity
+observations and Blender graph operations are covered by runtime and installed
+tests.
+
+The publication policy reserves an ordinary writer and confirms admission
+after checking native activity again. Nested graph writes repeat reader,
+callback and native job checks. An unreadable job or a callback during the
+inspection defers the write. Only the exact parked render ticket can allow
+its own render lease during preflight. Releasing lifecycle resources after a
+reset requires an unchanged epoch and no outstanding ticket.
+Ordinary fallback writes blocked by native readers are retried only while
+the same record and node state still own the original output effect.
+
+Viewer freshness is tracked per scene and live Compositor node. A successful
+evaluation acknowledges only the generations in its start snapshot. Every
+visible scene must match. Incomplete membership or visibility observations
+retain bindings and keep the presentation pending. Reattachment and a retry
+after a failed evaluation request allocate new generations. Rollback is
+conditional on the binding still belonging to the failed transaction.
 
 Parameter publication stages and packs the inactive bank before selecting it.
-A damaged active bank requires a confirmed error output before repair. Delivery
-requires a successful selector readback. A selection or delivery failure attempts
+A damaged active bank requires verified error groups on all affected readers
+before repair. Delivery checks the selector and the installed signatures on
+every current reader, including previews. Losing publication authority stops
+the transaction without rolling back a replacement. A selection or delivery failure attempts
 selector restoration, checks the Blender readback, and fails closed for the
 source's current users. During file save, the bank policy authorizes packing
 dirty generated parameter images. The save handler verifies that Blender
@@ -87,14 +249,36 @@ request signature remains in policy state, while later policy events are scoped
 to that request by the manager. The execution runtime correlates receipts by
 session and job ID. The manager validates the result signature before reporting
 completion. Each request writes `bake.exr` in a unique artifact directory.
+Preparing the kernels schedules an inspection. Under the publication gate
+the manager rechecks the route, input identities and effective full-quality
+output before freezing the scene. It repeats the checks after freezing and
+compares demand again before helper dispatch. Only verified snapshots can
+survive a cooperative pause. Recovery and ordinary work take alternating
+turns. A later request can pass a blocked one only with confirmed independence.
 Publication and activation recheck the current source signature and freshness
-observations, including dependency generations. A deferred publication retains
+observations, including dependency generations. Incomplete update batches
+invalidate all tracked sources. A new ID behind an unchanged route also
+invalidates its receipt. A deferred publication retains
 its finished artifact until admission is available, while an edit
 discards it. The runtime serializes helper work and keeps snapshot files alive
 until physical cancellation completes. Publication, activation, and rollback
 share one gate admission. Runtime and installed tests cover the host
 transactions and native pixel evaluation. The proof covers the policy's scalar
 authorizations.
+
+Publication and restoration write the Image validity marker only after the
+packed pixels and metadata pass their checks. Rollback restores the previous
+dependency baseline and preserves invalidations received during the attempt.
+It requires the same operation, generation and complete reader set. The
+adapter verifies metadata and selections after writing. Failed restoration
+withdraws permission to replay the snapshot. Containment rechecks the
+invalid schema and reader inventory before retirement.
+A failed transaction can retire after confirmed restoration. If restoration
+fails, retirement requires an invalid Image, a complete reader inventory and
+verified error output for every reader. Incomplete containment keeps the
+request and fences the affected output. Each retry obtains fresh admission
+and repeats only containment. Replacement of Blender IDs discards recovery
+work tied to the old IDs.
 
 Use Bake selects the bound managed Image while it is valid and the live Grade
 has no error. Each node keeps its own input receipt when returning to live
@@ -113,6 +297,28 @@ from participating gestures; only the final participant releases a node. Native
 gestures never authorize manual undo checkpoints. Reset preserves monotonically
 allocated identities while invalidating previous observers and callbacks.
 
+Each press owns at most one deferred handoff or finish. A stable timer
+services a snapshot of pending observations. Registration failure leaves
+the same work available to the persistent window observer. Finish displaces
+handoff, and stale callbacks cannot complete a new gesture. Only a complete
+window inventory can authorize cancellation for a vanished window.
+
+Cancellation takes precedence over a replacement press and delayed finish.
+An edit keeps its restoration baseline and participation until readback
+confirms restoration, its owner disappears or a frame change supersedes the
+edit. Failed restoration retries from the gesture timer. Only confirmed
+changes to live targets may insert keyframes or request adapter-owned undo.
+
+Auto Key captures authored fields and their actual values, including Warp
+compensation. The press records its frame, arming state and animation binding.
+Evaluation cannot replace an authored value or add unrelated channels.
+A confirmed edit may finish on a later frame using its original value and
+frame. If live RNA has changed, direct insertion requires one unambiguous,
+editable F-Curve on the same bound Action and slot. Uncertain insertion
+reports an animation error on the node. The adapter verifies keys by reading
+back the frame and value. Gizmo cancellation may restore the original fields
+before evaluation, but loses that permission once the frame epoch advances.
+
 Collection bookkeeping is trusted runtime code, covered by ordinary tests.
 Gesture proofs check scalar decisions using observations from that code: current
 tokens, participation, deferred completion, and undo permission. They do not prove
@@ -126,18 +332,68 @@ validity, clean packing, GPU behavior, and thread affinity still require adapter
 and installed-Blender tests. These proofs do not establish those host premises
 or replace the real widget, save-dialog, and populated-Stack acceptance tests.
 
-Build and test through remote execution:
+## Working on a Grade proof
+
+Start with the module that owns the decision. For example, the
+[scheduler](src/policy/scheduler.py) decides whether a render takes priority
+over a foreground plot. Its [proof](proofs/scheduler_proof.py) names the
+claim `render_precedes_plot`. The mutation `ignore_class_order` changes the
+priority comparison and requires that claim to detect the regression.
+See the [Invariant authoring guide](../../libraries/invariant/README.md)
+for the proof syntax.
+
+From the repository root, focus on the claim or its mutation while editing.
+Use the function name for `invariant.focus`.
+
+```sh
+buck2 build --remote-only -c invariant.focus=render_precedes_plot \
+  '//products/perceptual-grade-blender:proof_scheduler[focus]'
+buck2 build --remote-only -c invariant.focus=ignore_class_order \
+  '//products/perceptual-grade-blender:proof_scheduler[focus]'
+```
+
+Run `[check]` for the scheduler's base obligations and mutation selectors.
+It skips the solver runs on mutated policies. Use `[inventory]` to find
+missing or newly declared names. Open the `inventory.txt` path printed by
+the second command.
+
+```sh
+buck2 build --remote-only '//products/perceptual-grade-blender:proof_scheduler[check]'
+buck2 build --remote-only --show-output '//products/perceptual-grade-blender:proof_scheduler[inventory]'
+```
+
+Review each difference against the intended behavior before editing
+[`proofs/inventory.bzl`](proofs/inventory.bzl). Its `scheduler` entry maps the
+runtime path `policy/scheduler.py` to the required claims, witnesses and
+mutations. The same key selects `proofs/scheduler_proof.py` and the Buck target
+`:proof_scheduler`. One runtime source can have multiple proof modules, as
+`vectorscope` and `vectorscope_scope` do for `features/vectorscope/policy/scope.py`.
+
+Build the full target to check the reviewed inventory and replay the mutation
+counterexamples. Only the full proof supplies packaging evidence. The
+[CI formatter](../../tools/ci/README.md#lint-and-local-formatting) checks
+formatting and runs Ruff on the product's Python proof modules.
+
+```sh
+buck2 run //tools/ci:format --
+buck2 build --remote-only //products/perceptual-grade-blender:proof_scheduler
+```
+
+## Product verification
+
+Run the complete policy suite and the relevant runtime tests remotely.
 
 ```sh
 buck2 build //products/perceptual-grade-blender:verify_policies --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_verification --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_preparation --remote-only
-buck2 test //products/perceptual-grade-blender/tests:policy_node --remote-only
+buck2 test //products/perceptual-grade-blender/tests:preparation_runtime //products/perceptual-grade-blender/tests:policy_render_preflight //products/perceptual-grade-blender/tests:scheduler //products/perceptual-grade-blender/tests:scheduler_render //products/perceptual-grade-blender/tests:vectorscope --remote-only
+buck2 test //products/perceptual-grade-blender/tests:policy_node //products/perceptual-grade-blender/tests:policy_conversion //products/perceptual-grade-blender/tests:policy_bake --remote-only
 buck2 test //products/perceptual-grade-blender/tests:policy_helper //products/perceptual-grade-blender/tests:policy_resources //products/perceptual-grade-blender/tests:policy_bank_publication //products/perceptual-grade-blender/tests:policy_gesture --remote-only
 ```
 
 On pushes and pull requests, [CI](../../tools/ci/README.md#product-builds-proofs-and-tests)
-checks this product's policies, A02_1000 equations and extension package.
+checks this product's policies, PG 0.1 equations and extension package.
 The selected tests include numerical comparisons with LUT-fit, GPU checks,
 installed Blender behavior and native UI acceptance. All selected targets
 belong to this product. They can build shared sources and tools as prerequisites.

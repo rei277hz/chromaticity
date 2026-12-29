@@ -1,0 +1,322 @@
+load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree")
+load(":release.bzl", "RELEASE")
+
+source_tree(
+    name = "sources",
+    srcs = {path[len("src/"):]: path for path in glob([
+        "src/*.dctlh",
+        "src/cone-locales.json",
+    ])},
+    visibility = ["PUBLIC"],
+)
+
+source_tree(
+    name = "t17_sources",
+    srcs = {p[len("src/t17/"):]: p for p in glob(["src/t17/*.dctlh", "src/t17/*-locales.json"])},
+)
+
+python_library(
+    name = "b15_spec",
+    srcs = {"b15_spec.py": "tools/b15_spec.py"},
+    base_module = "pg_dctl_tools",
+    deps = [
+        "//libraries/perceptual-grade-lut-fit:a02_spec",
+        "//libraries/perceptual-grade-lut-fit:b16_spec",
+        "//libraries/perceptual-grade-lut-fit:b22_spec",
+        "//libraries/perceptual-grade-lut-fit:b25_spec",
+        "//libraries/perceptual-grade-lut-fit:b26_spec",
+    ],
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
+)
+
+python_tool(
+    name = "generator",
+    main_module = "pg_dctl_tools.generate_dctl",
+    srcs = {"pg_dctl_tools/generate_dctl.py": "tools/generate_dctl.py"},
+    deps = [
+        ":b15_spec",
+        "//libraries/color-core:runtime",
+        "//libraries/perceptual-grade-lut-fit:a02_linear",
+        "//libraries/perceptual-grade-lut-fit:a02_spec",
+        "//libraries/perceptual-grade-lut-fit:b22_spec",
+        "//third_party:numpy",
+    ],
+)
+
+export_file(name = "study_metadata", src = "study.toml")
+
+GENERATOR_ARGS = [
+    "--source-dir",
+    "$(location :sources)",
+    "--color-source",
+    "$(location //libraries/color-dctl:linear)",
+    "--metadata",
+    "$(location :study_metadata)",
+]
+
+DCTL_FILES = {
+    "en": "Perceptual-Grade.dctl",
+    "zh_HANS": "Perceptual-Grade-zh-HANS.dctl",
+}
+
+B24_FILES = {
+    "en": "Perceptual-Grade-T17-B24.dctl",
+    "zh_HANS": "Perceptual-Grade-T17-B24-zh-HANS.dctl",
+}
+
+generate(
+    name = "a02_dctl",
+    args = GENERATOR_ARGS,
+    outputs = DCTL_FILES,
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+T17_ARGS = GENERATOR_ARGS + [
+    "--t17-dir",
+    "$(location :t17_sources)",
+    "--cone-table",
+    "$(location //libraries/perceptual-grade-lut-fit:b16-cone-table[table])",
+]
+
+[generate(
+    name = version + "_dctl",
+    args = T17_ARGS + ["--" + version],
+    outputs = DCTL_FILES,
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+) for version in ("b22", "b25")]
+
+B26_FILES = {
+    "00": {
+        "en": "Perceptual-Grade-B26-L00.dctl",
+        "zh_HANS": "Perceptual-Grade-B26-L00-zh-HANS.dctl",
+    },
+    "28": {
+        "en": "Perceptual-Grade-B26-L28-White-Contrast.dctl",
+        "zh_HANS": "Perceptual-Grade-B26-L28-White-Contrast-zh-HANS.dctl",
+    },
+}
+
+[generate(
+    name = "b26_l" + layout + "_dctl",
+    args = T17_ARGS + ["--b26-layout", layout],
+    outputs = files,
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+) for layout, files in B26_FILES.items()]
+
+source_tree(
+    name = "b26_previews",
+    srcs = {
+        path: ":b26_l" + layout + "_dctl[" + locale + "]"
+        for layout, files in B26_FILES.items()
+        for locale, path in files.items()
+    },
+    visibility = ["PUBLIC"],
+)
+
+alias(
+    name = "dctl",
+    actual = ":" + RELEASE + "_dctl",
+    visibility = ["PUBLIC"],
+)
+
+B24_ARGS = GENERATOR_ARGS + [
+    "--t17-dir", "$(location :t17_sources)",
+    "--cone-table", "$(location //libraries/perceptual-grade-lut-fit:b24-cone-table[table])",
+    "--hk-audit", "$(location //libraries/perceptual-grade-lut-fit:b24-cone-table[report])",
+]
+
+# Keep the comparison builds private to the original photographic study.
+[generate(
+    name = "b24_" + variant + "_dctl",
+    args = B24_ARGS + ["--b24", variant],
+    outputs = DCTL_FILES,
+    tool = ":generator",
+    visibility = [
+        "//libraries/perceptual-grade-lut-fit/b24_grade:",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:",
+    ],
+) for variant in ("a", "b", "c")]
+
+# C2 remains a separately named preview for the signed-blue study.
+generate(
+    name = "b24_dctl",
+    args = B24_ARGS + ["--b24", "c2", "--preview-name"],
+    outputs = B24_FILES,
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+# The original B23 score keys include the exact English Pivot DCTL digest.
+generate(
+    name = "b23_reference",
+    args = T17_ARGS + ["--b22-pivot"],
+    outputs = DCTL_FILES,
+    tool = ":generator",
+    visibility = [
+        "//libraries/perceptual-grade-lut-fit:b23-inventory",
+        "//libraries/perceptual-grade-lut-fit/b23_grade:header",
+    ],
+)
+
+generate(
+    name = "b16_dctl",
+    args = T17_ARGS + ["--b16"],
+    outputs = {
+        "en": "Perceptual-Grade-T17-Density.dctl",
+        "zh_HANS": "Perceptual-Grade-T17-Density-zh-HANS.dctl",
+    },
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "b18_dctl",
+    args = T17_ARGS + ["--b18"],
+    outputs = {
+        "en": "Perceptual-Grade-T17-B18.dctl",
+        "zh_HANS": "Perceptual-Grade-T17-B18-zh-HANS.dctl",
+    },
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "t17_dctl",
+    args = T17_ARGS,
+    outputs = {
+        "en": "Perceptual-Grade-T17-Shoulder.dctl",
+        "zh_HANS": "Perceptual-Grade-T17-Shoulder-zh-HANS.dctl",
+    },
+    tool = ":generator",
+    visibility = ["PUBLIC"],
+)
+
+generate(
+    name = "matrix_dctl",
+    args = GENERATOR_ARGS + ["--matrix-chart-variant"],
+    outputs = DCTL_FILES,
+    tool = ":generator",
+)
+
+python_tool(
+    name = "release_archiver",
+    main_module = "pg_dctl_tools.release_archive",
+    srcs = {"pg_dctl_tools/release_archive.py": "tools/release_archive.py"},
+)
+
+[generate(
+    name = archive,
+    args = [
+        "--file",
+        "LICENSE-APACHE",
+        "$(location //:license_apache)",
+        "--file",
+        "LICENSE-MIT",
+        "$(location //:license_mit)",
+    ] + [
+        arg
+        for locale, directory in [("en", "en"), ("zh_HANS", "zh-Hans")]
+        for arg in [
+            "--file",
+            directory + "/" + filenames[locale],
+            "$(location :" + target + "[" + locale + "])",
+        ]
+    ],
+    outputs = {"zip": "perceptual_grade_dctl.zip"},
+    tool = ":release_archiver",
+    visibility = ["PUBLIC"],
+) for archive, target, filenames in [
+    ("release_archive", "dctl", DCTL_FILES),
+    ("b22_archive", "b22_dctl", DCTL_FILES),
+    ("b25_archive", "b25_dctl", DCTL_FILES),
+    ("b24_archive", "b24_dctl", B24_FILES),
+]]
+
+[python_tool(
+    name = version + "_quality",
+    srcs = {"pg_dctl_tools/dctl_quality.py": "tools/dctl_quality.py"},
+    main_module = "pg_dctl_tools.dctl_quality",
+    deps = [
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:" + version + "_reference",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:" + version + "_support",
+    ],
+) for version in ("b22", "b25")]
+
+[generate(
+    name = version + "_quality_report",
+    args = ["--b25"] if version == "b25" else [],
+    outputs = {"json": "report.json", "markdown": "summary.md"},
+    tool = ":" + version + "_quality",
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
+) for version in ("b22", "b25")]
+
+alias(
+    name = "quality_report",
+    actual = ":" + RELEASE + "_quality_report",
+    visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:quality_report"],
+)
+
+python_tool(
+    name = "a02_quality",
+    srcs = {"pg_dctl_tools/dctl_quality.py": "tools/dctl_quality.py"},
+    main_module = "pg_dctl_tools.dctl_quality",
+    deps = [
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:a02_reference",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:a02_support",
+    ],
+)
+
+generate(
+    name = "a02_quality_report",
+    args = ["--a02"],
+    outputs = {"json": "report.json", "markdown": "summary.md"},
+    tool = ":a02_quality",
+    visibility = [
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:a02_quality_report",
+    ],
+)
+
+python_tool(
+    name = "gpu_benchmark",
+    main_module = "pg_dctl_tools.gpu_benchmark",
+    srcs = {
+        "pg_dctl_tools/gpu_benchmark.py": "tools/gpu_benchmark.py",
+        "pg_dctl_tools/gpu_benchmark_runner.py": "tools/gpu_benchmark_runner.py",
+    },
+    deps = [
+        ":generator_sources",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:a02_reference",
+        "//libraries/perceptual-grade-lut-fit/dctl/tests:a02_support",
+    ],
+)
+
+generate(
+    name = "gpu_benchmark_report",
+    args = [
+        "--mesa",
+        "$(location //third_party:xvfb_software_linux)",
+        "--matrix-source",
+        "$(location :matrix_dctl[en])",
+        "--run-id",
+        read_root_config("dctl_gpu_benchmark", "run_id", "default"),
+    ],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    target_compatible_with = [
+        "prelude//os:linux",
+        "prelude//cpu:x86_64",
+    ],
+    tool = ":gpu_benchmark",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "documentation",
+    src = "README.md",
+    visibility = ["PUBLIC"],
+)

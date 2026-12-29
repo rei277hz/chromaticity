@@ -2,6 +2,7 @@
 
 import addon_utils
 import asyncio
+from contextlib import closing
 import importlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -165,13 +167,13 @@ bpy.data.node_groups.remove(shared_grade)
 scene.frame_set(6)
 scene.tool_settings.use_keyframe_insert_auto = True
 window_key = 744
-shader_node.input_shadows_ev = -1
-tone_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("input_shadows_ev",))
+shader_node.input_low_midtones_ev = -1
+tone_gesture = nodes._begin_gizmo_gesture(window_key, shader_node, ("input_low_midtones_ev",))
 assert nodes._edit_gizmo_gesture(window_key, tone_gesture, shader_node, (1.75,))
-assert shader_node.input_shadows_ev == 1.75
+assert shader_node.input_low_midtones_ev == 1.75
 nodes._cancel_color_gesture(window_key, tone_gesture)
-assert shader_node.input_shadows_ev == -1
-shader_node.property_unset("input_shadows_ev")
+assert shader_node.input_low_midtones_ev == -1
+shader_node.property_unset("input_low_midtones_ev")
 gesture_token = nodes._begin_gesture(window_key, shader_node)
 assert gesture_token in nodes._gesture_keyframe_baselines
 shader_node.exposure = 1.25
@@ -207,6 +209,18 @@ pair_curves = tuple(item for item in strip.channelbag(animation_data.action_slot
                     if item.data_path in pair_paths)
 assert tuple(item.data_path for item in pair_curves) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
+# A direct adapter drag can survive a full frame round trip. Cancellation
+# must leave the newly evaluated controls alone even at the same frame number.
+gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
+assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.25, .5))
+scene.frame_set(9)
+scene.frame_set(keyframe_frame)
+shader_node.toning_a_0 = .625
+nodes._cancel_color_gesture(window_key, gesture_token)
+assert shader_node.toning_a_0 == .625
+assert nodes._gesture_token(window_key) is None
+shader_node.toning_a_0 = .75
+shader_node.property_unset("toning_b_0")
 gesture_token = nodes._begin_pair_gesture(window_key, shader_node, shader_node, shader_node, fields)
 assert gesture_token is not None
 assert nodes._edit_color_gesture(window_key, gesture_token, shader_node, (1.25, 0.5))
@@ -224,32 +238,32 @@ scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
 # Output belongs to the Stack, even with no entry selected.
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
 assert output_token is not None
 assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (2.5,))
-assert stack.shared_limit == 2.
+assert stack.compression_strength == 1.
 nodes._cancel_color_gesture(window_key, output_token)
-assert stack.shared_limit == 1.
-stack.limit_to_gamut = False
-assert nodes._begin_gizmo_gesture(window_key, stack, ("magenta_threshold",)) is None
-stack.limit_to_gamut = True
+assert stack.compression_strength == 0.
+stack.clip_negative = True
+assert nodes._reset_gizmo_page(window_key, stack, "OUTPUT")
+assert nodes._output_settings(stack) == nodes.OutputSettings()
 first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("shared_limit",))
-assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (1.5,))
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (.5,))
 stack.pg_active_index = 2
 assert nodes._end_color_gesture(window_key, output_token, stack)
-assert nodes._scope_output_settings(stack)[1].shared_limit == 1.5
-assert not hasattr(first_grade.pg_settings, "shared_limit")
+assert nodes._scope_output_settings(stack)[1].compression_strength == .5
+assert not hasattr(first_grade.pg_settings, "compression_strength")
 shared = nodes.create_node(material.node_tree)
 shared.pg_grade = first_grade
-output_token = nodes._begin_gizmo_gesture(window_key, shared, ("shared_limit",))
-assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (1.25,))
-assert shared.shared_limit == 1.25 and stack.shared_limit == 1.5
+output_token = nodes._begin_gizmo_gesture(window_key, shared, ("compression_strength",))
+assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (.25,))
+assert shared.compression_strength == .25 and stack.compression_strength == .5
 nodes._cancel_color_gesture(window_key, output_token)
-assert shared.shared_limit == 1.
+assert shared.compression_strength == 0.
 material.node_tree.nodes.remove(shared)
 first_grade.pg_settings.toning_a_0 = -1.0
 for next_index in (1, 2):
@@ -336,12 +350,12 @@ for frame, exposure in ((1, 0.0), (3, 2.0)):
     scene.frame_set(frame)
     shader_node.exposure = exposure
     compositor_node.exposure = exposure
-    shader_node.input_shadows_ev = -1 if frame == 1 else 1
+    shader_node.input_low_midtones_ev = -1 if frame == 1 else 1
     shader_node.warp_radial_hue_offset_1 = -15.0 if frame == 1 else 15.0
     shader_node.warp_neutral_protection = .25 if frame == 1 else .75
     compositor_node.toning_a_1 = 0.0 if frame == 1 else 0.125
     assert material.node_tree.keyframe_insert(data_path=exposure_path, frame=frame)
-    tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+    tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
     assert material.node_tree.keyframe_insert(data_path=tone_path, frame=frame)
     warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
     assert material.node_tree.keyframe_insert(data_path=warp_path, frame=frame)
@@ -360,6 +374,27 @@ def action_curve(owner, data_path):
                 if item.data_path == data_path)
 
 
+# Evaluating the destination changes both channels. Only the authored exposure
+# value belongs to the original frame, even when Blender overwrites it first.
+scene.frame_set(2, subframe=.25)
+scene.tool_settings.use_keyframe_insert_auto = True
+gesture_token = nodes._begin_gesture(window_key, shader_node)
+shader_node.exposure = 3.5
+scene.frame_set(3)
+assert shader_node.exposure == 2.0 and shader_node.input_low_midtones_ev == 1.0
+nodes._end_gesture(window_key, gesture_token)
+scene.tool_settings.use_keyframe_insert_auto = old_auto_key
+assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
+assert shader_node.exposure == 2.0
+exposure_curve = action_curve(material.node_tree, exposure_path)
+inserted = next(key for key in exposure_curve.keyframe_points if key.co.x == 2.25)
+assert inserted.co.y == 3.5
+for path in (tone_path, warp_path, protection_path):
+    assert all(key.co.x != 2.25 for key in action_curve(material.node_tree, path).keyframe_points)
+exposure_curve.keyframe_points.remove(inserted)
+exposure_curve.update()
+
+
 for curve in (action_curve(material.node_tree, exposure_path),
               action_curve(material.node_tree, tone_path),
               action_curve(material.node_tree, warp_path),
@@ -373,8 +408,8 @@ for frame, expected in ((1, 0.0), (2, 1.0), (3, 2.0)):
     assert abs(shader_node.exposure - expected) < 1e-6, (
         frame, shader_node.exposure, expected,
     )
-    assert shader_node.input_shadows_ev == expected - 1.0, (
-        frame, shader_node.input_shadows_ev, expected,
+    assert shader_node.input_low_midtones_ev == expected - 1.0, (
+        frame, shader_node.input_low_midtones_ev, expected,
     )
     assert abs(compositor_node.exposure - expected) < 1e-6, (
         frame, compositor_node.exposure, expected,
@@ -388,7 +423,7 @@ assert shader_node in animated_nodes and compositor_node in animated_nodes
 # Blender should keep node property paths attached to a renamed node.
 shader_node.name = "Animated Shader Grade Renamed"
 exposure_path = shader_node.path_from_id() + ".exposure"
-tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
 assert len(action_curve(material.node_tree, exposure_path).keyframe_points) == 3
 assert len(action_curve(material.node_tree, tone_path).keyframe_points) == 2
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
@@ -413,7 +448,7 @@ obj = scene.objects["Animated Grade test object"]
 shader_node = material.node_tree.nodes[node_names[0]]
 compositor_node = compositor_tree.nodes[node_names[1]]
 exposure_path = shader_node.path_from_id() + ".exposure"
-tone_path = shader_node.path_from_id() + ".input_shadows_ev"
+tone_path = shader_node.path_from_id() + ".input_low_midtones_ev"
 warp_path = shader_node.path_from_id() + ".warp_radial_hue_offset_1"
 compositor_path = compositor_node.path_from_id() + ".exposure"
 toning_path = compositor_node.path_from_id() + ".toning_a_1"
@@ -425,7 +460,7 @@ assert len(action_curve(compositor_tree, toning_path).keyframe_points) == 2
 
 scene.frame_set(2, subframe=0.25)
 assert abs(shader_node.exposure - 1.25) < 1e-6
-assert shader_node.input_shadows_ev == .25
+assert shader_node.input_low_midtones_ev == .25
 assert abs(compositor_node.exposure - 1.25) < 1e-6
 assert abs(shader_node.warp_radial_hue_offset_1 - 3.75) < 1e-6
 assert abs(shader_node.warp_neutral_protection - .5625) < 1e-6
@@ -484,6 +519,9 @@ def check_playback_publication():
 
     nodes._playback_begin(scene)
     try:
+        session = nodes._playback_sessions[scene.as_pointer()]
+        nodes._playback_begin(scene)
+        assert nodes._playback_sessions[scene.as_pointer()] == session
         scene.frame_set(2, subframe=.375)
         previous, previous_signature = prepared_frame()
         assert previous.playback_session is not None
@@ -770,8 +808,106 @@ def check_viewer_failure_during_render_preflight():
         nodes._collect_compositor_receipts = original_collect
 
 
+def check_preflight_cancellation_and_failed_revocation():
+    gate = nodes._grade_resources.gate
+    original_drain = nodes._drain_preparations_in_scope
+    original_revoke = nodes._revoke_render_output
+    original_wait = nodes._preparation_runtime.wait
+    original_publish = nodes._publish_pending_preparations
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    replacements = []
+    revocations = []
+    publications = []
+
+    def replace_render(*args, **kwargs):
+        receipts = original_wait(*args, **kwargs)
+        nodes._render_cancelled(scene)
+        nodes._render_init(scene)
+        replacements.append(gate.request_render_preflight(*render_time))
+        return receipts
+
+    def observe_publication(**kwargs):
+        if kwargs.get("drain"):
+            publications.append(True)
+        return original_publish(**kwargs)
+
+    def fail_preparation(*_args, **_kwargs):
+        raise RuntimeError("injected preparation failure")
+
+    def fail_revocation(_gate, ticket):
+        revocations.append((ticket, ticket._finished.is_set()))
+        raise RuntimeError("injected revocation failure")
+
+    nodes._render_init(scene)
+    try:
+        stale = gate.request_render_preflight(*render_time)
+        nodes._revoke_render_output = fail_revocation
+        nodes._preparation_runtime.wait = replace_render
+        nodes._publish_pending_preparations = observe_publication
+        nodes._service_render_preflight()
+        assert stale.state.phase == "failed" and stale._finished.is_set()
+        assert "cancelled" in stale.state.error
+        successor, = replacements
+        assert not revocations and not publications and not successor._finished.is_set()
+        nodes._preparation_runtime.wait = original_wait
+        nodes._service_render_preflight()
+        assert successor.state.phase == "released" and successor._finished.is_set()
+        assert publications == [True]
+
+        # Revocation errors are reported, but cannot strand the worker.
+        live = gate.request_render_preflight(*render_time)
+        nodes._drain_preparations_in_scope = fail_preparation
+        nodes._service_render_preflight()
+        assert revocations == [(live, False)]
+        assert live.state.phase == "failed" and live._finished.is_set()
+        assert not gate.has_render_preflight
+    finally:
+        nodes._preparation_runtime.wait = original_wait
+        nodes._publish_pending_preparations = original_publish
+        nodes._drain_preparations_in_scope = original_drain
+        nodes._revoke_render_output = original_revoke
+        nodes._render_finished(scene)
+
+
+def check_graph_validation_follows_render_lease():
+    gate = nodes._grade_resources.gate
+    original_publish = gate.publish_render_preflight
+    original_validate = nodes._animation_outputs_current
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    validated = []
+
+    def replace_after_release(*args, **kwargs):
+        effects = original_publish(*args, **kwargs)
+        nodes._render_finished(scene)
+        nodes._render_init(scene)
+        return effects
+
+    def observe_validation(*args, **kwargs):
+        validated.append(kwargs["validate_graph"])
+        return original_validate(*args, **kwargs)
+
+    nodes._render_init(scene)
+    try:
+        gate.publish_render_preflight = replace_after_release
+        initial = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert initial.state.phase == "released"
+        gate.publish_render_preflight = original_publish
+        nodes._animation_outputs_current = observe_validation
+        replacement = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert replacement.state.phase == "released"
+        assert validated == [True], validated
+    finally:
+        gate.publish_render_preflight = original_publish
+        nodes._animation_outputs_current = original_validate
+        nodes._render_finished(scene)
+
+
 if bpy.app.background:
     check_viewer_failure_during_render_preflight()
+    check_preflight_cancellation_and_failed_revocation()
+    check_graph_validation_follows_render_lease()
 
 
 def defer_undo_reconciliation():
@@ -800,6 +936,272 @@ def assert_recovery_error_output():
                and link.from_socket.name == "Alpha"
                and link.to_node.bl_idname == "CompositorNodeSetAlpha"
                for link in compositor_error.links)
+
+
+def check_reader_drift_during_render():
+    gate = nodes._grade_resources.gate
+    render_time = (scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+    drain = nodes._drain_preparations_in_scope
+    install = nodes._apply_output_kernel
+    attempts = []
+
+    def change_selector(*args, **kwargs):
+        result = drain(*args, **kwargs)
+        kernel = nodes._kernel_for_node(shader_node)
+        nodes._set_parameter_selector(kernel, 1 - kernel[nodes.PARAMETER_ACTIVE_BANK])
+        return result
+
+    def drop_first_write(node, mode):
+        if node == compositor_node and mode == "error":
+            attempts.append(ticket._finished.is_set())
+            if len(attempts) == 1:
+                return
+        install(node, mode)
+
+    nodes._render_init(scene)
+    try:
+        first = gate.request_render_preflight(*render_time)
+        nodes._service_render_preflight()
+        assert first.state.phase == "released", first.state
+        # Same lease, same settings, different native reader at the final check.
+        ticket = gate.request_render_preflight(*render_time)
+        with patch.object(nodes, "_drain_preparations_in_scope", change_selector), \
+                patch.object(nodes, "_apply_output_kernel", drop_first_write):
+            nodes._service_render_preflight()
+        assert ticket.state.phase == "failed" and ticket._finished.is_set(), ticket.state
+        assert attempts == [False, False], attempts
+        assert_recovery_error_output()
+    finally:
+        nodes._render_finished(scene)
+    assert not nodes._refresh_nodes((shader_node, compositor_node))
+    assert not nodes._drain_preparations()
+    assert all(nodes._node_kernel_current(node) for node in (shader_node, compositor_node))
+
+
+def check_deferred_fallback():
+    pointer = shader_node.as_pointer()
+    with patch.object(nodes, "_apply_output_kernel", return_value=None):
+        assert nodes._block_nodes((shader_node,), RuntimeError("Injected silent failure"))
+        assert pointer in nodes._deferred_fallbacks
+        assert not nodes._error_output_installed(shader_node)
+    deadline = time.monotonic() + 10
+    while pointer in nodes._deferred_fallbacks and time.monotonic() < deadline:
+        runtime._scheduler_tick()
+        time.sleep(.01)
+    assert pointer not in nodes._deferred_fallbacks
+    assert nodes._error_output_installed(shader_node)
+    assert not nodes._refresh_nodes((shader_node,))
+    assert not nodes._drain_preparations()
+
+    for supersede in (False, True):
+        kernel = shader_node.node_tree
+        nodes._compositor_pre(scene)
+        try:
+            nodes._block_nodes((shader_node,), RuntimeError("Injected deferred failure"))
+            assert pointer in nodes._deferred_fallbacks
+            assert nodes._advance_fallbacks() is not None
+            assert shader_node.node_tree == kernel and not shader_node.get(nodes._NODE_ERROR)
+        finally:
+            nodes._compositor_post(scene)
+        if supersede:
+            assert not nodes._refresh_nodes((shader_node,))
+            assert not nodes._drain_preparations()
+        nodes._advance_fallbacks()
+        assert pointer not in nodes._deferred_fallbacks
+        if supersede:
+            assert nodes._node_kernel_current(shader_node) and not shader_node.get(nodes._NODE_ERROR)
+        else:
+            assert nodes._error_output_installed(shader_node)
+            assert not nodes._refresh_nodes((shader_node,))
+            assert not nodes._drain_preparations()
+
+    with patch.object(nodes, "_apply_output_kernel", return_value=None):
+        nodes._block_nodes((shader_node,), RuntimeError("Injected stale failure"))
+    nodes.observe_scheduled_work()
+    assert runtime.scheduler.has(nodes._FALLBACK_TASK)
+    defer_undo_reconciliation()
+    assert not nodes._deferred_fallbacks and not runtime.scheduler.has(nodes._FALLBACK_TASK)
+    pump_lifecycle_recovery()
+    assert nodes._node_kernel_current(shader_node) and not shader_node.get(nodes._NODE_ERROR)
+
+
+def check_coordinator_failure_delivery():
+    pump_frame_reconciliation(scene.as_pointer())
+    assert not nodes._drain_preparations()
+    source = nodes._record_for(shader_node)["source"]
+    key = nodes._consistency_task_key(source)
+    exposure = shader_node.exposure
+    failure = RuntimeError("Injected fatal Grade coordinator failure")
+
+    def pump_until(done):
+        deadline = time.monotonic() + 10
+        while not done() and time.monotonic() < deadline:
+            runtime._scheduler_tick()
+            time.sleep(.01)
+        assert done(), runtime.scheduler.pending()
+
+    # Isolate the permanently failed coordinator from subsequent native renders.
+    with closing(nodes.PreparationRuntime(default_lane="grade")) as coordinator, \
+            patch.object(nodes, "_preparation_runtime", coordinator), \
+            patch.object(coordinator, "request", wraps=coordinator.request) as request:
+        coordinator.register_async_lane("grade", nodes._grade_preparer.prepare, serial=True)
+        nodes._compositor_pre(scene)
+        try:
+            # Keep both an undelivered success and its replacement in flight.
+            shader_node.exposure = exposure + .25
+            pump_until(lambda: (source, "grade") in nodes._grade_resources.pending)
+            shader_node.exposure = exposure + .5
+            assert source in nodes._scheduled_preparations and runtime.scheduler.has(key)
+            kernels = (shader_node.node_tree, compositor_node.node_tree)
+            request.reset_mock()
+            coordinator._fail(failure)
+            for _ in range(3):
+                runtime._scheduler_tick()
+                time.sleep(.01)
+            assert coordinator.pending_failure is failure
+            assert (shader_node.node_tree, compositor_node.node_tree) == kernels, (
+                "Coordinator failure replaced an output during compositor evaluation")
+            assert not any(node.get(nodes._NODE_ERROR) for node in (shader_node, compositor_node))
+        finally:
+            nodes._compositor_post(scene)
+
+        partial = nodes.grade_inventory.Inventory(
+            (shader_node,), (ReferenceError("Injected unreadable compositor tree"),))
+        with patch.object(nodes, "_grade_inventory", return_value=partial):
+            pump_until(lambda: shader_node.get(nodes._NODE_ERROR))
+            assert shader_node.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+            assert coordinator.pending_failure is failure
+
+        apply_kernel = nodes._apply_output_kernel
+        rejected = []
+
+        def fail_compositor(node, mode):
+            if node == compositor_node and mode == "error":
+                rejected.append(True)
+                if silent:
+                    return
+                raise RuntimeError("Injected fallback installation failure")
+            apply_kernel(node, mode)
+
+        # An apparent install success still needs readback from the live node.
+        for silent in (False, True):
+            rejected.clear()
+            with patch.object(nodes, "_apply_output_kernel", fail_compositor):
+                pump_until(lambda: rejected)
+                assert compositor_node.node_tree == kernels[1]
+                assert coordinator.pending_failure is failure
+
+        inventory = nodes._grade_inventory
+
+        def superseded_inventory():
+            observed = inventory()
+            nodes._lifecycle.reset()
+            return observed
+
+        with patch.object(nodes, "_grade_inventory", side_effect=superseded_inventory) as scan:
+            pump_until(lambda: scan.called)
+            assert coordinator.pending_failure is failure
+
+        pump_until(lambda: coordinator.pending_failure is None)
+        assert coordinator.failure is failure
+        assert_recovery_error_output()
+        assert not nodes._grade_resources.pending
+        shader_node.exposure = exposure
+        for _ in range(3):
+            runtime._scheduler_tick()
+        assert source not in nodes._scheduled_preparations and not runtime.scheduler.has(key)
+        assert_recovery_error_output()
+        assert coordinator.failure is failure and coordinator.pending_failure is None
+
+        # A Grade created after delivery needs its own error output.
+        late = nodes.create_per_node_node(material.node_tree)
+        try:
+            pump_until(lambda: coordinator.pending_failure is None and late.get(nodes._NODE_ERROR))
+            assert late.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
+            request.assert_not_called()
+        finally:
+            material.node_tree.nodes.remove(late)
+
+    assert not nodes._refresh_nodes((shader_node, compositor_node))
+    assert not nodes._drain_preparations()
+    assert all(nodes._node_kernel_current(node) for node in (shader_node, compositor_node))
+
+
+def check_incomplete_inventories():
+    original_global = nodes._grade_inventory
+    original_scene = nodes._scene_inventory
+    old_registry = nodes._output_registry
+    old_entries = dict(old_registry.entries)
+    error = ReferenceError("Injected unreadable Grade tree")
+    nodes._grade_inventory = lambda: nodes.grade_inventory.Inventory((shader_node,), (error,))
+    try:
+        assert nodes._rebuild_output_registry() is None
+        assert nodes._output_registry is old_registry and old_registry.entries == old_entries
+        assert not nodes._startup_grades_current()
+    finally:
+        nodes._grade_inventory = original_global
+    assert nodes._rebuild_output_registry() is not None
+    assert nodes._output_registry is not old_registry
+
+    # A later scan can fail after startup has already seeded its indexes.
+    with patch.object(nodes, "_startup_inventory_ready", True), \
+            patch.object(nodes._scheduler, "has", return_value=True), \
+            patch.object(nodes, "_startup_grades_current", return_value=True), \
+            patch.object(nodes, "_frame_reconcile_scenes", {}), \
+            patch.object(nodes, "_finish_startup_reconciliation") as finish:
+        with patch.object(nodes, "_grade_inventory",
+                          return_value=nodes.grade_inventory.Inventory((), (error,))):
+            assert nodes._startup_reconcile_tick() == 0.02
+        nodes._observe_evaluated_frame(scene)
+        with patch.object(nodes, "_scene_inventory",
+                          return_value=nodes.grade_inventory.Inventory((), (error,))):
+            assert nodes._startup_reconcile_tick() == 0.02
+        assert scene.as_pointer() in nodes._frame_reconcile_scenes
+        finish.assert_not_called()
+
+    def partial(*args, **kwargs):
+        observed = original_scene(*args, **kwargs)
+        if kwargs.get("compositor_mode") != "render":
+            return observed._replace(errors=(error,))
+        calls.append(True)
+        if len(calls) < fail_at:
+            return observed
+        return observed._replace(errors=(error,))
+
+    gate = nodes._grade_resources.gate
+    for fail_at in (1, 2):
+        calls = []
+        nodes._scene_inventory = partial
+        nodes._render_init(scene)
+        try:
+            ticket = gate.request_render_preflight(
+                scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+            nodes._service_render_preflight()
+            assert ticket._finished.is_set() and ticket.state.phase == "failed", ticket.state
+            assert "inventory" in ticket.state.error, ticket.state
+            assert len(calls) == fail_at + 2  # One retry of the incomplete revocation scan.
+            assert_recovery_error_output()
+        finally:
+            nodes._scene_inventory = original_scene
+            nodes._render_finished(scene)
+        nodes._render_init(scene)
+        try:
+            ticket = gate.request_render_preflight(
+                scene.as_pointer(), scene.frame_current, float(scene.frame_subframe).hex())
+            nodes._service_render_preflight()
+            assert ticket.state.phase == "released", ticket.state
+        finally:
+            nodes._render_finished(scene)
+
+    nodes._scene_inventory = partial
+    try:
+        nodes._observe_evaluated_frame(scene)
+        nodes._frame_reconcile_tick()
+        assert scene.as_pointer() in nodes._frame_reconcile_scenes
+    finally:
+        nodes._scene_inventory = original_scene
+    nodes._frame_reconcile_tick()
+    assert scene.as_pointer() not in nodes._frame_reconcile_scenes
 
 
 def check_render_recovery_failure():
@@ -958,9 +1360,89 @@ def check_render_recovery_shared_bank():
         bpy.data.node_groups.remove(grade)
 
 
+def check_mismatched_preparation_receipt():
+    # Keep valid packed pixels, a matching graph signature and mutually
+    # consistent bank receipts. Only the authoritative settings disagree.
+    for node in (shader_node, compositor_node):
+        state = nodes._record_for(node)["state"]
+        assert nodes._kernel_is_current(node, state)
+        kernel = nodes._kernel_for_node(node)
+        active = kernel[nodes.PARAMETER_ACTIVE_BANK]
+        primary = kernel[nodes.PARAMETER_BANK_BINDINGS[active]]
+        other = "0" * 64
+        assert primary[nodes.PARAMETER_SIGNATURE] == state.desired_preparation_signature != other
+        kernel[nodes.PARAMETER_SIGNATURE] = primary[nodes.PARAMETER_SIGNATURE] = other
+        assert nodes._parameter_kernel_valid(kernel)
+        assert not nodes._node_kernel_current(node)
+        signatures = {node.as_pointer(): state.desired_signature}
+        for deep in (False, True):
+            ready, error = nodes._animation_outputs_current((node,), signatures, validate_graph=deep)
+            assert not ready and error
+    defer_undo_reconciliation()
+    pump_lifecycle_recovery()
+    for node in (shader_node, compositor_node):
+        assert nodes._node_kernel_current(node)
+        kernel = nodes._kernel_for_node(node)
+        active = kernel[nodes.PARAMETER_ACTIVE_BANK]
+        primary = kernel[nodes.PARAMETER_BANK_BINDINGS[active]]
+        expected = nodes._settings_signatures_for(node)[1]
+        assert kernel[nodes.PARAMETER_SIGNATURE] == primary[nodes.PARAMETER_SIGNATURE] == expected
+
+
+def check_edits_during_recovery():
+    # Exercise actual RNA callbacks while ordinary Grade updates are fenced.
+    first = nodes.create_per_node_node(material.node_tree)
+    second = None
+    original_publish = nodes._publish_lifecycle_outputs
+    original_bake = nodes._bake.reconcile_in_scope
+    deferred = []
+    checked = []
+
+    def pause_after_inventory(recovery):
+        deferred.append(True)
+        raise nodes.PublicationDeferred("injected recovery pause")
+
+    def edit_after_bake(*args, **kwargs):
+        original_bake(*args, **kwargs)
+        if not checked:
+            checked.append(True)
+            first.clip_negative = not first.clip_negative
+            assert not nodes._output_bound(first)
+
+    try:
+        assert not nodes._drain_preparations()
+        defer_undo_reconciliation()
+        nodes._publish_lifecycle_outputs = pause_after_inventory
+        runtime.scheduler.advance()
+        assert deferred and nodes._lifecycle.reset_pending
+        nodes._publish_lifecycle_outputs = original_publish
+        first.exposure += 0.625
+        second = nodes.create_per_node_node(material.node_tree)
+        second.exposure = -0.75
+        nodes._bake.reconcile_in_scope = edit_after_bake
+        pump_lifecycle_recovery()
+        assert checked and nodes._output_bound(first)
+        for node in (first, second):
+            assert nodes._node_kernel_current(node)
+            assert nodes._node_stores[node.as_pointer()]["state"].applied_signature == (
+                nodes._settings_signature_for(node))
+    finally:
+        nodes._publish_lifecycle_outputs = original_publish
+        nodes._bake.reconcile_in_scope = original_bake
+        if second is not None:
+            material.node_tree.nodes.remove(second)
+        material.node_tree.nodes.remove(first)
+
+
 if bpy.app.background:
+    check_incomplete_inventories()
+    check_mismatched_preparation_receipt()
+    check_edits_during_recovery()
     check_render_recovery_failure()
     check_render_recovery_shared_bank()
+    check_reader_drift_during_render()
+    check_deferred_fallback()
+    check_coordinator_failure_delivery()
 
 
 # Key insertion failures must be visible on the affected node, then clear after
@@ -977,19 +1459,16 @@ def fail_keyframe_insertion(*_args):
 
 try:
     nodes._insert_node_keyframes = fail_keyframe_insertion
-    nodes._gesture_keyframe_baselines[gesture_token] = {
-        gesture_identity: {"exposure": current_exposure - 1.0},
-    }
-    nodes._keyframe_gesture(gesture_token, 2.25)
+    nodes._gesture_keyframe_baselines[gesture_token] = nodes._capture_gesture_keyframe_baseline(
+        (nodes.gesture_policy.Target(gesture_identity, None),), scene, ("exposure",))
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25, (("exposure", current_exposure),))
     assert shader_node.get(nodes._NODE_ANIMATION_ERROR)
 
     nodes._insert_node_keyframes = lambda *_args: None
-    nodes._gesture_keyframe_baselines[gesture_token] = {
-        gesture_identity: {"exposure": current_exposure - 1.0},
-    }
-    nodes._keyframe_gesture(gesture_token, 2.25)
+    nodes._keyframe_gesture(gesture_token, gesture_identity, 2.25, (("exposure", current_exposure),))
     assert not shader_node.get(nodes._NODE_ANIMATION_ERROR)
 finally:
+    nodes._gesture_keyframe_baselines.pop(gesture_token, None)
     nodes._insert_node_keyframes = original_insert_node_keyframes
 
 saved_time = (scene.frame_current, float(scene.frame_subframe))

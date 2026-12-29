@@ -180,6 +180,14 @@ class TechnicalReportAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.audit()
 
+    def test_feature_policy_tree_requires_report_coverage(self):
+        relative = "src/features/grade/policy/additional.py"
+        self.write(self.product / relative, "# pg-book: technical-report/en#grade-policy.sample\n")
+        with self.assertRaisesRegex(ValueError, relative):
+            self.audit()
+        self.manifest["policies"][-1]["sources"].append(PRODUCT + "/" + relative)
+        self.assertEqual(self.audit()["shipped_policies"], 2)
+
     def test_only_overview_and_contract_can_be_conceptual_exemptions(self):
         manifest = deepcopy(self.manifest)
         manifest["policies"][-1].update(kind="conceptual", sources=[], evidence=[])
@@ -208,7 +216,7 @@ class DeclaredTechnicalReportAuditTests(unittest.TestCase):
         })
         summary = (resources / "book_report/src/report/SUMMARY.md").read_text(encoding="utf-8")
         chapters = re.findall(r"\]\(([^)]+\.md)\)", summary)
-        policies = [path for path in (resources / "blender_sources/src/policy").glob("*.py")
+        policies = [path for path in (resources / "blender_sources/src").glob("**/policy/**/*.py")
                     if path.name != "__init__.py"]
         self.assertEqual(result["chapters"], len(chapters))
         self.assertEqual(result["policy_sections"], len(manifest["policies"]))

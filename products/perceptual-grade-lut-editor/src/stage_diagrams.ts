@@ -1,4 +1,4 @@
-import { ANCHORS, TONE_EV } from "./a02";
+import { ANCHORS, TONE_EV } from "./editor_grade";
 import type { Control } from "./wasm_bridge";
 
 type Point = [number, number];

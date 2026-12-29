@@ -23,11 +23,17 @@ NODE_BUCKETS = (
 def _reference_values():
     return {
         "linear.exposure": (0., .5),
+        "tone.input_low_midtones_ev": (0, .5),
         "tone.input_midtones_ev": (0, 1),
+        "tone.shadow_contrast": (0., .5),
+        "tone.midtone_contrast": (0., -.5),
+        "tone.white_contrast": (0., .5),
         "grade.warp_exposure_stops_0": (0., .5),
         "grade.toning_a_0": (0., 5.),
         "grade.saturation_contrast": (1., 1.25),
         "grade.saturation_stops": (0., .5),
+        "grade.shadow_saturation": (0., .25),
+        "grade.highlight_saturation": (0., -.25),
     }
 
 
@@ -37,10 +43,13 @@ def _configure_image_grade(nodes, grade):
     return _configure_grade(nodes, grade, {
         "linear.exposure": -.5,
         "tone.input_midtones_ev": .25,
+        "tone.white_contrast": .25,
         "grade.warp_exposure_stops_0": .125,
         "grade.toning_a_0": 1.,
         "grade.saturation_contrast": 1.2,
         "grade.saturation_stops": .125,
+        "grade.shadow_saturation": .2,
+        "grade.highlight_saturation": -.3,
     })
 
 
@@ -100,6 +109,12 @@ def _images(nodes, kernel):
             observe(bank, role, image, image[nodes.PARAMETER_CONTENT_SIGNATURE])
     if set(slots) != {(bank, "parameter") for bank in (0, 1)}:
         raise RuntimeError("Current Grade templates must contain only two parameter-bank images")
+    templates = importlib.import_module("...kernel.node_templates", package=nodes.__package__)
+    capacity = {node.image for node in kernel.nodes if node.get(templates.TEMPLATE_SLOT) == templates.SLOT_CAPACITY}
+    if len(capacity) != 1 or None in capacity:
+        raise RuntimeError("Output requires a single capacity image")
+    image, = capacity
+    observe(None, "capacity", image, templates._image_content_sha256(image))
     if len({item["pointer"] for item in slots.values()}) != len(slots):
         raise RuntimeError("Grade bank roles are unexpectedly aliased")
     return slots
@@ -140,11 +155,11 @@ def _host_graph(bpy, nodes, tree_type):
 
 @contextmanager
 def _trace_helpers(nodes, preparation, kernel_prepare):
-    """Time the A02 preparation and its parameter-image publication."""
+    """Time the PG 0.1 preparation and its parameter-image publication."""
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}
-        for role in nodes.PARAMETER_ROLES
+        for role in (*nodes.PARAMETER_ROLES, "capacity")
     }
     components = {}
 
@@ -248,8 +263,8 @@ def _measure_edit(nodes, modules, runner, node, source, setting, target, referen
         raise RuntimeError(f"{setting}: intended edit did not become the current kernel")
     after = _images(nodes, kernel)
     for role, measurements in roles.items():
-        old = before[old_bank, role]
-        new = after[bank, role]
+        old = before[old_bank if role in nodes.PARAMETER_ROLES else None, role]
+        new = after[bank if role in nodes.PARAMETER_ROLES else None, role]
         measurements["changed"] = old["signature"] != new["signature"]
         measurements["replaced"] = any(before[key]["pointer"] != after[key]["pointer"]
                                        for key in before if key[1] == role)

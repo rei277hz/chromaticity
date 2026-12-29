@@ -25,7 +25,8 @@ jobs:
       - uses: ./.github/actions/setup-buck2
       - name: Select local execution for the hosted checkout
         run: python3 tools/ci/select_local.py .
-      - run: buck2 run //tools/ci:format --
+      - name: Check formatting and lint Invariant proofs and Starlark
+        run: buck2 run //tools/ci:format --
       - name: Reject Debian snapshot package sources
         run: |
           if rg --hidden --glob '!.git/**' --glob '!buck-out/**' -n 'snapshot[.]debian[.]org' .; then

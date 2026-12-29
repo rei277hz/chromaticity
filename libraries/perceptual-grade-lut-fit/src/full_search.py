@@ -114,20 +114,39 @@ def _lbfgs_direction(gradient, history, diagonal=None):
     return -vector
 
 
-def projected_gradient(x, gradient):
+def project(point, unbounded=0):
+    """Project the slider suffix, leaving direct matrix entries free."""
+    result = point.copy()
+    np.clip(point[unbounded:], 0., 1., out=result[unbounded:])
+    return result
+
+
+def projected_gradient(x, gradient, unbounded=0):
+    blocked = ((x <= 0.) & (gradient > 0.)) | ((x >= 1.) & (gradient < 0.))
+    blocked[:unbounded] = False
     result = gradient.copy()
-    result[((x <= 0.) & (gradient > 0.)) | ((x >= 1.) & (gradient < 0.))] = 0.
+    result[blocked] = 0.
     return result
 
 
 def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.from_unit,
           decode_warp=full.warp_from_unit, certify=warp.certified, include_unit=False,
-          observe=None, stepper=None):
-    """Projected limited-memory BFGS with feasible, Armijo-backtracked steps."""
+          observe=None, stepper=None, unbounded=0, observer=None, feasible=None):
+    """Projected L-BFGS with optional matrix coordinates before the unit box.
+
+    The observer sees every finite trial, including those rejected by Armijo.
+    The progress callback observes only the start and accepted steps.
+    """
     x = np.asarray(initial, dtype=np.float64).copy()
-    if np.any((x < 0.) | (x > 1.)) or not certify(decode_warp(x)):
+    if not isinstance(unbounded, (int, np.integer)) or not 0 <= unbounded <= min(len(x), full.WARP.start):
+        raise ValueError("Unbounded coordinates must precede Warp")
+    sliders = x[unbounded:]
+    if not np.isfinite(x).all() or np.any((sliders < 0.) | (sliders > 1.)) or not certify(decode_warp(x)):
         raise ValueError("Expected a certified full-fit start inside the unit box")
+    if feasible is not None and not feasible(x):
+        raise ValueError("Infeasible full-fit start")
     evaluations = certificate_rejections = nonfinite_trials = 0
+    feasibility_rejections = 0
     best_x, best_loss = x.copy(), np.inf
 
     def evaluate(point):
@@ -138,34 +157,48 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
         if not np.isfinite(value) or not np.isfinite(gradient).all():
             nonfinite_trials += 1
             return np.inf, gradient
+        if observer is not None:
+            observer(point.copy(), value)
         if value < best_loss:
             best_x, best_loss = point.copy(), value
         return value, gradient
 
-    def certified(point):
+    def warp_valid(point):
         nonlocal certificate_rejections
         if certify(decode_warp(point)):
             return True
         certificate_rejections += 1
         return False
 
+    def admitted(point):
+        nonlocal feasibility_rejections
+        if feasible is None or feasible(point):
+            return True
+        feasibility_rejections += 1
+        return False
+
+    def certified(point):
+        return warp_valid(point) and admitted(point)
+
     def feasible_endpoint(direction):
-        point = np.clip(x + direction, 0., 1.)
-        if certified(point):
+        # Repair only the Warp here. Matrix constraints need a shorter
+        # step along the full direction, handled in line_search below.
+        point = project(x + direction, unbounded)
+        if warp_valid(point):
             return point
         # If the entire Warp can move together, preserve the quasi-Newton
         # direction. A blocking sector must not stall unrelated anchors.
         original = point.copy()
         for alpha in (.5, .25, .125):
             point[_GEOMETRY] = x[_GEOMETRY] + alpha * (original[_GEOMETRY] - x[_GEOMETRY])
-            if certified(point):
+            if warp_valid(point):
                 return point
         point[_GEOMETRY] = x[_GEOMETRY]
         for anchor in _ANCHOR_GEOMETRY:
             delta = original[anchor] - x[anchor]
             for power in range(10):
                 point[anchor] = x[anchor] + .5**power * delta
-                if certified(point):
+                if warp_valid(point):
                     break
             else:
                 point[anchor] = x[anchor]
@@ -182,7 +215,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
         for power in range(30):
             alpha = .5**power
             trial = endpoint if power == 0 else x + alpha * delta
-            if power and not certified(trial):
+            if (power and not warp_valid(trial)) or not admitted(trial):
                 continue
             trial_loss, trial_grad = evaluate(trial)
             if trial_loss <= value + 1e-4 * alpha * descent:
@@ -191,7 +224,7 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
 
     def progress():
         if observe is not None:
-            observe(iterations, best_x, best_loss, np.max(np.abs(projected_gradient(x, g))),
+            observe(iterations, best_x, best_loss, np.max(np.abs(projected_gradient(x, g, unbounded))),
                     evaluations, certificate_rejections, nonfinite_trials)
 
     value, g = evaluate(x)
@@ -202,14 +235,15 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
     termination = "iteration limit"
     iterations = quiet_steps = 0
     limit = MAX_ITERATIONS if max_iterations is None else max_iterations
+    step_options = {"unbounded": unbounded} if unbounded else {}
     progress()
     while iterations < limit:
-        projected = projected_gradient(x, g)
+        projected = projected_gradient(x, g, unbounded)
         if np.max(np.abs(projected)) <= 1e-6:
             converged, termination = True, "box-projected gradient tolerance"
             break
         if stepper is not None:
-            candidate = stepper(x, value, g, projected, history, iterations, certified, evaluate)
+            candidate = stepper(x, value, g, projected, history, iterations, certified, evaluate, **step_options)
         else:
             candidate = line_search(_lbfgs_direction(projected, history))
             if candidate is None and history:
@@ -244,4 +278,5 @@ def solve(compiled, initial, ap1, targets, *, max_iterations=None, decode=full.f
         "converged": converged, "termination": termination,
         "iterations": iterations, "evaluations": evaluations,
         "certificate_rejections": certificate_rejections, "nonfinite_trials": nonfinite_trials,
+        **({"feasibility_rejections": feasibility_rejections} if feasible is not None else {}),
     }

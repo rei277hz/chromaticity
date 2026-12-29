@@ -1,0 +1,84 @@
+
+__DEVICE__ int pg_settings_valid(PGSettings s) {
+    if (s.mode < 0 || s.mode > 4 || !pg_linear_valid(s)) return 0;
+PG_WHITE_BOUNDS
+    if (!pg_inside(s.sourceEV.x, PG_MIN_SHADOW_EV, PG_MAX_SHADOW_EV) ||
+        !pg_inside(s.sourceEV.y, PG_MIN_MID_EV, PG_MAX_MID_EV) ||
+        !pg_inside(s.sourceEV.z, PG_MIN_HIGH_EV, PG_MAX_HIGH_EV) ||
+        !pg_tone_inputs_valid(s) || !pg_inside(s.contrastMid, -3.0f, 3.0f) ||
+        !pg_inside(s.contrastShadow, -3.0f, 3.0f) || !pg_inside(s.lift, 0.0f, PG_MAX_BLACK))
+        return 0;
+    for (int i = 0; i < 5; ++i)
+        if (!color_finite3(s.tint[i]) || pg_maximum(s.tint[i]) > 100.0f) return 0;
+    if (!pg_inside(s.contrastSat, .1f, 4.0f) || !pg_inside(s.saturationEV, -3.0f, 3.0f) ||
+        !pg_inside(s.shadowSat, -1.6f, 1.6f) || !pg_inside(s.highlightSat, -1.6f, 1.6f))
+        return 0;
+    // Both open modes ignore the entire output stage.
+    if (s.mode >= 2 && (!s.shoulder.valid ||
+                        !pg_inside(s.density, PG_DENSITY_MIN, PG_DENSITY_MAX) ||
+                        (s.clipNegative != 0 && s.clipNegative != 1)))
+        return 0;
+    return 1;
+}
+
+typedef struct {
+    float3 xyz;
+    int valid;
+} PGGradeResult;
+
+__DEVICE__ PGGradeResult pg_grade(float3 xyz, PGSettings s) {
+    PGGradeResult result = {color_zero3(), 0};
+    PGWarp wheel = pg_wheel(s);
+    if (!wheel.valid || pg_settings_valid(s) == 0 || !color_finite3(xyz))
+        return result;
+
+    int inverse = s.mode == 1;
+    int linearEdit = s.exposure != 0.0f || s.sourceX != .3127f || s.sourceY != .329f || pg_axes_edited(s);
+    int toning = 0;
+    for (int i = 0; i < 5; ++i) toning |= pg_maximum(s.tint[i]) > 0.0f;
+    int chartEdit = wheel.rotate || wheel.changeDensity || wheel.expose || toning || pg_tone_edited(s) ||
+        s.lift != 0.0f || s.shadowSat != 0.0f || s.highlightSat != 0.0f ||
+        s.contrastSat != 1.0f || s.saturationEV != 0.0f;
+    int compress = s.mode >= 2 && s.shoulder.strength > 0.0f;
+
+    ColorMat matrix = pg_linear_matrix(s);
+    if (inverse && !pg_invertible(matrix, s))
+        return result;
+    if (linearEdit && !inverse) xyz = color_mv(matrix, xyz) * _exp2f(s.exposure);
+
+    if (chartEdit || compress) {
+        float3 q = pg_enter(xyz);
+        if (!color_finite3(q)) return result;
+        float3 original = q;
+        if (inverse) {
+            if (wheel.expose) q = pg_expose(q, s);
+            q = pg_saturation(q, s, 1);
+            if (toning) q = pg_toning(q, s, 1);
+            q.x = pg_black(q.x, s.lift, 1);
+            q = pg_regional(q, s, 1);
+            q = pg_tone(q, s, 1);
+            if (!color_finite3(q)) return result;
+            q = pg_warp(q, s, wheel, 1);
+        } else {
+            q = pg_warp(q, s, wheel, 0);
+            q = pg_tone(q, s, 0);
+            q = pg_regional(q, s, 0);
+            q.x = pg_black(q.x, s.lift, 0);
+            if (toning) q = pg_toning(q, s, 0);
+            q = pg_saturation(q, s, 0);
+            if (wheel.expose) q = pg_expose(q, s);
+            if (compress) {
+                if (!color_finite3(q)) return result;
+PG_CHART_OUTPUT
+            }
+        }
+        // Avoid a chart round trip for untouched pixels below the knee.
+        if (q.x != original.x || q.y != original.y || q.z != original.z) xyz = pg_leave(q);
+PG_XYZ_OUTPUT
+    }
+    if (linearEdit && inverse) xyz = color_mv(color_inv(matrix), xyz) * _exp2f(-s.exposure);
+    if (s.mode >= 2) xyz = pg_output_clip(xyz, s);
+    result.xyz = xyz;
+    result.valid = color_finite3(xyz);
+    return result;
+}

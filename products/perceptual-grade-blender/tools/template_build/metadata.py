@@ -9,6 +9,7 @@ from ..kernel.node_templates import (
     SLOT_BAKE,
     SLOT_BASIS,
     SLOT_CONFIG,
+    SLOT_CAPACITY,
     TEMPLATE_KIND,
     TEMPLATE_MODE,
     TEMPLATE_SCHEMA,
@@ -58,6 +59,8 @@ def _discover_slots(tree, kind):
                 role = SLOT_BASIS
             if role is None and image.get("perceptual_grade_nodes_field_role") == "stack_config":
                 role = SLOT_CONFIG
+            if role is None and image.get("perceptual_grade_nodes_field_role") == "capacity":
+                role = SLOT_CAPACITY
         if role is None and node.get(BAKE_LIVE):
             role = SLOT_LIVE
         if role is None and node.get(BAKE_READER):

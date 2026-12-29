@@ -1,5 +1,5 @@
-// A02_1000 forward transform and modCAM16-UCS used by the fit scorer.
-// Buck supplies the shared A02 viewing constants above this source.
+// LUT Editor forward transform and modCAM16-UCS used by the fit scorer.
+// Buck supplies the shared LUT Editor viewing constants above this source.
 fn row(base: u32, p: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(
     candidates[base] * p.x + candidates[base + 1u] * p.y + candidates[base + 2u] * p.z,

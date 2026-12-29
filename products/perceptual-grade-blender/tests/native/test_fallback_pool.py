@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -112,6 +113,40 @@ class FallbackPoolTests(unittest.TestCase):
                     old.use_fake_user = False
                     self.assertEqual(self.node_module._retire_kernels((old,)), ())
                     self.assertTrue(old.use_fake_user)
+
+    def test_repeated_error_presentation_repairs_retention_without_replacement(self):
+        host = self.node_module
+        tree = bpy.data.node_groups.new("Reader", "ShaderNodeTree")
+        node = tree.nodes.new("ShaderNodeGroup")
+        original = host._acquire_fallback_kernel("error", tree.bl_idname)
+        node.node_tree = original
+        original.use_fake_user = False
+        with patch.object(host, "_replace_node_kernel") as replace:
+            host._apply_output_kernel(node, "error")
+        replace.assert_not_called()
+        self.assertEqual(node.node_tree, original)
+        self.assertTrue(original.use_fake_user)
+
+    def test_stack_quality_mismatch_fails_closed_before_binding_images(self):
+        host = self.node_module
+        tree = bpy.data.node_groups.new("Stack reader", "ShaderNodeTree")
+        for size, quality in ((33, "full"), (65, "preview")):
+            with self.subTest(size=size, quality=quality):
+                node = tree.nodes.new("ShaderNodeGroup")
+                record = {"node": node, "stack": True,
+                          "state": host.node_policy.new(desired_signature="request")}
+                prepared = SimpleNamespace(space="Linear Rec.709", cube=SimpleNamespace(size=size))
+                before = set(bpy.data.images)
+                # This fixture imports the host without registering the extension.
+                # Exercise the same graph admission as an installed Stack.
+                with patch.object(host, "_grade_resources", host.GradeResources(bpy)), \
+                        patch.dict(host._node_stores, {node.as_pointer(): record}):
+                    failures = host._build_and_install("request", (record,), prepared, quality)
+                    self.assertTrue(host._error_output_installed(node))
+                self.assertIn("quality does not match", str(failures[0][1]))
+                self.assertTrue(node.get(host._NODE_ERROR))
+                self.assertTrue(self.node_templates.validate_fallback_instance(node.node_tree, "error"))
+                self.assertEqual(set(bpy.data.images), before)
 
     def test_topology_corruption_is_replaced_without_deleting_history(self):
         for mode, tree_type, vector in VARIANTS:

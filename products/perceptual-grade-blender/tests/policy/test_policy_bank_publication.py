@@ -73,7 +73,7 @@ class BankPublicationPolicyTests(unittest.TestCase):
         self.assertEqual(effects, Effects("select", 1))
         state, effects = step(state, Event("selected", selected_bank=1))
         self.assertEqual(effects, Effects("deliver", 1))
-        state, effects = step(state, Event("delivered"))
+        state, effects = step(state, Event("delivered", complete=True, verified=True))
         self.assertEqual((state, effects),
                          (State("terminal"), Effects(outcome="committed")))
 
@@ -88,7 +88,7 @@ class BankPublicationPolicyTests(unittest.TestCase):
         self.assertEqual((state, effects),
                          (State("repair_gate", 0, close_retried=True),
                           Effects("fail_closed", 0)))
-        state, effects = step(state, Event("closed"))
+        state, effects = step(state, Event("closed", complete=True, verified=True))
         self.assertEqual((state, effects), (State("stage", 0), Effects("repair", 1)))
         state, effects = step(state, Event("staged", clean=False))
         self.assertEqual((state, effects), (State("fail", 0), Effects("fail_closed", 0)))
@@ -97,15 +97,28 @@ class BankPublicationPolicyTests(unittest.TestCase):
         state, _ = step(new(), Event("begin", active_bank=1,
                                     admitted=True, active_valid=False))
         state, _ = step(state, Event("closed", failed=True))
-        state, effects = step(state, Event("closed"))
+        state, effects = step(state, Event("closed", complete=True, verified=True))
         self.assertEqual(effects, Effects("repair", 0))
         state, effects = step(state, Event("staged", clean=False))
         self.assertEqual(effects, Effects("fail_closed", 1))
         state, effects = step(state, Event("closed", failed=True))
         self.assertEqual(effects, Effects("fail_closed", 1))
-        state, effects = step(state, Event("closed"))
+        state, effects = step(state, Event("closed", complete=True, verified=True))
         self.assertEqual((state, effects),
                          (State("terminal"), Effects(outcome="failed_closed")))
+
+    def test_partial_reader_receipts_cannot_repair_or_commit(self):
+        for complete, verified in ((True, False), (False, True), (False, False)):
+            with self.subTest(complete=complete, verified=verified):
+                for phase, kind, expected in (
+                    ("repair_gate", "closed", "fail_closed"),
+                    ("fail", "closed", "fail_closed"),
+                    ("deliver", "delivered", "restore_selector"),
+                ):
+                    _, effects = step(State(phase, 0), Event(
+                        kind, complete=complete, verified=verified,
+                    ))
+                    self.assertEqual(effects, Effects(expected, 0))
 
     def test_save_packing_only_repairs_dirty_generated_images(self):
         for generated, dirty in ((False, False), (False, True),

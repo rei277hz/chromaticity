@@ -12,9 +12,9 @@ _TINT = ("tint-cone", "tint-linear-tail", "tint-root", "tint-smooth")
 _BASE = appearance.FIXED.landmarks
 
 
-def undo_linear(theta, scene):
+def undo_linear(theta, scene, axes=linear.DEFAULT_AXES):
     """Recover scene AP1 after decoding the opened chart back to linear AP1."""
-    a, b, c = linear.XYZ_D65_TO_AP1 @ linear.linear_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
+    a, b, c = linear.ap1_matrix(theta, axes)
     cofactors = jnp.stack((jnp.cross(b, c), jnp.cross(c, a), jnp.cross(a, b)))
     inverse = cofactors.T / (a @ cofactors[0])
     return scene @ inverse.T

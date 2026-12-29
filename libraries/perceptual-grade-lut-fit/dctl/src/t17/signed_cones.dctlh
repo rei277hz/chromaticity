@@ -1,0 +1,17 @@
+// Signed XYZ can nearly cancel an entire cone response. Keep the two
+// rounding residuals before the final fused multiply-add in that case.
+__DEVICE__ float pg_cone_dot(float3 row, float3 xyz) {
+    float a = row.x*xyz.x, b = row.y*xyz.y;
+    float sum = a+b;
+    float err = _fabs(a) > _fabs(b) ? (a-sum)+b : (b-sum)+a;
+    err += _fmaf(row.x, xyz.x, -a) + _fmaf(row.y, xyz.y, -b);
+    return _fmaf(row.z, xyz.z, sum) + err;
+}
+
+__DEVICE__ float3 pg_signed_cones(float3 xyz, float3 white) {
+    // CAT16 has six decimal places. A common scale makes all nine
+    // coefficients exact in float32 and cancels during normalization.
+    ColorMat m = PG_SCALED_CAT16;
+    return make_float3(pg_cone_dot(m.a, xyz), pg_cone_dot(m.b, xyz), pg_cone_dot(m.c, xyz))
+           / color_mv(m, white);
+}

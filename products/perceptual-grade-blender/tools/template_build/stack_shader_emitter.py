@@ -1,4 +1,4 @@
-"""Emit Stack compute GLSL from the native A02 Grade equations."""
+"""Emit Stack compute GLSL from the native PG 0.1 Grade equations."""
 
 from numbers import Real
 from types import SimpleNamespace
@@ -49,7 +49,7 @@ class _ComputeParameters:
 
 
 class _ComputeGraph(ParameterGraph):
-    """Use ParameterGraph's A02 math with GLSL expression sockets."""
+    """Use ParameterGraph's PG 0.1 math with GLSL expression sockets."""
 
     def __init__(self):
         self.tree = SimpleNamespace(bl_idname="ShaderNodeTree")
@@ -167,7 +167,7 @@ def grade_source():
     cones = graph.matrix(_Expression("rgb", "vec3"), linear.to_cones)
     emit("vec3 target_cones(vec3 rgb)", graph, _code(cones))
 
-    stages = ("warp6", "tone", "black", "toning", "saturate", "chroma_shoulder", "expose")
+    stages = ("warp6", "tone", "regional", "black", "toning", "saturate", "expose")
 
     def emit_stages(inverse):
         for name in stages:
@@ -175,12 +175,6 @@ def grade_source():
             state = graph._state(*graph.split(_Expression("chart", "vec3")))
             result = getattr(graph, name)(state, inverse=inverse)
             prefix = "undo" if inverse else "stage"
-            if name == "chroma_shoulder":
-                result, valid = result
-                if inverse:
-                    emit("vec4 undo_shoulder(vec3 chart)", graph,
-                         f"vec4({_code(result.J_A)}, {_code(result.a)}, {_code(result.b)}, {_code(valid)})")
-                    continue
             emit(f"vec3 {prefix}_{name}(vec3 chart)", graph,
                  _code(graph.vector((result.J_A, result.a, result.b))))
 
@@ -195,10 +189,10 @@ def grade_source():
     sections.append("""vec3 grade_value(vec3 input_value) {
     vec3 chart = stage_warp6(stack_enter(input_value));
     chart = stage_tone(chart);
+    chart = stage_regional(chart);
     chart = stage_black(chart);
     chart = stage_toning(chart);
     chart = stage_saturate(chart);
-    chart = stage_chroma_shoulder(chart);
     chart = stage_expose(chart);
     return stack_release(chart);
 }""")

@@ -3,7 +3,7 @@ import importlib
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bpy
 import gpu
@@ -23,6 +23,50 @@ def context_for(native_brush):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_mode_defaults_on_first_use_and_stays_selected_until_reenabled(self):
+        for space, default in (('ACEScg', model.ACESCG), ('Linear Rec.709', model.REC709_SDR)):
+            with self.subTest(space=space):
+                other_space = 'ACEScg' if space == 'Linear Rec.709' else 'Linear Rec.709'
+                hdr_color_picker.unregister()
+                hdr_color_picker.register()
+                with patch.object(display, 'working_space', return_value=space):
+                    settings = bpy.context.window_manager.hdr_color_picker_settings
+                    settings.visible = True
+                    self.assertEqual(settings.mode, default)
+                    settings.mode = model.P3_HDR
+                    settings.visible = False
+                with patch.object(display, 'working_space', return_value=other_space):
+                    settings.visible = True
+                    self.assertEqual(settings.mode, model.P3_HDR)
+                    settings.visible = False
+
+    def test_lightness_editing_uses_the_selected_cube_bound(self):
+        settings = bpy.context.window_manager.hdr_color_picker_settings
+        for mode in model.MODES:
+            with self.subTest(mode=mode):
+                settings.mode = mode
+                limit = model.j_hk_max(mode)
+                settings.lightness = 1e6
+                self.assertEqual(settings.lightness, limit)
+                settings.lightness_slider = 0.
+                self.assertEqual(settings.lightness, 0.)
+                settings.lightness_slider = .5
+                self.assertAlmostEqual(settings.lightness, 100 * (np.sqrt(1 + limit / 100) - 1),
+                                       delta=.002)
+                settings.lightness_slider = 1.
+                self.assertEqual(settings.lightness, limit)
+        settings.mode = model.ACESCG
+        settings.lightness = 4000.
+        settings.x, settings.y = -.2, .3
+        code = (settings.lightness, settings.x, settings.y)
+        settings.mode = model.REC709_SDR
+        self.assertEqual((settings.lightness, settings.x, settings.y), code)
+        self.assertEqual(settings.lightness_slider, 1.)
+        self.assertFalse(model.evaluate(*code, settings.mode).valid)
+        settings.mode = model.ACESCG
+        self.assertTrue(model.evaluate(*code, settings.mode).valid)
+        settings.lightness, settings.x, settings.y = model.REFERENCE_WHITE_J, 0., 0.
+
     def test_failed_reset_retains_repair_gate_until_native_retry(self):
         session = registered_session()
         instance = session.controller()
@@ -55,21 +99,57 @@ class IntegrationTests(unittest.TestCase):
                 native.color = (.1, .2, .3)
                 original = tuple(native.color)
                 settings = getattr(context.window_manager, 'hdr_color_picker_settings')
-                settings.lightness, settings.x, settings.y = .8, .4, .4
+                settings.mode = model.REC2020_HDR
+                settings.lightness, settings.x, settings.y = 150, -.15, .2
+                initial = (settings.lightness, settings.x, settings.y)
+                picker_gizmo = registered_session().ui.HDRPICKER_GT_slice
                 gizmo = SimpleNamespace(_origin=(24, 64), _size=(240, 240))
-                gizmo._preview = lambda ctx, event: registered_session().ui.HDRPICKER_GT_slice._preview(gizmo, ctx, event)
+                gizmo._preview = lambda ctx, event: picker_gizmo._preview(gizmo, ctx, event)
                 event = SimpleNamespace(mouse_region_x=144, mouse_region_y=184)
-                self.assertEqual(registered_session().ui.HDRPICKER_GT_slice.invoke(gizmo, context, event), {'RUNNING_MODAL'})
+                self.assertEqual(picker_gizmo.test_select(gizmo, context, (24, 64)), -1)
+                self.assertEqual(picker_gizmo.invoke(gizmo, context, event), {'RUNNING_MODAL'})
                 self.assertEqual(tuple(native.color), original)
-                self.assertAlmostEqual(settings.x, .5)
-                self.assertEqual(registered_session().ui.HDRPICKER_GT_slice.modal(gizmo, context, event, set()), {'RUNNING_MODAL'})
-                registered_session().ui.HDRPICKER_GT_slice.exit(gizmo, context, True)
-                np.testing.assert_allclose((settings.x, settings.y), (.4, .4))
+                self.assertEqual((settings.x, settings.y), (0., 0.))
+                self.assertEqual(picker_gizmo.modal(gizmo, context, event, set()), {'RUNNING_MODAL'})
+                picker_gizmo.exit(gizmo, context, True)
+                self.assertEqual((settings.x, settings.y), initial[1:])
                 self.assertEqual(tuple(native.color), original)
+
+                for owner, name, changed in (
+                    (settings, 'mode', model.P3_HDR),
+                    (settings, 'lightness', 160.),
+                    (context.scene.view_settings, 'exposure', context.scene.view_settings.exposure + 1),
+                    (native, 'color', (.15, .2, .25)),
+                ):
+                    with self.subTest(changed=name):
+                        old = getattr(owner, name)
+                        if name == 'color':
+                            old = tuple(old)
+                        self.assertEqual(picker_gizmo.invoke(gizmo, context, event), {'RUNNING_MODAL'})
+                        setattr(owner, name, changed)
+                        before = tuple(native.color)
+                        self.assertEqual(picker_gizmo.modal(gizmo, context, event, set()), {'CANCELLED'})
+                        picker_gizmo.exit(gizmo, context, True)
+                        self.assertEqual((settings.x, settings.y), initial[1:])
+                        self.assertEqual(tuple(native.color), before)
+                        setattr(owner, name, old)
+
                 # Actual WM undo/redo dispatch is covered by the foreground runner.
-                self.assertEqual(registered_session().ui.HDRPICKER_GT_slice.invoke(gizmo, context, event), {'RUNNING_MODAL'})
-                registered_session().ui.HDRPICKER_GT_slice.exit(gizmo, context, False)
+                self.assertEqual(picker_gizmo.invoke(gizmo, context, event), {'RUNNING_MODAL'})
+                picker_gizmo.exit(gizmo, context, False)
                 self.assertGreater(max(paint.brush.color), 1)
+                committed = tuple(native.color)
+                settings.mode = model.REC709_SDR
+                self.assertEqual((settings.lightness, settings.x, settings.y), (150, 0., 0.))
+                self.assertEqual(bpy.ops.hdr_color_picker.confirm(), {'CANCELLED'})
+                self.assertEqual(tuple(native.color), committed)
+                settings.mode = model.REC2020_HDR
+                self.assertEqual(bpy.ops.hdr_color_picker.preset(preset='BLACK'), {'FINISHED'})
+                self.assertEqual(bpy.ops.hdr_color_picker.preset(preset='BRUSH'), {'FINISHED'})
+                pick = model.evaluate(settings.lightness, settings.x, settings.y, settings.mode)
+                self.assertTrue(pick.valid)
+                np.testing.assert_allclose(pick.acescg, brush.current_acescg(context),
+                                           atol=2e-6, rtol=2e-6)
                 # A view feature outside the fidelity gate prevents interaction/write.
                 context.scene.view_settings.use_white_balance = True
                 before = tuple(context.tool_settings.gpencil_paint.brush.color)
@@ -97,7 +177,7 @@ class IntegrationTests(unittest.TestCase):
             context = context_for(native)
             identity = brush.capture(context)
             original = tuple(native.color)
-            pick = model.evaluate(.8, .5, .5)
+            pick = model.evaluate(150, 0, 0, model.REC2020_HDR)
             self.assertTrue(pick.valid)
             self.assertEqual(tuple(native.color), original)  # preview has no write
             brush.commit(context, identity, pick.acescg)
@@ -108,6 +188,11 @@ class IntegrationTests(unittest.TestCase):
             np.testing.assert_allclose(brush.current_acescg(context), pick.acescg, rtol=2e-6, atol=1e-6)
             with self.assertRaises(brush.BrushUnavailable):
                 brush.commit(context, identity, pick.acescg)
+            before = tuple(native.color)
+            # AP1 green is selectable in its cube and negative in Linear Rec.709.
+            with self.assertRaisesRegex(brush.BrushUnavailable, 'cannot be stored'):
+                brush.commit(context, brush.capture(context), (0., 1., 0.))
+            self.assertEqual(tuple(native.color), before)
             native.gpencil_settings.pin_draw_mode = True
             with self.assertRaises(brush.BrushUnavailable):
                 brush.capture(context)
@@ -116,9 +201,10 @@ class IntegrationTests(unittest.TestCase):
 
     def test_native_cpu_worker_dispatch_and_session(self):
         service = registered_session().app.execution.get_runtime()
-        handle = service.submit(JobSpec('picker_slice', dict(j=.5, width=17, height=13, full_rec2020=True)))
+        handle = service.submit(JobSpec('picker_slice',
+                                       dict(j=100, width=17, height=13, mode=model.ACESCG)))
         actual = handle.result(timeout=90)
-        np.testing.assert_array_equal(actual, model.render_slice(.5, 17, 13))
+        np.testing.assert_array_equal(actual, model.render_slice(100, 17, 13, model.ACESCG))
         self.assertNotEqual(service.helpers['bulk'].process.pid, __import__('os').getpid())
 
     def test_private_arenas_and_disable_do_not_touch_peer(self):
@@ -163,7 +249,7 @@ class IntegrationTests(unittest.TestCase):
     def test_controller_cpu_fallback_and_boundary_release(self):
         gpu.init()
         instance = controller.Controller(registered_session().app)
-        settings = SimpleNamespace(lightness=.5, full_rec2020=True)
+        settings = SimpleNamespace(lightness=100, mode=model.ACESCG)
         try:
             instance.gpu_failed = True
             instance.update(bpy.context.scene, settings)
@@ -177,13 +263,43 @@ class IntegrationTests(unittest.TestCase):
         finally:
             instance.close()
 
+    def test_late_slice_result_cannot_replace_the_new_mode(self):
+        instance = controller.Controller(registered_session().app)
+        instance.gpu_failed = True
+        scene = bpy.context.scene
+        settings = SimpleNamespace(lightness=150, mode=model.REC709_SDR)
+        old, new = Mock(), Mock()
+        old.done.return_value = new.done.return_value = False
+        runtime = instance.app.execution.get_runtime()
+        try:
+            with (patch.object(runtime, 'submit', side_effect=[old, new]) as submit,
+                  patch.object(runtime, 'poll'),
+                  patch.object(instance, '_upload') as upload):
+                instance.update(scene, settings)
+                self.assertIs(instance.pending, old)
+                settings.mode = model.P3_HDR
+                old.done.return_value = True
+                instance.update(scene, settings)
+                old.cancel.assert_called_once_with()
+                old.result.assert_not_called()
+                self.assertIs(instance.pending, new)
+                self.assertIsNone(instance.slice_pixels)
+                self.assertIsNone(instance.texture_ref)
+                upload.assert_not_called()
+                self.assertEqual([call.args[0].inputs['mode'] for call in submit.call_args_list],
+                                 [model.REC709_SDR, model.P3_HDR])
+                new.done.return_value = True
+                instance.update(scene, settings)
+                upload.assert_called_once_with(new.result.return_value)
+        finally:
+            instance.close()
+
     def test_pending_preview_is_retired_after_leaving_paint(self):
         instance = registered_session().controller()
         instance.reset()
         instance.gpu_failed = True
-        # The earlier fallback case has a completed .5 slice in this App's
-        # cache. Establish genuinely queued work for the retirement assertion.
-        settings = SimpleNamespace(lightness=.625, full_rec2020=True)
+        # Use a different lightness from the fallback case so this job is queued.
+        settings = SimpleNamespace(lightness=101, mode=model.ACESCG)
         with patch.object(instance.app.execution.get_runtime(), 'poll'):
             instance.update(bpy.context.scene, settings)
         self.assertIsNotNone(instance.pending)
@@ -194,6 +310,10 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(instance.arena.physical_counts(), (0, 0))
 
     def test_repeated_enable_disable_retires_controller_arenas(self):
+        # Earlier tests can initialize the App's default arena as well as the
+        # controller's private arena. Measure the lifecycle of a fresh session.
+        hdr_color_picker.unregister()
+        hdr_color_picker.register()
         previous = []
         for _ in range(3):
             lifecycle = registered_session()

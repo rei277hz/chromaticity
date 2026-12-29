@@ -7,5 +7,6 @@ cd "$repo_root"
 
 exec python3 "$repo_root/tools/ci/format.py" \
     --buildifier "$BUCK_DEFAULT_RUNTIME_RESOURCES/tools/ci/buildifier" \
+    --ruff "$BUCK_DEFAULT_RUNTIME_RESOURCES/tools/ci/ruff" \
     --taplo "$BUCK_DEFAULT_RUNTIME_RESOURCES/tools/ci/taplo" \
     "$@"

@@ -1,0 +1,5 @@
+    float r = (PG_AW/3.05f)*_powf(.01f*height, 1.0f/PG_GAMMA);
+    // Concentrate rows where the opened cone response changes branch.
+    float d = r/(r+200.0f)-.5f, offset = _fabs(d);
+    float distance = _fminf(96.0f*offset, _fminf(4.0f+32.0f*offset, 8.0f+16.0f*offset));
+    float y = d < 0.0f ? 16.0f-distance : 16.0f+distance;

@@ -1,0 +1,22 @@
+__DEVICE__ float3 pg_tone_overlay(float3 xyz, PGSettings s, int width, int height, int x, int y) {
+    if (width < 2 || height < 2 || x < 0 || x >= width || y < 0 || y >= height) return xyz;
+
+    float right = (float)(width-1), top = (float)(height-1);
+    // Sample a local segment so stroke width is measured across the curve in pixels.
+    float x0 = _fmaxf(0.0f, (float)x-1.5f), x1 = _fminf(right, (float)x+1.5f);
+    float v0 = x0/right, v1 = x1/right;
+    if (pg_tone_edited(s)) {
+        float3 sources = pg_tone_sources(s);
+        int inverse = s.mode == 1;
+        v0 = pg_tone_curve(v0*PG_OVERLAY_MAX_J, sources, s, inverse)/PG_OVERLAY_MAX_J;
+        v1 = pg_tone_curve(v1*PG_OVERLAY_MAX_J, sources, s, inverse)/PG_OVERLAY_MAX_J;
+    }
+    // Use the actual ordinate even when it lies outside the frame.
+    float dx = x1-x0, dy = (v1-v0)*top;
+    float px = (float)x-x0, py = (top-(float)y)-v0*top;
+    float t = _fminf(1.0f, _fmaxf(0.0f, (px*dx+py*dy)/(dx*dx+dy*dy)));
+    float opacity = _fminf(1.0f, 1.5f-pg_hypot(px-dx*t, py-dy*t));
+    if (opacity <= 0.0f) return xyz;
+    float3 white = color_xyz(.3127f, .3290f, 1.0f);
+    return xyz*(1.0f-opacity)+white*opacity;
+}

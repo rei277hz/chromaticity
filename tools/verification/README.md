@@ -1,6 +1,6 @@
 # Verification and artifact gates
 
-`buck2 build --remote-only //:verify` combines the A02_1000 Lean proofs with
+`buck2 build --remote-only //:verify` combines the PG 0.1 Lean proofs with
 the shared Invariant and Blender runtime checks. Handwritten Python defines
 machine behavior. Source-bound proofs supply build evidence and produce no
 runtime code. See [the framework authoring guide](../../libraries/invariant/README.md).
@@ -10,32 +10,38 @@ describes the product's own requirements, proofs and delivery gate in
 
 ## Source-bound machine verification
 
-The reusable source model, symbolic interpreter, obligation builder and concrete
-counterexample evaluator live in `libraries/invariant/verification/`. Requirements name invariants,
-function pre/postconditions, relational properties, witnesses, source mutations
-and loop induction clauses. Initialization establishes the invariants; each
-admitted event preserves them. Helper calls, result types, definedness, exceptional
-paths and loop exits are checked against the actual implementation.
+The [verifier](../../libraries/invariant/verification/) reads a policy and
+its `*_proof.py` module as Python syntax trees. It checks initialization and
+preservation of declared invariants, function contracts, transition claims
+and positive witnesses. It also checks helper calls, result types, definedness
+and exceptional paths. Runtime code supplies observations such as collection
+membership and native receipt identity. Adapter tests cover those premises.
 
-Exact identities distinguish booleans, integers and Unicode strings. Finite enum
-labels use nominal solver values; unrestricted strings use codepoint sequences.
-Arbitrary finite tuple queries retain duplicate and empty-input behavior. Loop
-induction proves counting, universal checks and cyclic selection without bounding
-sequence lengths. Requirements cannot assume an unproved helper summary.
+Each proof owner lists its reviewed obligations in `POLICY_REQUIREMENTS` in
+`proofs/inventory.bzl`. Each key selects `proofs/<key>_proof.py`. See the
+[Invariant example](../../libraries/invariant/proofs/inventory.bzl),
+[Blender runtime policies and coordinators](../../libraries/blender-runtime/proofs/inventory.bzl)
+and [Grade policies](../../products/perceptual-grade-blender/proofs/inventory.bzl).
+The [picker inventory](../../products/hdr-color-picker-blender/proofs/inventory.bzl)
+lists only its shared proof dependencies.
+The [Grade workflow](../../products/perceptual-grade-blender/POLICY.md#working-on-a-grade-proof)
+shows how to check a single claim.
 
-The [Blender runtime requirements](../../libraries/blender-runtime/requirements/)
-and [inventory](../../libraries/blender-runtime/requirements/inventory.bzl)
-name the properties, positive witnesses and source mutations.
-Counterexamples execute through ordinary Python; unsupported syntax, solver
-unknown/timeouts, vacuity, missing claims and nonreproducing controls fail closed.
-Native observations and receipt identity remain explicit adapter premises.
+The [`invariant_proofs` macro](../../build_defs/invariant.bzl) checks file coverage
+and declares one `invariant_proof` target per local key. Each target binds the
+policy, proof module, required inventory, verifier sources and pinned Z3 wheel.
+The checker verifies that its running modules and solver match those inputs.
+Buck runs the base proof first, then checks each source mutation independently.
+Each mutation must produce a concrete counterexample for every designated
+claim, and the verifier must reproduce it in Python. Unsupported syntax,
+inconclusive solver answers, timeouts and vacuous premises fail verification.
 
-Each `invariant_proof` action declares the policy, `.inv`, mandatory inventories,
-all verifier modules and pinned Z3 wheel as an exact closure. The checker validates
-its executing modules and solver against those inputs. Successful artifacts include
-SMT queries, the report and a receipt. The receipt binds the closure, source,
-requirements, report and mandatory claim inventories.
-Current Buck actions use a ten-second per-query timeout and Z3 4.15.4.
+The final action checks the results against the same inputs and assembles
+the SMT queries, normalized requirements, report and receipt. The receipt
+binds the original and normalized proof, runtime source, inventory, verifier,
+solver and report. The `[check]`, `[focus]` and `[inventory]` subtargets help
+authors iterate without producing a package receipt. The default Buck timeout
+is ten seconds per query.
 
 ```sh
 buck2 build --remote-only //libraries/invariant:verify //libraries/blender-runtime:verify
@@ -50,20 +56,19 @@ protocol proofs.
 
 ## Lean mathematics
 
-`//products/perceptual-grade-blender:a02_proof` checks Lean theorems in
+`//products/perceptual-grade-blender:pg01_proof` checks Lean theorems in
 [the fitting library](../../libraries/perceptual-grade-lut-fit/proofs/) using
 pinned Lean and Mathlib. It audits transitive axioms. Per-product numeric tests
 separately exercise the implementations against the float64 reference.
 
 ## Archive integrity
 
-Product archives contain exact declared runtime sources; proof bundles remain
-outside the archive. Packaging checks mandatory claims, witnesses, replayed
-mutations, complete input inventories, and that each shipped policy source matches
-its proof receipt. Changed or missing evidence removes stale ZIPs and reports
-rather than leaving a previously accepted artifact. The package report records
-accepted source, report and closure hashes. Native safety assumptions are not
-expanded by an archive integrity check.
+Product archives contain the exact declared runtime sources. Proof bundles
+remain outside the archive. Packaging checks mandatory claims, witnesses,
+replayed mutations, complete input inventories and solver query hashes.
+It compares every covered runtime source with its proof receipt. Changed or
+missing evidence removes stale ZIPs and reports. The package report records
+accepted source, report and closure hashes.
 
 The [component packaging guide](../../build_defs/README.md) describes the source
 ownership and private namespace layout checked by these gates.
@@ -72,7 +77,7 @@ The architecture gate rejects retired package imports, product cross-imports
 and native dependencies in mathematical packages. The generic Invariant framework
 has no Blender dependency. The Blender picker uses the shared
 `blender_runtime` adapter. Grade has its own host integration and checks the
-kernel against A02_1000. DCTL generation has no Blender dependency.
+kernel against PG 0.1. DCTL generation has no Blender dependency.
 
 ```sh
 buck2 test --remote-only //tools/verification/tests:package_boundary //tools/verification/tests:invariant_packaging
@@ -101,8 +106,7 @@ archived outside the source tree at `../perceptual-grade-proof-archive/` relativ
 to the repository root. The archive records original paths and file hashes.
 Pre-cutout documentation is retained there as historical context.
 
-The archived results apply only to their original inputs. Archived DSL sources,
-generators, receipts and historical equivalence reports are not inputs to the
-shared `.inv` proofs. The current gate verifies the checked-in Python source
-and its current obligations; it does not claim preservation of all historical
-formal obligations or revive the unfinished Rocq migration.
+The archived results apply only to their original inputs. The current gate
+verifies the checked-in Python policies against their current Python proof
+modules. Historical equivalence reports and the unfinished Rocq migration
+remain outside its scope.

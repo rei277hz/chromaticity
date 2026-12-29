@@ -109,7 +109,7 @@ def generate(packages, output_dir):
         PARAMETER_BANK_BINDINGS,
     )
     from color_tools.kernel.grade_bindings import PARAMETER_ROLE_BINDING
-    from color_tools.kernel.grade_parameters import PARAMETER_ROLES, parameter_bank_images
+    from color_tools.kernel.grade_parameters import PARAMETER_ROLES
     from color_tools.kernel.node_templates import SCHEMA as TEMPLATE_MANIFEST_SCHEMA
     from color_tools.kernel.node_templates import TEMPLATE_VARIANT, structure_receipt
     from color_tools.template_build.stack_shader_emitter import grade_source
@@ -142,15 +142,12 @@ def generate(packages, output_dir):
         grade_work[tree_type] = _grade_work(built.tree, node_attribution)
         record = tag_template(built.tree, key, "grade")
         parameter_primaries = [built.tree[key] for key in PARAMETER_BANK_BINDINGS]
-        parameter_images = [
-            image
-            for primary in parameter_primaries
-            for image in parameter_bank_images(primary).values()
-        ]
         for bank in (0, 1):
             for role in PARAMETER_ROLES:
                 for name in record["slots"].get(f"{role}:{bank}", ()):
                     built.tree.nodes[name].image = None
+        for name in record["slots"]["capacity"]:
+            built.tree.nodes[name].image = None
         for binding in PARAMETER_BANK_BINDINGS:
             if binding in built.tree:
                 del built.tree[binding]
@@ -159,7 +156,7 @@ def generate(packages, output_dir):
                 binding_key = PARAMETER_ROLE_BINDING + role
                 if binding_key in primary:
                     del primary[binding_key]
-        for image in parameter_images:
+        for image in built.images:
             if image.users != 0:
                 raise RuntimeError("Grade template retained a parameter Image")
             bpy.data.images.remove(image)
@@ -181,7 +178,7 @@ def generate(packages, output_dir):
             name=f"PG Template Stack {tree_type.removesuffix('NodeTree')}",
         )
         record = tag_template(tree, key, "stack")
-        for role in ("lut", "basis", "config"):
+        for role in ("lut", "basis", "config", "capacity"):
             for name in record["slots"].get(role, ()):
                 tree.nodes[name].image = None
         for image in images:

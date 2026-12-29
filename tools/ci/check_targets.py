@@ -12,6 +12,8 @@ import sys
 MANIFEST = Path(__file__).with_name("targets.json")
 PRODUCT = "//products/perceptual-grade-blender"
 REQUIRED_PROOFS = PRODUCT + ":verify_policies"
+PROOF_BUNDLE = PRODUCT + ":policy_evidence"
+EXTENSION = PRODUCT + ":extension"
 REFERENCE_PROOFS = "//libraries/perceptual-grade-reference/proofs"
 VALIDATION_KINDS = frozenset({"invariant_proof", "invariant_bundle", "verification_group"})
 EXCLUDED_PROJECTS = (
@@ -53,7 +55,7 @@ def requested(selection):
 def inspect_closure(data, labels):
     if not isinstance(data, dict) or not data:
         raise ValueError("Buck returned no dependency-closure attributes")
-    closure = {}
+    closure, edges = {}, {}
     for label, attributes in data.items():
         if not isinstance(label, str) or not isinstance(attributes, dict):
             raise ValueError("Buck returned malformed dependency-closure attributes")
@@ -64,6 +66,13 @@ def inspect_closure(data, labels):
         if key in closure:
             raise ValueError(f"Buck returned duplicate dependency target {key}")
         closure[key] = kind
+        if key in (REQUIRED_PROOFS, PROOF_BUNDLE, EXTENSION):
+            # buck.deps drops subtarget suffixes. A proof's [inputs] alone
+            # cannot satisfy a gate that must consume its full result.
+            deps = attributes.get("buck.deps" if key == EXTENSION else "deps")
+            if not isinstance(deps, list) or any(not isinstance(dep, str) for dep in deps):
+                raise ValueError(f"Buck omitted direct dependencies for {label}")
+            edges[key] = {normalized(dep) for dep in deps}
     missing = sorted(set(labels) - closure.keys())
     if missing:
         raise ValueError("Buck dependency closure omitted requested targets: " + ", ".join(missing))
@@ -78,9 +87,15 @@ def inspect_closure(data, labels):
                         for root in EXCLUDED_PROJECTS)]
     if closure.get(REQUIRED_PROOFS) != "verification_group":
         raise ValueError("The required product proof gate must be a verification_group")
-    if not any(kind == "invariant_proof" and within(label, PRODUCT)
-               for label, kind in closure.items()):
-        raise ValueError("The CI dependency closure contains no Perceptual Grade policy proofs")
+    proofs = {label for label, kind in closure.items()
+              if kind == "invariant_proof" and within(label, PRODUCT)}
+    if not proofs:
+        raise ValueError("No Perceptual Grade policy proofs declared")
+    if closure.get(PROOF_BUNDLE) != "invariant_bundle" or PROOF_BUNDLE not in edges.get(EXTENSION, set()):
+        raise ValueError("The extension must depend on " + PROOF_BUNDLE)
+    for gate in (REQUIRED_PROOFS, PROOF_BUNDLE):
+        if missing := proofs - edges[gate]:
+            raise ValueError(f"{gate} omits policy proofs: " + ", ".join(sorted(missing)))
     return closure, forbidden
 
 
@@ -88,9 +103,12 @@ def check(selection):
     """Check the dependency graph without executing any build or validation action."""
     try:
         labels = requested(selection)
-        query = "deps(set(" + " ".join(json.dumps(label) for label in labels) + "))"
+        # Include even disconnected proof rules. A test may use a proof's
+        # inputs without ever running the full proof or packaging its result.
+        query = ("deps(set(" + " ".join(json.dumps(label) for label in labels) + "))"
+                 + f' + kind("invariant_proof", {PRODUCT}:)')
         result = subprocess.run([
-            "buck2", "uquery", query, "--json", "--output-attribute", r"^buck\.type$",
+            "buck2", "uquery", query, "--json", "--output-attribute", r"^(buck\.(type|deps)|deps)$",
         ], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         if result.returncode:
             print("Cannot verify Perceptual Grade CI targets: Buck dependency query failed.", file=sys.stderr)
@@ -103,7 +121,9 @@ def check(selection):
             for label, kind in forbidden:
                 print(f"  {label} ({kind})", file=sys.stderr)
             return 1
-        print(f"Perceptual Grade CI selection (including policy proofs): {len(labels)} requested targets, {len(closure)} dependency targets.")
+        count = sum(kind == "invariant_proof" for kind in closure.values())
+        print(f"Perceptual Grade CI selection includes {count} policy proofs, "
+              f"{len(labels)} requested targets and {len(closure)} dependency targets.")
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot verify Perceptual Grade CI targets: {error}", file=sys.stderr)

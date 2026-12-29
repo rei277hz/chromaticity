@@ -1,27 +1,38 @@
+__DEVICE__ float3 pg_output_chart(float3 q, PGSettings s) {
+    float chroma = pg_hypot(q.y, q.z);
+    float strength = s.shoulder.strength;
+    if (chroma == 0.0f || strength == 0.0f) return q;
+    int gamut = s.mode-2;
+    float hue = 57.2957795131f*_atan2f(q.z, q.y);
+    float height = _fabs(q.x);
+    float b = pg_gamut_capacity(gamut, hue, height);
+    if (b == 0.0f)
+        return make_float3(q.x, (1.0f-strength)*q.y, (1.0f-strength)*q.z);
 
-// Evaluate the two quadratic branches in normalized channel coordinates.
-// At the join where the channel is zero, value and slope agree exactly.
-__DEVICE__ float pg_channel(float channel, float peak, float threshold, float reach) {
-    float w = 1.0f - threshold;
-    if (reach == 0.0f || w == 0.0f) return _fmaxf(channel, 0.0f);
-    if (channel >= peak*w) return channel;
-    if (channel <= -peak*reach) return 0.0f;
-    float join = .5f*w*reach / (w+reach);
-    float v = channel / peak;
-    float t = v < 0.0f ? 1.0f + v/reach : 1.0f - v/w;
-    return _fmaxf(channel, 0.0f) + peak*(join*t*t);
+    // Apply the shoulder relative to the incoming capacity at every Density.
+    float knee = s.shoulder.knee;
+    float start = knee*b;
+    if (chroma <= start) return q;
+    float retained = pg_half_power_excess(chroma-start, (1.0f-knee)*b);
+    float compressed = (1.0f-strength)*chroma + strength*_fminf(b, start+retained);
+    if (compressed >= chroma) return q;
+    float gain = compressed/chroma;
+    if (s.density != 0.0f) {
+        // Stable difference of compressed/(compressed+b) and chroma/(chroma+b).
+        float delta = -((chroma-compressed)/(chroma+b))*(b/(compressed+b));
+        q.x *= _exp2f(4.0f*s.density*delta);
+        // Keep the compressed fraction of the capacity at the new lightness.
+        gain *= pg_gamut_capacity(gamut, hue, _fabs(q.x))/b;
+    }
+    return make_float3(q.x, q.y*gain, q.z*gain);
 }
 
-__DEVICE__ float3 pg_output(float3 xyz, PGSettings s) {
-    PGOutputGamut gamut = pg_output_gamut(s.mode - 2);
+__DEVICE__ float3 pg_output_clip(float3 xyz, PGSettings s) {
+    if (!s.clipNegative) return xyz;
+    PGOutputGamut gamut = pg_output_gamut(s.mode-2);
     float3 rgb = color_mv(gamut.to_rgb, xyz);
     if (!color_finite3(rgb)) return rgb;
-    float peak = _fmaxf(rgb.x, _fmaxf(rgb.y, rgb.z));
-    if (peak <= 0.0f) return color_zero3();
-    float reach = s.limit - 1.0f;
-    float3 mapped = make_float3(pg_channel(rgb.x, peak, s.thresholds.x, reach),
-                                pg_channel(rgb.y, peak, s.thresholds.y, reach),
-                                pg_channel(rgb.z, peak, s.thresholds.z, reach));
-    if (mapped.x == rgb.x && mapped.y == rgb.y && mapped.z == rgb.z) return xyz;
-    return color_mv(gamut.to_xyz, mapped);
+    if (rgb.x >= 0.0f && rgb.y >= 0.0f && rgb.z >= 0.0f) return xyz;
+    return color_mv(gamut.to_xyz, make_float3(_fmaxf(rgb.x, 0.0f), _fmaxf(rgb.y, 0.0f),
+                                             _fmaxf(rgb.z, 0.0f)));
 }

@@ -4,7 +4,7 @@ The benchmark measures the installed Shader Grade in Blender's rendered Eevee
 viewport on the pinned Linux Xvfb/Mesa llvmpipe fixture. Exposure and Input Midtones EV
 exercise the Linear and Tone update paths. llvmpipe executes GPU work on the CPU.
 
-## A02_1000 drag sample
+## previous model drag sample
 
 One three-second drag per control on the Blender 5.3.1 llvmpipe worker
 produced these acceptance-to-capture times. Both final palettes matched
@@ -56,7 +56,7 @@ native motion must be accepted before injecting the next. The achieved rate can
 therefore fall below the requested 20 Hz when Blender's event loop is busy.
 
 The fixture uses fixed emission swatches, display settings, viewport size, and
-sampling. The lut-fit A02_1000 evaluator supplies expected display colors
+sampling. The lut-fit previous model evaluator supplies expected display colors
 outside measured intervals. Calibration verifies that the mouse recipes actually change
 the intended controls and produce distinguishable palettes. A match requires
 all four swatches. Stale or ambiguous colors do not complete an edit.

@@ -16,16 +16,20 @@ def host_source(source):
     variables = "\n".join(declarations)
     return f"""#include "float3.h"
 #include <stdio.h>
+#include <string.h>
 {body(source)}
 {variables}
 {entry(source)}
-int main() {{
+int main(int argc, char **argv) {{
+    bool enter_only = argc == 2 && strcmp(argv[1], "--enter") == 0;
+    if (argc != 1 && !enter_only) return 2;
     if (scanf("{"".join(formats)}", {", ".join(addresses)}) != {len(addresses)}) return 2;
     float red, green, blue;
     int width, height, x, y;
     int fields;
     while ((fields = scanf("%f%f%f%d%d%d%d", &red, &green, &blue, &width, &height, &x, &y)) == 7) {{
-        float3 pixel = transform(width, height, x, y, red, green, blue);
+        float3 pixel = enter_only ? pg_enter(make_float3(red, green, blue))
+                                  : transform(width, height, x, y, red, green, blue);
         printf("%.9g %.9g %.9g\\n", pixel.x, pixel.y, pixel.z);
     }}
     return fields == EOF ? 0 : 2;

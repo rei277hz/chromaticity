@@ -21,10 +21,16 @@ class TargetGuardTests(unittest.TestCase):
         }
         self.closure = {"root" + label: {"buck.type": "alias"}
                         for label in check_targets.requested(self.selection)}
+        self.proofs = ["root" + check_targets.PRODUCT + ":proof_" + name
+                       for name in ("node", "vectorscope", "vectorscope_scope")]
         self.closure["root" + check_targets.REQUIRED_PROOFS] = {
-            "buck.type": "verification_group"}
-        self.closure["root" + check_targets.PRODUCT + ":proof_node"] = {
-            "buck.type": "invariant_proof"}
+            "buck.type": "verification_group", "buck.deps": self.proofs, "deps": self.proofs}
+        self.closure["root" + check_targets.PROOF_BUNDLE] = {
+            "buck.type": "invariant_bundle", "buck.deps": self.proofs, "deps": self.proofs}
+        self.closure["root" + check_targets.EXTENSION] = {
+            "buck.type": "generate", "buck.deps": ["root" + check_targets.PROOF_BUNDLE]}
+        for label in self.proofs:
+            self.closure[label] = {"buck.type": "invariant_proof"}
         self.closure["root//libraries/invariant:verifier"] = {
             "buck.type": "python_binary"}
         self.output = io.StringIO()
@@ -37,6 +43,7 @@ class TargetGuardTests(unittest.TestCase):
                 status = check_targets.check(self.selection)
             command = invocation.call_args.args[0]
             self.assertEqual(command[:2], ["buck2", "uquery"])
+            self.assertIn('kind("invariant_proof", //products/perceptual-grade-blender:)', command[2])
             self.assertNotIn("//tools/rust-build:distribution", command[2])
             self.assertEqual(invocation.call_count, 1)
         return status
@@ -91,11 +98,29 @@ class TargetGuardTests(unittest.TestCase):
 
     def test_proof_gate_cannot_be_replaced_by_an_alias_or_empty_group(self):
         closure = dict(self.closure)
-        closure["root" + check_targets.REQUIRED_PROOFS] = {"buck.type": "alias"}
+        closure["root" + check_targets.REQUIRED_PROOFS] = {"buck.type": "alias", "deps": self.proofs}
         self.assertEqual(self.check(closure), 1)
         closure = dict(self.closure)
-        del closure["root" + check_targets.PRODUCT + ":proof_node"]
+        for label in self.proofs:
+            del closure[label]
         self.assertEqual(self.check(closure), 1)
+
+    def test_both_gates_require_every_proof_even_when_two_share_a_source(self):
+        for gate in (check_targets.REQUIRED_PROOFS, check_targets.PROOF_BUNDLE):
+            key = "root" + gate
+            for deps in ([], self.proofs[:-1], [*self.proofs[:-1], self.proofs[-1] + "[inputs]"]):
+                with self.subTest(gate=gate, deps=deps):
+                    closure = {**self.closure, key: {**self.closure[key], "deps": deps}}
+                    self.assertEqual(self.check(closure), 1)
+                    self.assertIn("proof_vectorscope_scope", self.output.getvalue())
+
+    def test_extension_requires_evidence_and_disconnected_proofs_fail(self):
+        key = "root" + check_targets.EXTENSION
+        for attrs in ({"buck.type": "generate"}, {"buck.type": "generate", "buck.deps": []}):
+            self.assertEqual(self.check({**self.closure, key: attrs}), 1)
+        extra = "root" + check_targets.PRODUCT + ":proof_extra"
+        self.assertEqual(self.check({**self.closure, extra: {"buck.type": "invariant_proof"}}), 1)
+        self.assertIn("proof_extra", self.output.getvalue())
 
     def test_query_failure_is_not_a_clean_closure(self):
         self.assertEqual(self.check(exit_code=1), 1)

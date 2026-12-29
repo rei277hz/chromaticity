@@ -1,0 +1,8 @@
+    float3 result = pg_hk_compress(xyz, q, rgb, s);
+    if (peak < deficit) {
+        // Meet the all-negative branch continuously as the last positive
+        // component falls to zero. At full Strength its residual vanishes.
+        float visible = pg_hk_fade(peak/deficit);
+        result = result*visible + xyz*((1.0f-strength)*(1.0f-visible));
+    }
+    return result;

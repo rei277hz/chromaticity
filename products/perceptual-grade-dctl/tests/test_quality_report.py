@@ -10,7 +10,7 @@ class QualityReportTest(unittest.TestCase):
         folder = Path(os.environ["REPORT"])
         report = json.loads((folder / "report.json").read_text())
         summary = (folder / "summary.md").read_text()
-        self.assertEqual(report["model"], "A02-1000")
+        self.assertEqual(report["model"], os.environ["MODEL"])
         self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
         self.assertTrue(report["passed"])

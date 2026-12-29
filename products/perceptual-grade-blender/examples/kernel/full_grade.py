@@ -11,9 +11,9 @@ def build_example(tree_type='ShaderNodeTree'):
         linear=LinearSettings(exposure=.7, balance=(.15, -.12)),
         tone=ToneSettings(
             input_ev=(1., -.5, .25),
-            tone_tangent_stops=.25,
+            midtone_contrast=.25,
             shadow_contrast=.1,
-            color_follows_contrast=.5,
+            white_contrast=.5,
             merged_black_level=1.,
         ),
         warp=Warp6Settings(
@@ -27,7 +27,8 @@ def build_example(tree_type='ShaderNodeTree'):
         appearance=AppearanceSettings(
             saturation_contrast=1.1,
             saturation_stops=.1,
-            sqrt_chroma_compression_strength=.5,
+            shadow_saturation=.25,
+            highlight_saturation=-.1,
         ),
     )
     prepared = prepare(settings)

@@ -1,247 +1,242 @@
-"""Exercise the installed float32 transform against the live A02 fit model."""
+"""Compare the PG 0.1 DCTL with the public float64 evaluator."""
 import unittest
 
+import jax
 import numpy as np
 
-from tests.support import a02_reference as ref, oracle
-from tests.support.a02_reference import ui
+from color_tools.perceptual_grade_lut_fit import ap1_guard, chart, linear, pg01_model, pg01_spec
+from tests.support import oracle, reference as ref
+from tests.support.reference import ui
 
 
-PIXELS = np.array([[.25, .18, .04], [.15, .07, .42], [.5, .8, .2], [3., 1., .8],
-                   [-.09, -.07, -.04], [-.16, .23, .63], [0., 0., 0.],
-                   [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.]], dtype=np.float32)
+COMPRESS = jax.jit(pg01_model.compress, static_argnames=("gamut",))
+PIXELS = np.array([
+    [.25, .18, .04], [-.09, -.07, -.04], [-.16, .23, .63], [0., -0., 0.],
+    [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.], [2., 1., .05],
+], dtype=np.float32)
+# Inverse Rec.709 transfer for the white, red and blue 75% bars.
+BARS = ((.75 + .099) / 1.099)**(1. / .45) * np.array([[1., 1., 1.], [1., 0., 0.], [0., 0., 1.]])
 
 
-class NumericalTests(unittest.TestCase):
+class GradeNumericalTests(unittest.TestCase):
     def assert_xyz_close(self, actual, expected, inputs):
-        self.assertTrue(np.isfinite(expected).all())
-        self.assertTrue(np.isfinite(actual).all())
-        ratio = np.max(abs(actual.astype(np.float64) - expected), axis=-1) / ref.tolerance(expected)
+        self.assertTrue(np.isfinite(actual).all() and np.isfinite(expected).all())
+        ratio = np.max(np.abs(actual.astype("f8") - expected), axis=-1) / ref.tolerance(expected)
         i = int(np.argmax(ratio))
         self.assertLessEqual(ratio[i], 1., (inputs[i], actual[i], expected[i]))
+        return ratio[i]
 
-    def compare(self, values, controls):
-        pixels = np.asarray(values, dtype=np.float32)
-        actual = oracle.run(pixels, controls)
-        self.assert_xyz_close(actual, ref.apply(pixels, controls), pixels)
-        return actual
+    def test_full_grade_agrees_with_fitter(self):
+        # Exercise all open Grade controls followed by the forward AP1 stage in one operation.
+        settings = ref.mixed() | ref.OUTPUT | ui(mode=2, compression_density=-.193)
+        controls = pg01_model.controls(ref.DESIGN, ref.parameters(settings), "aces")
+        advertised = controls["grade"] | controls["output"]
+        self.assertEqual(len(controls["grade"]), 61)
+        self.assertEqual(set(controls["output"]), {"compression_strength", "compression_knee", "compression_density"})
+        for name, value in advertised.items():
+            self.assertAlmostEqual(value, np.float32(settings["ui_" + name]), delta=1.e-7)
+        self.assert_xyz_close(oracle.run(PIXELS, settings), ref.apply(PIXELS, settings), PIXELS)
 
-    def round_trip(self, values, controls):
-        pixels = np.asarray(values, dtype=np.float32)
-        forward = self.compare(pixels, controls)
-        inverse = self.compare(forward, controls | ui(mode=1))
-        self.assert_xyz_close(inverse, pixels, pixels)
-        return forward
+    def test_linear_balance_at_75_percent_bars(self):
+        xyz = BARS @ ref.REC709.T
+        for index, axis in enumerate(("cr_balance", "yb_balance"), start=1):
+            with self.subTest(axis=axis):
+                settings = ui(**{axis: 1.})
+                expected = xyz.copy()
+                expected[index] *= .5
+                actual = oracle.run(xyz, settings)
+                np.testing.assert_allclose(actual, expected, rtol=1.e-5, atol=1.e-6)
+                recovered = oracle.run(actual, settings | ui(mode=1))
+                np.testing.assert_allclose(recovered, xyz, rtol=1.e-5, atol=1.e-6)
 
-    def assert_diagnostic(self, settings, pixels=PIXELS[:2]):
-        # Two stripes away from the lettering at the centre of the frame.
-        for x, level in ((0, .06), (60, 1.)):
-            expected = ref.REC709 @ [level, 0., level]
-            np.testing.assert_allclose(oracle.run(pixels, settings, x=x),
-                                       np.tile(expected, (len(pixels), 1)), rtol=1.e-6)
+    def test_linear_heading_and_spread_in_linear_cb_cr(self):
+        def chroma(rgb):
+            luma = rgb @ np.array([.2126, .7152, .0722])
+            return np.column_stack(((rgb[:, 2] - luma) / 1.8556, (rgb[:, 0] - luma) / 1.5748))
 
-    def test_physical_mapping_and_defaults(self):
-        native = ref.slider_values(ref.DESIGN.reset)
-        declared = {item["name"]: item["default"] for item in oracle.ui()}
-        self.assertEqual(declared.pop("ui_mode"), 0)
-        self.assertEqual(native.keys(), declared.keys())
-        for key in native:
-            with self.subTest(control=key):
-                self.assertEqual(np.float32(declared[key]), np.float32(native[key]))
-        edits = ref.mixed() | ref.OUTPUT
-        self.assertEqual(native.keys(), edits.keys())
-        decoded = ref.slider_values(ref.parameters(edits))
-        for key, value in edits.items():
-            with self.subTest(control=key):
-                self.assertAlmostEqual(decoded[key], float(np.float32(value)), places=10)
+        xyz = BARS @ ref.REC709.T
+        settings = ui(cr_spread=20., yb_spread=-30., cr_heading=20., yb_heading=-10.)
+        actual = oracle.run(xyz, settings)
+        np.testing.assert_allclose(actual[:, 1], xyz[:, 1], rtol=1.e-5, atol=2.e-6)
+        cb, cr = chroma(BARS).T
+        angle = np.deg2rad([0., 20., -10.])
+        expected = np.column_stack((cb*np.cos(angle) - cr*np.sin(angle), cb*np.sin(angle) + cr*np.cos(angle)))
+        expected *= np.array([1., 1.2, .7])[:, None]
+        np.testing.assert_allclose(chroma(actual @ np.linalg.inv(ref.REC709).T), expected, atol=3.e-6, rtol=1.e-5)
+        np.testing.assert_allclose(oracle.run(actual, settings | ui(mode=1)), xyz, atol=3.e-6, rtol=1.e-5)
 
-    def test_open_reset_is_bit_exact_even_with_unused_output(self):
-        pixels = np.vstack([PIXELS, [[0., -0., 0.], [-2048., 3., 128.], [-1., -2., -3.],
-                                    [1.e-25, -1.e-25, 1.e12], [np.finfo("f4").max, 1., 0.]]]).astype("f4")
-        for direction in (0, 1):
-            for extra in ({}, ref.OUTPUT, ui(output_shared_limit=np.inf, output_cyan_threshold=-1.)):
-                result = oracle.run(pixels, ui(mode=direction) | extra)
-                np.testing.assert_array_equal(result.view("u4"), pixels.view("u4"))
+    def test_linear_collapsed_axis_rejects_inverse(self):
+        xyz = BARS @ ref.REC709.T
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(xyz), 1))
+        for index, axis in enumerate(("cr_spread", "yb_spread"), start=1):
+            with self.subTest(axis=axis):
+                settings = ui(**{axis: -100.})
+                expected = xyz.copy()
+                expected[index] = xyz[index, 1] * ref.WHITE
+                actual = oracle.run(xyz, settings)
+                np.testing.assert_allclose(actual, expected, rtol=1.e-5, atol=1.e-6)
+                np.testing.assert_allclose(oracle.run(actual, settings | ui(mode=1)), error, rtol=1.e-6)
 
-    def test_all_controls_and_both_directions(self):
-        controls = ref.mixed()
-        self.round_trip(PIXELS, controls)
-        inverse = self.compare(PIXELS, controls | ui(mode=1))
-        self.assert_xyz_close(oracle.run(inverse, controls), PIXELS, PIXELS)
-        for mode in ref.GAMUTS:
-            with self.subTest(mode=mode):
-                self.compare(PIXELS, controls | ref.OUTPUT | ui(mode=mode))
+    def test_frozen_landmarks(self):
+        layout = pg01_spec
+        np.testing.assert_allclose(list(layout.DESTINATIONS.values()), ref.DESIGN.reset[9:12], rtol=1.e-10)
+        np.testing.assert_allclose(layout.SATURATION, ref.DESIGN.saturation, rtol=1.e-12)
+        self.assertEqual(layout.SATURATION_PIVOT, ref.DESIGN.saturation_pivot)
+        self.assertEqual(layout.REGIONAL_PEAK, ref.DESIGN.regional_peak)
+        # Sample the neutral knots, their signed extensions and chromatic
+        # rays around the Toning, Black Level and regional boundaries.
+        anchors = np.r_[layout.TONE_J, layout.TONING_J, layout.BLACK_ENDPOINT, layout.REGIONAL_PEAK]
+        samples = np.r_[anchors, -anchors, np.linspace(1., layout.REGIONAL_PEAK, 50)]
+        xyz = ref.polar(samples[:, None], [0., 8., 42.], [0., 45., 210.]).astype("f4")
+        edits = (
+            ui(merged_black_level=layout.MAX_BLACK),
+            ui(shadow_saturation=1.5, highlight_saturation=-1.5, saturation_contrast=1.55),
+            ref.mixed(),
+        )
+        for edit in edits:
+            for mode in (0, 1):
+                settings = edit | ui(mode=mode)
+                self.assert_xyz_close(oracle.run(xyz, settings), ref.apply(xyz, settings), xyz)
 
-    def test_open_slider_endpoints_against_a02(self):
-        # Exercise each sector on both sides of its midpoint and all five Toning anchors.
-        probes = np.vstack([PIXELS, ref.polar(45., 28., np.arange(0., 360., 15.)),
-                            ref.polar([*ref.DESIGN.locations[2:5], 100., ref.DESIGN.locations[8]],
-                                      6., 25.)])
-        sliders = [item for item in oracle.ui() if item["type"] == "DCTLUI_SLIDER_FLOAT"]
-        rotations = [s["name"] for s in sliders if "radial_hue_offset" in s["name"]]
-        for item in sliders:
-            key = item["name"]
-            edits = {}
-            if key in rotations:
-                # A single 180-degree rotation would cross its neighbors.
-                if key != rotations[0]:
-                    continue
-            elif key == "ui_input_midtones_ev":
-                edits = ui(input_shadows_ev=-2.)
-            elif key in ("ui_tone_tangent_stops", "ui_color_follows_contrast"):
-                edits = ui(input_midtones_ev=-1.)
-            elif key in ("ui_saturation_knee", "ui_compression_slope"):
-                edits = ui(sqrt_chroma_compression_strength=.25)
-            elif key == "ui_warp_neutral_protection":
-                edits = ui(warp_exposure_stops_red=1.)
-            for bound in ("min", "max"):
-                with self.subTest(control=key, bound=bound):
-                    value = item[bound]
-                    settings = dict.fromkeys(rotations, value) if key in rotations else edits | {key: value}
-                    self.compare(probes, settings)
+    def test_regional_stop_endpoints_and_inverse(self):
+        # The two groups lie on the full shadow and highlight plateaus.
+        # Independently restore H-K after scaling C/|J_A| by four or one quarter.
+        j = np.array([2., -2., 350., -350.])
+        c = np.array([.125, .125, 15., 15.])
+        h2 = j*j + pg01_spec.HK*c
+        pixels = ref.polar(j, c, 32.).astype("f4")
+        for direction in (-1., 1.):
+            settings = ui(shadow_saturation=2.*direction, highlight_saturation=-2.*direction)
+            gain = np.exp2(direction*np.array([2., 2., -2., -2.]))
+            k = pg01_spec.HK*c*gain
+            ray = 2.*h2/(k + np.sqrt(k*k + 4.*j*j*h2))
+            expected = ref.polar(j*ray, c*gain*ray, 32.)
+            moved = oracle.run(pixels, settings)
+            self.assert_xyz_close(moved, expected, pixels)
+            self.assert_xyz_close(oracle.run(moved, settings | ui(mode=1)), pixels, moved)
+            combined = settings | ui(saturation_contrast=1.4, saturation_stops=-.25)
+            self.assert_xyz_close(oracle.run(pixels, combined), ref.apply(pixels, combined), pixels)
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(pixels), 1))
+        outside = np.nextafter(np.float32(2.), np.float32(np.inf))
+        for name in ("shadow_saturation", "highlight_saturation"):
+            for value in (-outside, outside):
+                np.testing.assert_allclose(oracle.run(pixels, ui(**{name: value})), error, rtol=1.e-6)
 
-    def test_linear_signed_hdr_white_projection_and_singular_inverse(self):
-        values = np.array([-13., 2048.])[:, None] * ref.WHITE * [1.02, 1., .98]
-        result = self.round_trip(values, ui(exposure=1.))
-        self.assertLess(result[0].max(), 0.)
-        self.assertGreater(result[1].min(), 1024.)
-        self.compare(PIXELS, ui(source_x=.8, source_y=.7))
-        for key in ("ui_cr_spread", "ui_yb_spread"):
-            self.compare(PIXELS, {key: -100.})
-            self.assert_diagnostic({key: -100., "ui_mode": 1})
-
-    def test_tone_exact_signed_landmarks_and_linear_tail(self):
-        # Raising the source by one stop doubles its nits. The destinations
-        # stay fixed, including diffuse white and the 1,000-nit high anchor.
-        target = np.array([203. / 1024., 50.75, 203., 1000.])
-        source = target * [2., .5, 1., 2.]
-        neutral = source[:, None] / 203. * ref.WHITE
-        expected = target[:, None] / 203. * ref.WHITE
-        settings = ui(input_shadows_ev=1., input_midtones_ev=-1., input_highlights_ev=1.,
-                      shadow_contrast=.6, color_follows_contrast=.45)
-        for tangent in (-4., 0., 4.):
-            with self.subTest(tangent=tangent):
-                controls = settings | ui(tone_tangent_stops=tangent)
-                samples = np.vstack([neutral, -neutral])
-                actual = self.compare(samples, controls)
-                self.assert_xyz_close(actual, np.vstack([expected, -expected]), samples)
-                self.compare(np.vstack([PIXELS, 12. * ref.WHITE]), controls)
-        # Distinct nit values can still need the fitter's 0.1 J_A spacing guard.
-        self.compare(PIXELS, ui(input_shadows_ev=4., input_midtones_ev=-3.999))
-
-    def test_warp_seams_half_sectors_and_large_rotations(self):
-        h = (np.arange(0., 360., 30.)[:, None] + [-.02, 0., .02]).ravel()
-        values = ref.polar(48., 20., h)
-        warp = {k: v for k, v in ref.mixed().items() if k.startswith("ui_warp_")}
-        warp.update(ui(warp_midpoint_density_magenta_red=-.7, warp_midpoint_hue_magenta_red=65.))
-        self.round_trip(values, warp)
-        for rotation in (120., 180.):
-            # A continuous rotation can straddle the two ends of the UI.
-            angles = {k: (v + rotation + 180.) % 360. - 180.
-                      for k, v in warp.items() if "radial_hue_offset" in k}
-            with self.subTest(rotation=rotation):
-                self.round_trip(values, warp | angles)
-
-    def test_warp_exposure_uses_final_hue_and_preserves_neutrals(self):
-        # The Red anchor ends at Yellow, where Exposure is +1 EV.
-        rotation = {"ui_warp_radial_hue_offset_" + hue: 60.
-                    for hue in ("red", "yellow", "green", "cyan", "blue", "magenta")}
-        colors = ref.polar(40., [0., 8., 24., 40.], 30.)
-        shifted = self.round_trip(colors, rotation | ui(warp_exposure_stops_yellow=1.,
-                                                         warp_neutral_protection=.2))
-        np.testing.assert_allclose(shifted[0], colors[0], rtol=1.e-5)
-        self.assertGreater(np.max(abs(shifted[1:] - oracle.run(colors, rotation)[1:])), .01)
-
-    def test_black_lift_and_toning_on_both_signs(self):
-        m = ref.DESIGN.locations[6]
-        levels = np.array([0., .5, 4., 14., m / 2., m, 95., 150., 240.])
-        neutral = ref.polar(np.r_[-levels[:0:-1], levels], 0., 0.)
-        maximum = m * (1. - np.sqrt(.1))
-        for lift in (4., maximum):
-            raised = self.compare(neutral, ui(merged_black_level=lift))
-            self.assertTrue(np.all(np.diff(raised[:, 1]) > 0.))
-            self.assertGreater(raised[len(levels) - 1, 1], 0.)
-        self.round_trip(neutral, ui(merged_black_level=3.))
-        # Include the smooth black fade, the five knots and extrapolation.
-        _, _, x, y, z, _, _, _, high, *_ = ref.DESIGN.locations
-        knots = np.array([0., .25 * x, x, y, z, 100., high, high * 1.25])
-        toning = {key: value for key, value in ref.mixed().items() if key.startswith("ui_toning_")}
-        self.round_trip(ref.polar(np.r_[knots, -knots], 17., 58.), toning)
-
-    def test_saturation_gain_and_half_power_compression(self):
-        levels = np.array([0., 2., 12., 49., 79.99, 80., 80.01, 120., 300., 1100.])
-        colors = ref.polar(np.r_[levels, -levels], 33., 32.)
-        for slope in (-.4, 0., .45):
-            for knee in (0., .65, .95):
-                with self.subTest(slope=slope, knee=knee):
-                    self.round_trip(colors, ui(saturation_contrast=1.2, saturation_stops=.25,
-                                               sqrt_chroma_compression_strength=.5,
-                                               saturation_knee=knee, compression_slope=slope))
-        self.compare(PIXELS, ui(sqrt_chroma_compression_strength=np.sqrt(8.), saturation_knee=0.))
-        self.assert_diagnostic(ui(sqrt_chroma_compression_strength=2., saturation_knee=0., mode=1),
-                               ref.polar(90., 35., 40.))
-
-    def test_cmy_quadratic_shoulders_in_all_gamuts(self):
+    def test_signed_relative_chroma_against_fitter(self):
+        j = np.array([-1500., -120., -20., .01, 12., 75., 110., 500., 1600.])[:, None, None]
+        hue = np.array([32., 118., 138., 255., 269., 359.])[:, None]
+        ratios = np.array([.15, .55, .65, .8, .9999, 1., 1.0001, 1.5, 3., 20.])
+        worst_full = worst_output = 0.
         for mode, gamut in ref.GAMUTS.items():
-            matrix = ref.ap1_guard.gamut_matrix(gamut)
-            for i, color in enumerate(("cyan", "magenta", "yellow")):
-                with self.subTest(mode=mode, channel=color):
-                    settings = ui(mode=mode, output_shared_limit=1.5)
-                    settings[f"ui_output_{color}_threshold"] = .4
-                    rgb = np.ones((8, 3))
-                    rgb[:, i] = [1., .8, .6, .3, 0., -.2, -.5, -.9]
-                    pixels = rgb @ np.linalg.inv(matrix).T
-                    result = self.compare(pixels, settings) @ matrix.T
-                    np.testing.assert_allclose(np.max(result, axis=1), 1., atol=5.e-6)
-                    np.testing.assert_allclose(result[:3], rgb[:3], atol=5.e-6)
-                    np.testing.assert_allclose(result[-2:, i], 0., atol=5.e-6)
-                    self.assertGreater(result[4, i], 0.)
-                    for hard in ({"ui_output_shared_limit": 1.}, {f"ui_output_{color}_threshold": 1.}):
-                        clipped = self.compare(pixels, settings | hard) @ matrix.T
-                        np.testing.assert_allclose(clipped, np.maximum(rgb, 0.), atol=5.e-6)
-            probes = [[-2., -.4, -1.], [0., 0., 0.], [2048., 1200., 412.]]
-            self.compare(probes @ np.linalg.inv(matrix).T, ref.OUTPUT | ui(mode=mode))
+            b = pg01_model.capacity(hue, j, gamut)
+            xyz = ref.polar(j, ratios*b, hue).astype("f4")
+            points = chart.reference_enter(xyz @ linear.XYZ_D65_TO_AP1.T)
+            # At millions of linear units, cancellation in the signed CAT16
+            # transform can dominate the shoulder error. Also compare Output
+            # in isolation using the exact FP32 chart inputs.
+            entered = oracle.run(xyz, enter_only=True)
+            for knee, strength, density in (
+                (.65, .6, 0.), (.55, .72, -.35), (.55, .72, .35),
+                (.45, .95, -.213), (.65, .3, .157),
+                (0., 1., pg01_spec.DENSITY_MIN), (.65, .25, pg01_spec.DENSITY_MAX),
+                (pg01_spec.KNEE_MAX, 1., pg01_spec.DENSITY_MIN),
+            ):
+                with self.subTest(gamut=gamut, knee=knee, strength=strength, density=density):
+                    settings = ui(mode=mode, compression_strength=strength, compression_knee=knee,
+                                  compression_density=density)
+                    sliders = [float(np.float32(v)) for v in (knee, density, strength)]
+                    actual = oracle.run(xyz, settings)
+                    expected = ref._xyz(np.asarray(COMPRESS(points, *sliders, gamut=gamut)))
+                    worst_full = max(worst_full, self.assert_xyz_close(actual, expected, xyz))
+                    isolated = ref._xyz(np.asarray(COMPRESS(entered, *sliders, gamut=gamut)))
+                    worst_output = max(worst_output, self.assert_xyz_close(actual, isolated, xyz))
+        print(f"Relative chroma, worst fraction of tolerance, full {worst_full:.5%}, Output {worst_output:.5%}")
 
-    def test_invalid_settings_and_nonfinite_pixels(self):
+    def test_density_preserves_relative_chroma_and_knee(self):
+        # Compute the shoulder directly in units of gamut capacity.
+        ratio = np.array([.1, .35, .54, .8, 1., 1.4, 9.])
+        j = np.array([-75., 75.])[:, None]
+        knee = .55
+        x = np.maximum(0., ratio-knee)/(1.-knee)
+        y = x/(1.+2.*np.sqrt(x)+x)
+        target = np.where(ratio > knee, knee + (1.-knee)*y, ratio)
+        for mode, gamut in ref.GAMUTS.items():
+            b = pg01_model.capacity(32., 75., gamut)
+            pixels = ref.polar(j, ratio*b, 32.).astype("f4")
+            below = np.tile(ratio < knee, len(j))
+            for strength in (.72, 1.):
+                compressed = (1.-strength)*ratio + strength*target
+                delta = compressed/(compressed+1.) - ratio/(ratio+1.)
+                for density in (pg01_spec.DENSITY_MIN, 0., pg01_spec.DENSITY_MAX):
+                    with self.subTest(gamut=gamut, strength=strength, density=density):
+                        moved = j*np.exp2(4.*density*delta)
+                        limit = pg01_model.capacity(32., abs(moved), gamut)
+                        expected = ref.polar(moved, compressed*limit, 32.)
+                        settings = ui(mode=mode, compression_knee=knee, compression_strength=strength,
+                                      compression_density=density)
+                        result = oracle.run(pixels, settings)
+                        self.assert_xyz_close(result, expected, pixels)
+                        np.testing.assert_array_equal(result[below].view("u4"), pixels[below].view("u4"))
+
+    def test_strength_reduces_absolute_chroma_at_both_density_endpoints(self):
+        def chroma(xyz):
+            points = oracle.run(xyz, enter_only=True)
+            return np.hypot(points[:, 1], points[:, 2])
+
+        j, hue, ratio = np.meshgrid([-75., 75., 500.], [32., 138., 265., 270.], [.9, 1., 1.25, 2.])
+        for mode, gamut in ref.GAMUTS.items():
+            pixels = ref.polar(j, ratio*pg01_model.capacity(hue, j, gamut), hue).astype("f4")
+            for density in np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX]):
+                with self.subTest(gamut=gamut, density=density):
+                    previous = chroma(pixels)
+                    for strength in (.25, .5, .75, 1.):
+                        settings = ui(mode=mode, compression_knee=.55, compression_density=density,
+                                      compression_strength=strength)
+                        result = oracle.run(pixels, settings)
+                        self.assert_xyz_close(result, ref.apply(pixels, settings), pixels)
+                        current = chroma(result)
+                        self.assertLessEqual(np.max(current - previous), 0.)
+                        previous = current
+
+    def test_bypass_and_invalid_output_controls(self):
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(PIXELS), 1))
+        # Resolve materializes both slider endpoints as float32. Reject the
+        # adjacent values beyond those endpoints, even at zero Strength.
+        lower, upper = np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX])
+        invalid = (ui(compression_strength=np.nan), ui(compression_strength=1.01),
+                   ui(compression_knee=1.), ui(compression_knee=-.01),
+                   ui(compression_density=np.nextafter(lower, np.float32(-np.inf))),
+                   ui(compression_density=np.nextafter(upper, np.float32(np.inf))), ui(clip_negative=2))
         for mode in (0, 1):
-            for edit in (ui(input_shadows_ev=4., input_midtones_ev=-4.),
-                         ui(input_shadows_ev=5., input_midtones_ev=-4.),
-                         ui(saturation_knee=.95, compression_slope=1.),
-                         ui(warp_radial_hue_offset_red=60.), ui(warp_radial_hue_offset_red=75.),
-                         ui(warp_radial_density_magenta=-96.), ui(warp_neutral_protection=np.nan),
-                         ui(toning_white_a=np.inf), ui(saturation_contrast=0.)):
-                with self.subTest(mode=mode, edit=edit):
-                    self.assert_diagnostic(ui(mode=mode) | edit)
-        for edit in (ui(output_cyan_threshold=-.01), ui(output_yellow_threshold=1.01),
-                     ui(output_magenta_threshold=np.nan), ui(output_shared_limit=.9),
-                     ui(output_shared_limit=2.01), ui(output_shared_limit=np.inf)):
-            with self.subTest(edit=edit):
-                self.assert_diagnostic(ui(mode=2) | edit)
-        for mode in (-1, 5):
-            self.assert_diagnostic(ui(mode=mode))
-        self.assert_diagnostic({}, [[np.nan, .5, .6], [.2, np.inf, 1.], [-np.inf, 0., 0.]])
+            opened = ref.mixed() | ui(mode=mode)
+            expected = oracle.run(PIXELS, opened)
+            for extra in (*invalid, ref.OUTPUT | ui(clip_negative=1)):
+                np.testing.assert_array_equal(oracle.run(PIXELS, opened | extra), expected)
+        for mode in ref.GAMUTS:
+            off = ref.OUTPUT | ui(mode=mode, compression_strength=0.)
+            np.testing.assert_array_equal(oracle.run(PIXELS, off).view("u4"), PIXELS.view("u4"))
+            for extra in invalid:
+                np.testing.assert_allclose(oracle.run(PIXELS, off | extra), error, rtol=1.e-6)
 
-    def test_diagnostic_labels(self):
-        # Read the rendered center of the frame, including the space between glyphs.
-        glyphs = {
-            "E": "74747", "H": "55755", "I": "72227", "L": "44447", "M": "57555",
-            "N": "57775", "O": "75557", "P": "75744", "R": "75765", "S": "74717",
-            "T": "72222", "U": "55557", "V": "55552",
-        }
-        for label, edit in (
-            ("HUE", ui(warp_radial_hue_offset_red=60.)),
-            ("TONE", ui(input_shadows_ev=4., input_midtones_ev=-4.)),
-            ("SLOPE", ui(saturation_knee=.95, compression_slope=1.)),
-            ("LIMIT", ui(mode=2, output_shared_limit=.9)),
-            ("INVERSE", ui(mode=1, cr_spread=-100.)),
-            ("ERROR", ui(mode=-1)),
-        ):
-            with self.subTest(label=label):
-                rows, cols = np.indices((5, 4 * len(label) - 1))
-                xyz = oracle.run(np.zeros((rows.size, 3)), edit, width=640, height=500,
-                                 x=320 + 4 * (cols.ravel() - 2 * len(label) + 1),
-                                 y=250 + 4 * (rows.ravel() - 2))
-                expected = ["0".join(f"{int(glyphs[c][r]):03b}" for c in label) for r in range(5)]
-                np.testing.assert_allclose(xyz[:, 1].reshape(rows.shape),
-                                           np.array([list(line) for line in expected], dtype=float),
-                                           atol=1.e-6)
+    def test_clip_follows_compression_and_has_no_peak_ceiling(self):
+        xyz = np.vstack([PIXELS, 2048. * ref.WHITE]).astype("f4")
+        for mode, gamut in ref.GAMUTS.items():
+            matrix = ap1_guard.gamut_matrix(gamut)
+            for strength in (0., .25, 1.):
+                edit = ref.OUTPUT | ui(mode=mode, compression_strength=strength)
+                signed = oracle.run(xyz, edit) @ matrix.T
+                clipped = oracle.run(xyz, edit | ui(clip_negative=1)) @ matrix.T
+                self.assertLess(np.min(signed), 0.)
+                self.assertGreater(np.min(clipped[-1]), 1024.)
+                np.testing.assert_allclose(clipped, np.maximum(signed, 0.), rtol=1.e-5, atol=5.e-6)
+
+    def test_tone_overlay_is_optional(self):
+        pixels = np.zeros((2, 3), dtype="f4")
+        frame = dict(x=[50, 0], y=[50, 0], width=101, height=101)
+        np.testing.assert_array_equal(oracle.run(pixels, **frame), pixels)
+        overlay = oracle.run(pixels, ui(tone_curve_overlay=1), **frame)
+        np.testing.assert_allclose(overlay[0], ref.WHITE, atol=2.e-6)
+        np.testing.assert_array_equal(overlay[1], pixels[1])
+        invalid = ui(mode=2, compression_knee=1., tone_curve_overlay=1)
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(pixels), 1))
+        np.testing.assert_allclose(oracle.run(pixels, invalid, **frame), error, rtol=1.e-6)

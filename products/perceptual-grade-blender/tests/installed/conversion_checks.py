@@ -143,36 +143,51 @@ def _toning_limits(nodes, node, assert_grade_current):
     controls.toning_b_1 = 0.0
 
 
-def _slope_limits(nodes, node, assert_grade_current):
+def _balance_convention(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
-    controls = nodes._grade_controls(owner)
-    assert nodes._raw_grade_settings(owner, "Linear Rec.709").appearance.saturation_knee == .65
-    controls.saturation_knee = .95
-    controls.compression_slope = -1.
-    assert -.65065 < controls.compression_slope < -.65063
-    assert abs(controls.saturation_knee - .95) < 1.e-6
-    controls.saturation_knee = .5
-    controls.compression_slope = 1.
-    controls.saturation_knee = .95
-    assert controls.compression_slope == 1.
-    assert .89257 < controls.saturation_knee < .89258
-    for field in ("shadow_slope_transition", "highlight_slope_transition"):
-        assert field not in controls.bl_rna.properties
-    controls.sqrt_chroma_compression_strength = 1.2
+    controls = nodes._linear_controls(owner)
+    controls.cr_balance, controls.yb_balance = 1., -1.
+    settings = nodes._raw_grade_settings(owner, "Linear Rec.709")
+    assert settings.linear.balance == (controls.cr_balance, controls.yb_balance)
+    sliders = settings.pg01_controls()
+    assert (sliders["cr_balance"], sliders["yb_balance"]) == (1., -1.)
+    snapshot = dict(zip(nodes._LINEAR_FIELDS, map(float.fromhex, nodes._snapshot_values(settings))))
+    assert (snapshot["cr_balance"], snapshot["yb_balance"]) == (1., -1.)
+    matrix = nodes.prepare_linear(settings.linear).rgb_matrix
+    assert abs(matrix[0, 0] - .5) < 1.e-12 and abs(matrix[2, 2] - 2.) < 1.e-12
     assert not nodes._drain_preparations()
     assert_grade_current(node)
-    # A loaded or evaluated pair bypasses the authoring stop. Reconciliation
-    # must expose the error and leave the authoritative controls untouched.
-    with nodes._suspend(controls):
-        controls.saturation_knee = .95
+    controls.cr_balance, controls.yb_balance = 0., 0.
+
+
+def _regional_and_tone_limits(nodes, node, assert_grade_current):
+    owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
+    controls = nodes._grade_controls(owner)
+    assert nodes._output_settings(node).compression_knee == .65
+    assert not any(hasattr(controls, name) for name in nodes._OUTPUT_FIELDS if owner != node)
+    controls.shadow_saturation = 2.
+    controls.highlight_saturation = -2.
+    appearance = nodes._raw_grade_settings(owner, "Linear Rec.709").appearance
+    assert appearance.shadow_saturation == 2. and appearance.highlight_saturation == -2.
+    assert not nodes._drain_preparations()
+    assert_grade_current(node)
+    # Only the edited anchor stops at the raw J_A gap.
+    tone = nodes._tone_controls(owner)
+    tone.input_midtones_ev = -4.
+    tone.input_low_midtones_ev = 6.
+    assert tone.input_midtones_ev == -4. and tone.input_low_midtones_ev < 6.
+    nodes._tone_settings(tone)
+    # Simulate an invalid evaluated frame bypassing authoring transforms.
+    with nodes._suspend(tone):
+        tone.input_low_midtones_ev = 6.
     nodes._refresh_nodes((node,))
-    assert abs(controls.saturation_knee - .95) < 1.e-6 and controls.compression_slope == 1.
+    assert tone.input_low_midtones_ev == 6.
     assert node.get(nodes._NODE_ERROR) and node.use_custom_color
     assert node.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
-    controls.compression_slope = .5
-    assert_grade_current(node)
+    nodes._reset_tone(tone)
     nodes._reset_grade_controls(controls)
     nodes._grade_settings_changed(controls, bpy.context)
+    assert_grade_current(node)
 
 
 def _round_trip(nodes, tree, assert_grade_current):
@@ -184,39 +199,40 @@ def _round_trip(nodes, tree, assert_grade_current):
         shared.pg_linear.exposure = 1.5
     local = nodes.convert_grade_node(shared, "NODE")
     _assert_values(_settings(nodes, local), neutral)
+    _balance_convention(nodes, local, assert_grade_current)
     _toning_limits(nodes, local, assert_grade_current)
-    _slope_limits(nodes, local, assert_grade_current)
+    _regional_and_tone_limits(nodes, local, assert_grade_current)
     _menu(nodes, tree, local)
     shared = nodes.convert_grade_node(local, "DATABLOCK")
     assert shared.pg_grade is not None
     _assert_values(_settings(nodes, shared.pg_grade), neutral)
     original_grade = shared.pg_grade
+    _balance_convention(nodes, shared, assert_grade_current)
     _toning_limits(nodes, shared, assert_grade_current)
-    _slope_limits(nodes, shared, assert_grade_current)
+    _regional_and_tone_limits(nodes, shared, assert_grade_current)
     with nodes._suspend(original_grade.pg_linear):
         original_grade.pg_linear.exposure = 0.625
         original_grade.pg_linear.cr_balance = 0.125
         original_grade.pg_linear.yb_heading = -17.0
     with nodes._suspend(original_grade.pg_tone):
-        original_grade.pg_tone.input_shadows_ev = 1
+        original_grade.pg_tone.input_low_midtones_ev = 1
         original_grade.pg_tone.input_midtones_ev = -.5
         original_grade.pg_tone.input_highlights_ev = 2.
-        original_grade.pg_tone.tone_tangent_stops = 1.75
+        original_grade.pg_tone.midtone_contrast = 1.75
         original_grade.pg_tone.shadow_contrast = .25
-        original_grade.pg_tone.color_follows_contrast = -.5
+        original_grade.pg_tone.white_contrast = -.5
         original_grade.pg_tone.merged_black_level = 1.
     with nodes._suspend(original_grade.pg_settings):
         original_grade.pg_settings.saturation_contrast = 0.5
         original_grade.pg_settings.saturation_stops = -0.125
         original_grade.pg_settings.warp_midpoint_hue_1 = -12.5
         original_grade.pg_settings.warp_midpoint_density_4 = .625
-        original_grade.pg_settings.sqrt_chroma_compression_strength = .75
-        original_grade.pg_settings.saturation_knee = .4
-        original_grade.pg_settings.compression_slope = -.2
+        original_grade.pg_settings.shadow_saturation = .4
+        original_grade.pg_settings.highlight_saturation = -.2
         original_grade.pg_settings.toning_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
-    shared.limit_to_gamut = False
-    shared.shared_limit = 1.75
+    shared.clip_negative = True
+    shared.compression_strength = .75
     controls = original_grade.pg_settings
     projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
                                    active_index=0, requested=75.0)
@@ -230,7 +246,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     expected = _settings(nodes, original_grade)
     other = nodes.create_node(tree)
     other.pg_grade = original_grade
-    assert other.limit_to_gamut and other.shared_limit == 1.
+    assert not other.clip_negative and other.compression_strength == 0.
     parent = tree.nodes.new("NodeFrame")
     shared.parent = parent
     shared.location = (25.0, -75.0)
@@ -272,7 +288,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert nodes.PG_OT_convert_grade.execute(operator, context) == {"FINISHED"}, errors
     local = tree.nodes[original_name]
     assert nodes._is_per_node_grade_node(local)
-    assert not local.limit_to_gamut and local.shared_limit == 1.75
+    assert local.clip_negative and local.compression_strength == .75
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
@@ -338,8 +354,8 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         scene.frame_set(frame)
         local.exposure = value
         assert local.keyframe_insert(data_path="exposure", frame=frame)
-        local.sqrt_chroma_compression_strength = value
-        assert local.keyframe_insert(data_path="sqrt_chroma_compression_strength", frame=frame)
+        local.white_contrast = value
+        assert local.keyframe_insert(data_path="white_contrast", frame=frame)
         local.warp_radial_hue_offset_0 = value * 0.25
         assert local.keyframe_insert(data_path="warp_radial_hue_offset_0", frame=frame)
         local.location.x = 10 + value * 10
@@ -387,7 +403,7 @@ def _animated_snapshot(nodes, tree, assert_grade_current):
         [(curve.data_path, tuple(tuple(point.co) for point in curve.keyframe_points))
          for curve in _curves(animation.action, animation.action_slot)],
     )
-    assert abs(local.sqrt_chroma_compression_strength - 1.25) < 1e-6
+    assert abs(local.white_contrast - 1.25) < 1e-6
     assert abs(local.saturation_contrast - 0.225) < 1e-6, (
         tree.bl_idname, scene.frame_current, scene.frame_subframe, local.saturation_contrast,
     )
@@ -506,11 +522,11 @@ def prepare_persistence(nodes, trees):
         shared = nodes.create_node(tree)
         shared.pg_grade = nodes._make_grade()
         shared.pg_grade.pg_linear.exposure = 0.4375
-        shared.pg_grade.pg_tone.input_shadows_ev = -1
+        shared.pg_grade.pg_tone.input_low_midtones_ev = -1
         shared.pg_grade.pg_settings.saturation_contrast = 0.625
-        shared.shared_limit = 1.625
+        shared.compression_strength = .625
         local = nodes.convert_grade_node(shared, "NODE")
-        assert local.shared_limit == 1.625
+        assert local.compression_strength == .625
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
         local.exposure = 1.4375
@@ -524,11 +540,11 @@ def prepare_persistence(nodes, trees):
         })
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
-        local.input_shadows_ev = 2
-        local.cyan_threshold = .375
-        local.limit_to_gamut = False
+        local.input_low_midtones_ev = 2
+        local.compression_knee = .375
+        local.clip_negative = True
         shared = nodes.convert_grade_node(local, "DATABLOCK")
-        assert not shared.limit_to_gamut and shared.cyan_threshold == .375
+        assert shared.clip_negative and shared.compression_knee == .375
         shared.name = "Saved converted static Grade"
         fixtures.append({
             "tree": tree.name, "node": shared.name, "type": shared.bl_idname,
@@ -586,7 +602,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     node.cr_balance = 0.25
     assert node.keyframe_insert(data_path="cr_balance", frame=frame)
     node["generic_driver"] = 0.0
-    node.driver_add("input_shadows_ev").driver.expression = "frame / 10.0"
+    node.driver_add("input_low_midtones_ev").driver.expression = "frame / 10.0"
     node.driver_add("cr_balance").driver.expression = "frame / 20.0"
     node.driver_add('["generic_driver"]').driver.expression = "0.75"
     failures = nodes._refresh_nodes((node,))
@@ -673,7 +689,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     action = tree.animation_data.action
     slot = tree.animation_data.action_slot
     driver_state = _driver_state(tree)
-    grade_driver_paths = {node.path_from_id("input_shadows_ev"), node.path_from_id("cr_balance")}
+    grade_driver_paths = {node.path_from_id("input_low_midtones_ev"), node.path_from_id("cr_balance")}
     try:
         rename = nodes._rename_conversion_node
         for fail_at, mutate in ((1, False), (2, True)):
@@ -795,6 +811,56 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
         )
         assert_readers(tree, original_target_path, node.exposure)
 
+        # A successful error presentation has no dispatch failures. Neither it
+        # nor a lost record is positive evidence of a current replacement.
+        for failure in ("fallback", "missing_record"):
+            def empty_drain(candidates):
+                candidate, = candidates
+                assert not drain(candidates)
+                if failure == "fallback":
+                    assert not nodes._block_nodes(candidates, RuntimeError("injected fallback"))
+                    assert candidate.get(nodes._NODE_ERROR)
+                else:
+                    nodes._forget_node_pointer(candidate.as_pointer())
+                return ()
+
+            nodes._drain_preparations = empty_drain
+            try:
+                try:
+                    nodes.convert_grade_node(node, "DATABLOCK")
+                except Exception as error:
+                    assert "kernel_current" in _exception_text(error), error
+                else:
+                    raise AssertionError(f"Grade conversion accepted {failure}")
+            finally:
+                nodes._drain_preparations = drain
+            _assert_original_animation(
+                nodes, tree, node, original, values, links, action, slot, driver_state,
+            )
+            assert_readers(tree, original_target_path, node.exposure)
+
+        migrate = animation_type.remove_grade_drivers
+
+        def invalidate_output(animation):
+            migrate(animation)
+            name = nodes.OUTPUT_INPUTS["clip_negative"]
+            animation.replacement.inputs[name].hide = False
+
+        animation_type.remove_grade_drivers = invalidate_output
+        try:
+            try:
+                nodes.convert_grade_node(node, "DATABLOCK")
+            except RuntimeError as error:
+                assert "output_bound" in str(error), error
+            else:
+                raise AssertionError("Conversion deleted the source after Output drift")
+        finally:
+            animation_type.remove_grade_drivers = migrate
+        _assert_original_animation(
+            nodes, tree, node, original, values, links, action, slot, driver_state,
+        )
+        assert_readers(tree, original_target_path, node.exposure)
+
         remove_source = nodes._remove_conversion_source
 
         def fail_before_source_removal(owner_tree, source_node):
@@ -901,9 +967,105 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
                 tree.nodes.remove(candidate)
 
 
+def _incomplete_conversion(nodes, *, unknown_removal):
+    """Preserve recoverable owners and backup curves when restoration is unsafe."""
+    module = importlib.import_module(nodes.NodeAnimationConversion.__module__)
+    tree = bpy.data.node_groups.new("Grade conversion recovery", nodes.SHADER_TREE)
+    source = nodes.create_per_node_node(tree)
+    source.driver_add("exposure").driver.expression = "frame * 0.1"
+    source.driver_add("cr_balance").driver.expression = "frame * 0.2"
+    names = {source.path_from_id("exposure"), source.path_from_id("cr_balance")}
+    remove = nodes._remove_conversion_source
+    present = nodes._conversion_source_present
+    restore_driver = module._restore_conversion_driver
+    attempted = False
+
+    def refuse_removal(_tree, _source):
+        nonlocal attempted
+        attempted = True
+        raise RuntimeError("injected source removal failure")
+
+    def observe(owner_tree, pointer):
+        if attempted and unknown_removal:
+            raise RuntimeError("injected source observation failure")
+        return present(owner_tree, pointer)
+
+    def fail_restoration(destination, backup):
+        if backup.data_path.endswith(".exposure"):
+            raise RuntimeError("injected source driver recovery failure")
+        restore_driver(destination, backup)
+
+    nodes._remove_conversion_source = refuse_removal
+    nodes._conversion_source_present = observe
+    module._restore_conversion_driver = fail_restoration
+    try:
+        try:
+            nodes.convert_grade_node(source, "DATABLOCK")
+        except Exception as error:
+            details = _exception_text(error)
+            assert "injected source removal failure" in details, details
+            expected = ("injected source observation failure" if unknown_removal
+                        else "injected source driver recovery failure")
+            assert expected in details, details
+        else:
+            raise AssertionError("Incomplete conversion reported success")
+    finally:
+        nodes._remove_conversion_source = remove
+        nodes._conversion_source_present = present
+        module._restore_conversion_driver = restore_driver
+    assert attempted and len(tree.nodes) == 2
+    replacement, = (item for item in tree.nodes if item != source)
+    grade = replacement.pg_grade
+    assert grade is not None
+    assert all(item.get(nodes._NODE_ERROR) for item in tree.nodes)
+    nodes._cleanup_conversion_backups()
+    backup, = (group for group in bpy.data.node_groups if group.get(module._BACKUP_TAG))
+    assert backup.use_fake_user and not backup.get(module._BACKUP_SAFE_TAG)
+    assert {curve.data_path for curve in backup.animation_data.drivers} == names
+    for item in tuple(tree.nodes):
+        tree.nodes.remove(item)
+    bpy.data.node_groups.remove(tree)
+    bpy.data.node_groups.remove(grade)
+    bpy.data.node_groups.remove(backup)
+
+
+def _withheld_conversion_effect(nodes):
+    module = importlib.import_module(nodes.NodeAnimationConversion.__module__)
+    step = module.policy.step
+    calls = []
+
+    def withhold(state, event):
+        next_state, effect = step(state, event)
+        if effect.action == "remove":
+            return next_state, module.policy.Effects()
+        return next_state, effect
+
+    def perform(action):
+        calls.append(action)
+        return dict(settings_match=True, kernel_current=True, output_bound=True,
+                    connections_match=True, animation_matches=True)
+
+    module.policy.step = withhold
+    try:
+        try:
+            module.run_conversion(
+                {action: lambda action=action: perform(action)
+                 for action in ("stage", "migrate", "remove")},
+                lambda: True,
+            )
+        except RuntimeError as error:
+            assert "authorized no operation" in str(error), error
+        else:
+            raise AssertionError("Conversion continued without deletion authority")
+    finally:
+        module.policy.step = step
+    assert calls == ["stage", "migrate"], calls
+
+
 def run(nodes, assert_grade_current):
     _multi_input_snapshot(nodes)
     _backup_cleanup(nodes)
+    _withheld_conversion_effect(nodes)
     scene = bpy.context.scene
     old_frame, old_subframe = scene.frame_current, scene.frame_subframe
     old_compositor = scene.compositing_node_group
@@ -920,6 +1082,8 @@ def run(nodes, assert_grade_current):
             _animated_snapshot(nodes, tree, assert_grade_current)
             _retired_receipt(nodes, tree, assert_grade_current)
         _transaction_failure_cases(nodes, material, assert_grade_current)
+        _incomplete_conversion(nodes, unknown_removal=False)
+        _incomplete_conversion(nodes, unknown_removal=True)
     finally:
         obj.active_material = old_material
         scene.compositing_node_group = old_compositor

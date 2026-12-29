@@ -49,6 +49,16 @@ class PreparationPolicyTests(unittest.TestCase):
         self.assertEqual(effects.result_signature, "a")
         self.assertIsNone(effects.prepare_signature)
 
+    def test_withdrawn_work_restarts_only_matching_current_demand(self):
+        state, _ = step(new(), Event("request", "a"))
+        for desired in ("a", "b", None):
+            waiting, _ = step(state, Event("request", desired))
+            self.assertEqual(step(waiting, Event("preparation_withdrawn", "other")),
+                             (waiting, Effects()))
+            updated, effects = step(waiting, Event("preparation_withdrawn", "a"))
+            self.assertEqual(updated, type(state)(desired, desired))
+            self.assertEqual(effects, Effects(prepare_signature=desired))
+
     def test_obsolete_failure_starts_successor_without_delivering_error(self):
         state, _ = step(new(), Event("request", "a"))
         state, _ = step(state, Event("request", "b"))

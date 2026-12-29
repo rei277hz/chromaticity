@@ -352,7 +352,7 @@ def main():
 
     original_build_install = nodes._build_and_install
 
-    def timed_build_install(signature, authorized_records, prepared, quality="full", *, recovery=None):
+    def timed_build_install(signature, authorized_records, prepared, quality="full", **kwargs):
         sample = state["sample_by_signature"].get(signature)
         started = time.perf_counter()
         ready_at = state["ready_at"].get((signature, quality))
@@ -366,7 +366,7 @@ def main():
         else:
             state["build_context"] = None
         try:
-            result = original_build_install(signature, authorized_records, prepared, quality, recovery=recovery)
+            result = original_build_install(signature, authorized_records, prepared, quality, **kwargs)
         finally:
             elapsed = time.perf_counter() - started
             state["build_context"] = None
@@ -417,9 +417,7 @@ def main():
     current_sample_index = 0
 
     def is_current(quality, signature):
-        return nodes._kernel_is_current(
-            node.node_tree, tree_id, signature, quality, stack=True
-        )
+        return nodes._stack_kernel_matches(node, nodes._kernel_for_node(node), signature, quality)
 
     def fail(error):
         report["error"] = str(error)

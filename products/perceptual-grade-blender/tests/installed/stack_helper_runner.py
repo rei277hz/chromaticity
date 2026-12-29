@@ -40,10 +40,7 @@ def settle(node):
         assert state.error is None, state.error
         if nodes.node_policy.output_allowed(state):
             assert state.applied_quality == "full"
-            assert nodes._kernel_is_current(
-                node.node_tree, node.id_data.bl_idname,
-                state.desired_signature, "full", stack=True,
-            )
+            assert nodes._kernel_is_current(node, state)
             assert node.node_tree.get("_perceptual_grade_stack_kernel")
             assert not node.get(nodes._NODE_ERROR)
             return
@@ -90,7 +87,7 @@ try:
 
         # A second calculation must reuse the live helper and regenerate its
         # receipt from the changed settings, including the Tone path.
-        node.pg_stack_entries[0].grade.pg_tone.input_shadows_ev = 1
+        node.pg_stack_entries[0].grade.pg_tone.input_low_midtones_ev = 1
         settle(node)
         assert_clean_stack_images()
         contexts.append(tree.bl_idname)

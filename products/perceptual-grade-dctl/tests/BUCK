@@ -1,5 +1,6 @@
-load("//build_defs:artifacts.bzl", "generate", "python_tool")
+load("//build_defs:artifacts.bzl", "python_tool")
 load("//build_defs:test_tools.bzl", "compilers")
+load(":host.bzl", "dctl_host")
 
 python_library(
     name = "dctl_parser",
@@ -18,53 +19,16 @@ python_tool(
     deps = [":dctl_parser"],
 )
 
-generate(
-    name = "host_source",
-    args = [
-        "--dctl-dir",
-        "$(location //products/perceptual-grade-dctl:dctl)",
-    ],
-    outputs = {"cpp": "host.cpp"},
-    tool = ":host_generator",
-)
-
-cxx_binary(
-    name = "oracle",
-    srcs = [":host_source[cpp]"],
-    _cxx_toolchain = "toolchains//:clang",
-    compiler_flags = [
-        "-std=c++17",
-        "-ffp-contract=off",
-    ],
-    header_namespace = "",
-    headers = {"float3.h": "//tools/dctl-testing:float3_shim"},
-    visibility = ["PUBLIC"],
-)
+dctl_host("", "//products/perceptual-grade-dctl:dctl", ["PUBLIC"])
 
 python_library(
-    name = "a02_reference",
-    srcs = {"a02_reference.py": "support/a02_reference.py"},
+    name = "reference",
+    srcs = {"reference.py": "support/reference.py"},
     base_module = "tests.support",
-    visibility = ["PUBLIC"],
+    visibility = ["//products/perceptual-grade-dctl:"],
     deps = [
-        ":support",
-        "//libraries/perceptual-grade-lut-fit:a02_fixtures_code",
-        "//libraries/perceptual-grade-lut-fit:a02_reference",
-    ],
-)
-
-python_library(
-    name = "support",
-    srcs = {"oracle.py": "support/oracle.py"},
-    base_module = "tests.support",
-    resources = {
-        "oracle": ":oracle",
-        "dctl": "//products/perceptual-grade-dctl:dctl",
-    },
-    visibility = ["PUBLIC"],
-    deps = [
-        ":dctl_parser",
-        "//third_party:numpy",
+        "//libraries/perceptual-grade-lut-fit:pg01_reference",
+        "//libraries/perceptual-grade-lut-fit:pg01_fixtures_code",
     ],
 )
 
@@ -77,26 +41,29 @@ python_test(
     name = "interface",
     srcs = ["test_interface.py"],
     base_module = "tests.dctl",
-    deps = [":support"],
+    deps = [":support", "//libraries/perceptual-grade-lut-fit:pg01_spec"],
 )
 
 python_test(
     name = "quality_report",
     srcs = ["test_quality_report.py"],
     base_module = "tests.dctl",
-    env = {"REPORT": "$(location //products/perceptual-grade-dctl:quality_report)"},
+    env = {
+        "REPORT": "$(location //products/perceptual-grade-dctl:quality_report)",
+        "MODEL": "PG 0.1",
+    },
 )
 
 python_test(
     name = "numerical",
-    srcs = ["test_numerical.py"],
+    srcs = ["test_numerical.py", "test_tone.py"],
     base_module = "tests.dctl",
     env = {
         "JAX_ENABLE_X64": "1",
         "JAX_PLATFORMS": "cpu",
         "OPENBLAS_NUM_THREADS": "1",
     },
-    deps = [":a02_reference", ":support"],
+    deps = [":reference", ":support"],
 )
 
 python_library(

@@ -385,9 +385,9 @@ def scenario():
     scope_update_batches = []
     original_scope_invalidate = scheduler_runtime.invalidate
 
-    def track_scope_invalidate(changed_scene, changed_ids):
+    def track_scope_invalidate(changed_scene, changed_ids, **observations):
         changed_ids = tuple(changed_ids)
-        affected = original_scope_invalidate(changed_scene, changed_ids)
+        affected = original_scope_invalidate(changed_scene, changed_ids, **observations)
         scope_update_batches.append((tuple(
             (type(item).__name__, getattr(item, "name", None), item.as_pointer())
             for item in changed_ids
@@ -919,7 +919,7 @@ def scenario():
     )
     previous_appearance = state().appearance
     panel_edit_started = time.monotonic()
-    shared.pg_grade.pg_tone.tone_tangent_stops = -1
+    shared.pg_grade.pg_tone.white_contrast = -1
     yield from wait_for(
         lambda: (value := state()) is not None
         and value.appearance_status in {"retained", "updating"}
@@ -940,8 +940,8 @@ def scenario():
     appearance_captures = capture_jobs.count("appearance")
 
     before = pointer.settings(shared)
-    start = pointer.control_point("tone_tangent_stops", shared)
-    yield from pointer.press_at(start, "tone_tangent_stops", shared)
+    start = pointer.control_point("white_contrast", shared)
+    yield from pointer.press_at(start, "white_contrast", shared)
     drag_started = time.monotonic()
     previous_trace = state().appearance.rgba
     previous_histogram = complete_tone_histogram(state())
@@ -953,7 +953,7 @@ def scenario():
     move_count = 48
     for index in range(move_count):
         delta = 58 if index == move_count - 1 else 12 + index * 7 % 37
-        end = start[0] + delta, start[1]
+        end = start[0], start[1] + delta
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
         yield 0.02
         value = state()
@@ -965,7 +965,7 @@ def scenario():
         )
         stream_observations.append({
             "index": index,
-            "tone_tangent_stops": pointer.settings(shared).tone.tone_tangent_stops,
+            "white_contrast": pointer.settings(shared).tone.white_contrast,
             "appearance_status": value.appearance_status,
             "trace_identity": id(value.appearance.rgba),
             "tone_status": value.status,
@@ -994,13 +994,13 @@ def scenario():
         "Tone histogram only published after the drag stream ended",
         histogram_publication_index,
     )
-    assert pointer.settings(shared).tone.tone_tangent_stops > before.tone.tone_tangent_stops, (
+    assert pointer.settings(shared).tone.white_contrast > before.tone.white_contrast, (
         "Tone drag did not change the tangent",
     )
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
     edited = pointer.settings(shared)
-    assert edited.tone.tone_tangent_stops > before.tone.tone_tangent_stops
-    assert shared.pg_grade.pg_tone.tone_tangent_stops == edited.tone.tone_tangent_stops
+    assert edited.tone.white_contrast > before.tone.white_contrast
+    assert shared.pg_grade.pg_tone.white_contrast == edited.tone.white_contrast
     assert pointer.settings(grade) == baseline
     yield from wait_for(
         lambda: (value := state()) is not None and value.status == "current"
@@ -1054,58 +1054,69 @@ def scenario():
     appearance = shared.pg_grade.pg_settings
     before_chroma = state().appearance.rgba
     appearance.saturation_contrast = 1.8
-    appearance.saturation_knee = .2
-    appearance.sqrt_chroma_compression_strength = .65
+    appearance.shadow_saturation = -.5
+    appearance.highlight_saturation = -.4
     yield from wait_for(lambda: appearance_current(before_chroma),
                         "Shared Shader Tone controls did not refresh final appearance")
-    for field, delta in (("saturation_knee", (30, 0)), ("compression_slope", (18, 0)),
-                         ("sqrt_chroma_compression_strength", (20, 0)), ("saturation_stops", (12, 0))):
+    for field, control, delta in (
+            ("shadow_saturation", "shadow_saturation", (18, 0)),
+            ("highlight_saturation", "highlight_saturation", (18, 0)),
+            ("saturation_stops", "saturation_stops", (12, 0)),
+            ("saturation_contrast", "contrast_right", (12, 0))):
+        before = pointer.settings(shared)
         before_control = state().appearance.rgba
         appearance_captures = capture_jobs.count("appearance")
-        original_value = getattr(appearance, field)
-        start = pointer.control_point(field, shared)
-        yield from pointer.press_at(start, field, shared)
-        end = start[0] + delta[0], start[1] + delta[1]
-        pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        yield from wait_for(lambda: getattr(appearance, field) > original_value,
-                            f"{field} drag did not change its control")
-        assert getattr(appearance, field) > original_value
-        pointer.event_at("LEFTMOUSE", "RELEASE", end)
-        yield from wait_for(lambda: appearance_current(before_control),
-                            f"{field} did not publish its final appearance")
-        assert capture_jobs.count("appearance") == appearance_captures == 0
-        assert capture_jobs.count("input") == input_captures
-        report[field + "_derived_update"] = True
-
-    gain_fields = ("linear_spreads", "saturation_contrast")
-    for field in gain_fields:
-        before_gain = pointer.settings(shared)
-        before_appearance = state().appearance.rgba
-        appearance_captures = capture_jobs.count("appearance")
-        start = pointer.control_point(field, shared)
-        yield from pointer.press_at(start, field, shared)
-        end = start[0] + 12, start[1]
-        pointer.event_at("MOUSEMOVE", "NOTHING", end)
+        edited = yield from pointer.drag_control(control, shared, delta)
+        assert getattr(appearance, field) > getattr(before.appearance, field)
+        assert edited.linear == before.linear
+        # Sparse samples may not include either regional band.
+        previous = before_control if field == "saturation_stops" else None
         yield from wait_for(
-            lambda: pointer.settings(shared) != before_gain,
-            f"{field} drag did not change its control",
-        )
-        edited = pointer.settings(shared)
-        if field == "linear_spreads":
-            assert all(a > b for a, b in zip(edited.linear.spread, before_gain.linear.spread))
-            assert edited.appearance == before_gain.appearance
-        else:
-            assert getattr(edited.appearance, field) > getattr(before_gain.appearance, field)
-            assert edited.linear == before_gain.linear
-        pointer.event_at("LEFTMOUSE", "RELEASE", end)
-        # A gain can leave the sampled colors in the same density bins.
-        yield from wait_for(
-            lambda: appearance_current() and state().appearance.rgba is not before_appearance,
+            lambda: appearance_current(previous) and state().appearance.rgba is not before_control,
             f"{field} did not publish its final appearance",
         )
         assert capture_jobs.count("appearance") == appearance_captures == 0
         assert capture_jobs.count("input") == input_captures
         report[field + "_derived_update"] = True
+
+    # Changing only a shape-key weight moves evaluated vertices without
+    # changing the base Mesh witness, object transform or input graph.
+    checkpoint("shape key coverage")
+    obj.shape_key_add(name="Basis", from_mix=False)
+    deform = obj.shape_key_add(name="Narrow", from_mix=False)
+    for vertex in deform.data:
+        vertex.co.x *= 0.5
+
+    def coverage():
+        demand = scheduler_runtime.demands[scope_editor_key]
+        current_samples = scheduler_runtime._cached_samples(demand.capture_signature)
+        return 0.0 if current_samples is None else float(current_samples[..., 3].sum())
+
+    original_mass = coverage()
+    assert original_mass > 0.0
+
+    def coverage_refreshed(previous, weight):
+        if not appearance_current() or state().status != "current":
+            return False
+        demand = scheduler_runtime.demands[scope_editor_key]
+        if demand.capture_signature == previous.capture_signature:
+            return False
+        mass = coverage()
+        report["shape_key_coverage"] = [weight, original_mass, mass]
+        # The factory cube occludes part of the plane. Halving its width
+        # reduces the visible area by more than half with this camera.
+        if weight == 1.0:
+            return 0 < mass < original_mass * .75
+        return np.isclose(mass, original_mass, rtol=.05)
+
+    for weight in (1.0, 0.0):
+        previous_ticket = scheduler_runtime.demands[scope_editor_key]
+        deform.value = weight
+        yield from wait_for(
+            lambda: coverage_refreshed(previous_ticket, weight),
+            f"Shape key weight {weight} did not refresh Shader coverage",
+        )
+    report["shape_key_refreshed"] = True
 
 
 sequence = scenario()

@@ -1,8 +1,9 @@
-"""Native A02 Grade graphs driven by two parameter banks."""
+"""Native PG 0.1 Grade graphs driven by two parameter banks."""
 
 import math
 
-from ..kernel import a02_spec as spec
+from ..kernel import pg01_spec as spec
+from ..kernel.prepare import _REGION_KNEE, _REGION_OFFSET, _REGION_PEAK, _REGION_SLOPE
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -27,7 +28,7 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the A02 stages using sampled Grade parameters."""
+    """Evaluate the PG 0.1 stages using sampled Grade parameters."""
 
     def _state(self, ja, a, b):
         return AppearanceSockets(self, ja, a, b, self.hypot(a, b))
@@ -59,7 +60,7 @@ class ParameterGraph(Graph):
         denominator = self.madd(rate, self.add(self._square(t), self._square(u)),
                                 self.mul(self.add(left, right), self.mul(t, u)))
         numerator = self.mul(t, self.madd(rate, t, self.mul(left, u)))
-        return self.div(numerator, denominator), denominator
+        return self.div(numerator, denominator)
 
     def _inverse_rational(self, y, rate, left, right):
         y = self.clamp(y)
@@ -178,33 +179,17 @@ class ParameterGraph(Graph):
         tail = self.lt(knots[-1], h)
         if inverse:
             t = self._inverse_rational(t, d, left, right)
-        value, denominator = self._rational(t, d, left, right)
-        if inverse:
-            x = self.select(tail, self.add(x0, self.div(self.sub(h, y0), d)), self.madd(t, dx, x0))
-            y = h
-        else:
-            x = h
-            y = self.select(tail, self.madd(self.sub(h, x0), d, y0), self.madd(value, dy, y0))
-        u = self.sub(1., t)
-        weight = self.madd(left, self._square(u), self.madd(right, self._square(t),
-                           self.mul(self.mul(2., d), self.mul(t, u))))
-        slope = self.mul(self._square(self.div(d, denominator)), weight)
-        response = self.mul(self.select(tail, d, slope), self.div(x, y))
-        return x, y, self.select(self.lt(0., y), response, 1.)
+            return self.select(tail, self.add(x0, self.div(self.sub(h, y0), d)), self.madd(t, dx, x0))
+        value = self._rational(t, d, left, right)
+        return self.select(tail, self.madd(self.sub(h, x0), d, y0), self.madd(value, dy, y0))
 
     def tone(self, state, *, inverse=False, density=None):
-        x, y, response = self._tone_curve(state.magnitude, inverse)
-        follow = self._parameter_lanes(TONE_SCALARS_SLOT)[1]
-        squared = self._square(response)
-        amount = self.div(self.sub(squared, 1.), self.add(squared, 1.))
-        gain = self.power(2., self.mul(self.mul(-1., follow) if inverse else follow, amount))
-        target = x if inverse else y
+        target = self._tone_curve(state.magnitude, inverse)
         active, _, _, scales = self._parameter_lanes(GRADE_FLAGS_SLOT)
+        gain = 1. if density is None else density
         if density is not None:
-            # Warp preserves the original H-K magnitude used by Tone. Its
-            # normalization is a uniform factor on the same ray and cancels
-            # in the final normalization after applying Density and Follow.
-            gain = self.mul(density, self.select(active, gain, 1.))
+            # Both Warp Density and Tone preserve the signed ray after the
+            # density adjustment. A single normalization suffices for both.
             target = self.select(active, target, state.magnitude)
             active = self.maximum(active, scales)
         ray = self._ray_gain(state.J_A, self.mul(gain, state.chroma), target)
@@ -215,7 +200,7 @@ class ParameterGraph(Graph):
 
     def black(self, state, *, inverse=False):
         lift = self._parameter_lanes(TONE_SCALARS_SLOT)[0]
-        endpoint = spec.TONE_J[1]
+        endpoint = spec.BLACK_ENDPOINT
         b = self.div(lift, endpoint)
         k = self.sub(2., b)
         j = state.J_A
@@ -278,57 +263,53 @@ class ParameterGraph(Graph):
                                    self.mul(radius, gain))
         return result, (c, s), gain
 
-    def saturate(self, state, *, inverse=False):
+    def _saturation_gain(self, ja, chroma, inverse):
         contrast, gain, pivot, _ = self._parameter_lanes(APPEARANCE_SCALARS_SLOT)
-        chroma = state.chroma
         if inverse:
             contrast, gain = self.div(1., contrast), self.div(1., gain)
             chroma = self.mul(chroma, gain)
-        knee = self.mul(self.abs(state.J_A), pivot)
+        knee = self.mul(self.abs(ja), pivot)
         ratio = self.div(self.minimum(chroma, knee), self.maximum(chroma, knee))
         blend = self.madd(contrast, self.sub(1., ratio), ratio)
         total = self.select(self.lt(chroma, knee), self.div(1., blend), blend)
-        return self._radial(state, self.mul(total, gain))
+        return self.mul(total, gain)
 
-    def _slope_intersection(self, position, rate):
-        """Solve F(j) - rate * j = position, using the stable root below the join."""
-        gain = self.sub(1., rate)
-        lower = self.lt(position, self.mul(gain, spec.TRANSITION))
-        # Guard the unused shadow root on the straight segment.
-        b = self.maximum(self.add(1., rate), self.sub(2., self.div(position, spec.TRANSITION)))
-        root = self.sqrt(self.sub(1., self.div(self.div(self.mul(4., rate), b), b)))
-        shadow = self.div(self.div(2. * spec.TRANSITION, b), self.add(1., root))
-        return self.select(lower, shadow, self.div(position, gain))
+    def saturate(self, state, *, inverse=False):
+        return self._radial(state, self._saturation_gain(state.J_A, state.chroma, inverse))
 
-    def chroma_shoulder(self, state, *, inverse=False):
-        """Emit the same signed path for native Grade and both Stack directions."""
-        strength = self.parameters.sample(APPEARANCE_SCALARS_SLOT)[1]
-        _, knee, slope, _ = self._parameter_lanes(WARP_APPEARANCE_SLOT)
-        height = self.abs(state.J_A)
-        chroma = state.chroma
-        active = self.mul(self.lt(0., strength), self.lt(self.mul(knee, height), chroma))
-        steer = self.mul(self.lt(0., height), self.abs(self.sign(slope)))
-        level = self.select(steer, height, spec.TRANSITION)
-        low = self.sub(2. * spec.TRANSITION, self.div(spec.TRANSITION**2, level))
-        axis = self.select(self.lt(level, spec.TRANSITION), low, level)
+    def _regional_stops(self, h):
+        """Fade the active slider over the two sides of its integrated smoothstep."""
+        x = self.minimum(self.mul(.01, h), _REGION_PEAK)
+        delta = self.sub(x, 1.)
+        arc = self.sqrt(self.madd(delta, delta, .15**2))
+        shoulder = self.madd(.5, self.add(delta, arc), -_REGION_OFFSET)
+        v = self.madd(_REGION_SLOPE, self.madd(-_REGION_KNEE, x, shoulder), self.mul(.8, x))
+        low, left, center, right, high = spec.SATURATION
+        shadow = self.lt(v, center)
+        end = self.select(shadow, low, high)
+        bend = self.select(shadow, left, right)
+        outer = self.select(shadow, self.lt(v, left), self.lt(right, v))
+        origin = self.select(outer, end, center)
+        width = self.sub(bend, origin)
+        t = self.clamp(self.div(self.sub(v, origin), width))
+        fraction = self.abs(self.div(width, self.sub(end, center)))
+        area = self.mul(fraction, self.mul(self._square(t), self.mul(t, self.sub(2., t))))
+        fade = self.select(outer, self.sub(1., area), area)
+        _, low_control, high_control, _ = self._parameter_lanes(WARP_APPEARANCE_SLOT)
+        control = self.select(shadow, low_control, high_control)
+        return self.mul(fade, control)
 
-        position = self.sub(axis, self.mul(slope, chroma))
-        intersection = self._slope_intersection(position, self.mul(slope, knee))
-        start = self.mul(knee, self.select(steer, intersection, height))
-        excess = self.select(active, self.sub(chroma, start), 0.)
-        denominator = self.madd(self.mul(-.1 if inverse else .1, strength),
-                                self.sqrt(self.maximum(excess, 0.)), 1.)
-        radius = self.add(start, self.div(excess, self._square(denominator)))
-        gain = self.select(active, self.div(radius, chroma), 1.)
-
-        # Invert the reciprocal axis directly after moving along the path.
-        shifted = self.madd(slope, self.sub(radius, chroma), axis)
-        low = self.div(spec.TRANSITION**2, self.maximum(spec.TRANSITION, self.sub(2. * spec.TRANSITION, shifted)))
-        mapped = self.select(self.lt(shifted, spec.TRANSITION), low, shifted)
-        ja = self.select(self.mul(active, steer), self.mul(self.sign(state.J_A), mapped), state.J_A)
-        result = AppearanceSockets(self, ja, self.mul(state.a, gain), self.mul(state.b, gain),
-                                   self.select(active, radius, chroma))
-        return result, self.lt(0., denominator)
+    def regional(self, state, *, inverse=False):
+        """Apply raw saturation stops at fixed H–K brightness."""
+        h, ja, chroma = state.magnitude, state.J_A, state.chroma
+        faded = self._regional_stops(h)
+        gain = self.power(2., self.mul(-1., faded) if inverse else faded)
+        active = self.mul(self.abs(self.sign(faded)), self.mul(self.abs(self.sign(ja)), self.lt(0., chroma)))
+        ray = self._ray_gain(ja, self.mul(chroma, gain), h)
+        radial = self.select(active, self.mul(gain, ray), 1.)
+        return AppearanceSockets(self, self.select(active, self.mul(ja, ray), ja),
+                                 self.mul(state.a, radial), self.mul(state.b, radial),
+                                 self.mul(chroma, radial))
 
 
 class ParameterBindings:
@@ -512,7 +493,7 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         if node_attribution is None:
             return
         existing = {node.as_pointer() for node in tree.nodes}
-        attribution[bucket] = existing - accounted
+        attribution.setdefault(bucket, set()).update(existing - accounted)
         accounted.update(existing)
 
     try:
@@ -568,13 +549,15 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         record_nodes("warp")
         state = graph.tone(state, density=density)
         record_nodes("tone")
+        state = graph.regional(state)
+        record_nodes("appearance")
         state = graph.black(state)
         record_nodes("black")
         # Remaining stages only scale the opponent vector by positive
         # factors. Its eccentricity is unchanged all the way to decode.
         state, direction, opponent_gain = graph.toning_with_direction(state)
         record_nodes("toning")
-        state, _ = graph.chroma_shoulder(graph.saturate(state))
+        state = graph.saturate(state)
         record_nodes("appearance")
         state = graph.expose(state, direction=direction)
         record_nodes("warp_exposure")
@@ -582,7 +565,7 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
         opened = graph.vselect(identity, source_color, decoded.color)
         record_nodes("decode_aux")
-        mapped = apply_output(graph, opened, source)
+        mapped = apply_output(graph, opened, source, prepared.space)
         # Both possible values of opened are checked. The identity path
         # observes the input below and the decoder validates its RGB vector
         # before selection.

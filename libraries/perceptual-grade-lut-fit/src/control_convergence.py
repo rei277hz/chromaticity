@@ -49,19 +49,24 @@ class Trace:
         return self.stepper.costs()
 
 
-def worker(training, jobs, mode, solver, limit, *, trace=True, model=study):
+def worker(training, jobs, mode, solver, limit, *, trace=True, model=study, kernels=None,
+           unbounded=0, observer_factory=None, feasible=None):
     """Prime the full loss, decode and (where applicable) sampled curvature once per worker."""
     design, _, origin = jobs[0]
+    if feasible is not None and not feasible(origin):
+        raise ValueError("Infeasible full-fit start")
     mask = design.mask(mode)
     inputs = search._blocks(training, min(1024, len(training[0])))
-    gradient = partial(search.compiled, design=design, mode=mode, model=model)
+    gradient = partial((kernels or search).compiled, design=design, mode=mode, model=model)
     decode = jax.jit(partial(model.decode, active=mask, design=design))
     before = perf_counter()
     jax.block_until_ready((gradient(origin, inputs), decode(origin)))
     base_seconds = perf_counter() - before
     if solver != REFERENCE:
         from . import control_curvature
-        make_stepper = control_curvature.prepare(solver, training, design, mode, origin, model=model)
+        measure = kernels.per_grade_curvature if kernels else control_curvature.curvature
+        make_stepper = control_curvature.prepare(solver, training, design, mode, origin, model=model,
+                                                 measure_fn=measure)
     compiled = perf_counter() - before
 
     def run(i):
@@ -74,6 +79,8 @@ def worker(training, jobs, mode, solver, limit, *, trace=True, model=study):
             decode=decode, decode_warp=model.PARENT.warp_values,
             certify=partial(model.PARENT.certified, widths=getattr(design, "sector_widths", 60.)),
             include_unit=True, observe=monitor, stepper=stepper,
+            unbounded=unbounded, feasible=feasible,
+            observer=observer_factory(i) if observer_factory is not None else None,
         )
         record.update(seconds=perf_counter() - begin, design=design.key, start=start,
                       initial_unit=initial.tolist(), solver=solver, max_iterations=limit,

@@ -51,6 +51,14 @@ def _ocio():
     return PyOpenColorIO
 
 
+def working_space():
+    import bpy
+    colorspace = getattr(bpy.data, 'colorspace', None)
+    if colorspace is not None:
+        return colorspace.working_space
+    return _ocio().GetCurrentConfig().getRoleColorSpace('scene_linear')
+
+
 @dataclass(frozen=True)
 class ViewIdentity:
     config: str

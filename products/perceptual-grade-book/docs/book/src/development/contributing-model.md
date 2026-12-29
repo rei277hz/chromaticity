@@ -3,16 +3,16 @@
 Begin with the model or product boundary that owns the behavior. The
 [architecture chapter](architecture.md) maps the reference, Blender runtime,
 and Resolve DCTL layers. Change the shared physical settings in
-`libraries/perceptual-grade-lut-fit/src/a02_spec.py` and the equations in
-the fitter. Check both products with the `:a02_reference` evaluator and its
+`libraries/perceptual-grade-lut-fit/src/pg01_spec.py` and the equations in
+the fitter. Check both products with the `:pg01_reference` evaluator and its
 public fixtures. Implement host integration in the corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.
-With neutral controls, check identity on signed inputs with gamut limiting
-disabled. With limiting enabled, check the identity range below Threshold,
-the shoulder through its finite Limit, and hard clipping when Limit is 1.
-Check that the positive peak is preserved at any exposure and that cyan,
-magenta and yellow act independently. Test inverses on the open Grade.
+With neutral controls, check identity on signed inputs. Test the inverse of
+each open stage as well as a complete Grade and a mixed-direction Stack.
+Check Output separately for all three gamuts. Exercise both Density
+extremes, the identity region below Knee, the full-strength shoulder and
+partial Strength. Test Clip Negative with and without compression.
 Exercise Blender in each scene working space.
 Preserve other invariants where applicable, including finite results for signed and HDR
 inputs, hue or saturation preservation, stage order, and inverse round trips.

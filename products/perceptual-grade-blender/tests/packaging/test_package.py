@@ -16,21 +16,30 @@ EMITTER_MODULES = frozenset({
 
 
 class PackageTests(unittest.TestCase):
-    def test_a02_reduces_both_nodes_and_pixel_work(self):
-        """Parent 867be55facef, regenerated with the same Blender 5.2.6 counter."""
+    def test_grade_node_and_pixel_work_budget(self):
+        """Bound node and scalar costs including the forward cone lookup."""
         report = files("tests.perceptual_grade_blender") / "grade-work.json"
         data = json.loads(report.read_text())
-        for tree, nodes, ops, cpu, gpu in (("CompositorNodeTree", 779, 758, 1641, 1211),
-                                            ("ShaderNodeTree", 834, 768, 1653, 1227)):
+        # Keep the open graph below its earlier budget and bound the two
+        # capacity evaluations separately from open grading.
+        for tree, nodes, ops, cpu, gpu, output_nodes in (
+                ("CompositorNodeTree", 779, 758, 1641, 1211, 358),
+                ("ShaderNodeTree", 834, 768, 1653, 1227, 355)):
             with self.subTest(tree=tree):
                 work = data["grade_work"][tree]
                 self.assertEqual(work["nodes"], sum(map(len, data["grade_node_attribution"][tree].values())))
-                self.assertLess(work["nodes"], nodes)
+                self.assertLess(work["nodes"], 1000)
+                output_count = len(data["grade_node_attribution"][tree]["output"])
+                self.assertLess(work["nodes"] - output_count, nodes)
+                self.assertLessEqual(output_count, output_nodes)
+                output = work["per_pixel_by_stage"]["output"]
+                self.assertLessEqual(output["counts"]["lookup"], 6)
                 pixel = work["per_pixel"]
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
-                for key, limit in (("scalar_ops", ops), ("cpu", cpu), ("gpu", gpu)):
+                for key, limit, extra in (("scalar_ops", ops, 456), ("cpu", cpu, 887), ("gpu", gpu, 687)):
                     self.assertGreater(pixel[key], 0)
-                    self.assertLess(pixel[key], limit)
+                    self.assertLess(pixel[key] - output[key], limit)
+                    self.assertLessEqual(output[key], extra)
 
 
     def test_archive_contains_grade_runtime_and_linear_node_library(self):
@@ -75,6 +84,7 @@ class PackageTests(unittest.TestCase):
                 "features/grade/bank_publication.py",
                 "features/grade/compositor_receipts.py",
                 "features/grade/conversion.py",
+                "features/grade/inventory.py",
                 "features/grade/preparation.py",
                 "features/grade/publisher.py",
                 "features/grade/resources.py",
@@ -85,6 +95,7 @@ class PackageTests(unittest.TestCase):
                 "features/interaction/runtime.py",
                 "features/vectorscope/__init__.py",
                 "features/vectorscope/policy/__init__.py",
+                "features/vectorscope/policy/invalidation.py",
                 "features/vectorscope/policy/scope.py",
                 "features/vectorscope/capture.py",
                 "features/vectorscope/routes.py",
@@ -103,15 +114,23 @@ class PackageTests(unittest.TestCase):
                 "LICENSE",
                 "README.md",
                 "policy/__init__.py",
+                "policy/capture_ownership.py",
                 "policy/helper.py",
+                "policy/host_preparation.py",
+                "policy/lifecycle.py",
                 "policy/resources.py",
                 "policy/preparation.py",
+                "policy/preparation_failure.py",
+                "policy/publication.py",
                 "policy/render_preflight.py",
                 "features/grade/policy/__init__.py",
                 "features/grade/policy/bank_publication.py",
+                "features/grade/policy/compositor.py",
+                "features/grade/policy/conversion.py",
                 "features/grade/policy/node.py",
                 "kernel/__init__.py",
-                "kernel/a02_spec.py",
+                "kernel/pg01_spec.py",
+                "kernel/pg01_capacity.py",
                 "kernel/prepare.py",
                 "kernel/lut.py",
                 "kernel/grade_bindings.py",

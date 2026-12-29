@@ -8,18 +8,27 @@ import json
 MEASUREMENTS = (
     "edit_to_appearance_publish_seconds",
     "edit_to_appearance_draw_seconds",
+    "edit_to_analysis_request_seconds",
+    "analysis_request_to_task_start_seconds",
+    "task_start_to_appearance_publish_seconds",
 )
 
 BREAKDOWN_STAGES = (
+    "route_signature",
+    "grade_settings",
+    "analysis_signature",
+    "cache_lookup",
+    "grade_prepare",
     "grade_transform",
     "tone_histogram",
     "appearance_distribution",
+    "cached_density",
     "snapshot",
     "helper_probe_wait",
     "capture_setup",
     "capture_render",
     "capture_readback",
-    "result_density",
+    "result_vectorscope",
     "publish",
 )
 
@@ -55,6 +64,57 @@ def summarize_scenarios(scenarios):
                 if sample.get(measurement) is not None
             )
     return result
+
+
+def summarize_drag(drag):
+    """Count each edit once and require a current draw for the final value."""
+    edits = drag["edits"]
+    sample_count = drag["captured_samples_per_generation"]
+    if not edits or edits[-1]["appearance_draw_ns"] is None:
+        raise ValueError("Continuous drag did not draw the final edit")
+    if sample_count <= 0:
+        raise ValueError("Continuous drag requires cached input pixels")
+    jobs = sum(edit["source_capture_job_count"] for edit in edits)
+    misses = sum(edit["input_capture_tasks_without_cached_samples"] for edit in edits)
+    if jobs or misses:
+        raise ValueError("Continuous drag did not reuse the original input pixels")
+    publications = 0
+    draws = []
+    for index, edit in enumerate(edits):
+        started = edit["edit_started_ns"]
+        published = edit["appearance_publish_ns"]
+        drawn = edit["appearance_draw_ns"]
+        if ((published is not None and published < started)
+                or (drawn is not None and (published is None or drawn < published))):
+            raise ValueError("Continuous drag has out-of-order publication or draw timings")
+        if index + 1 < len(edits):
+            following = edits[index + 1]["edit_started_ns"]
+            if any(t is not None and t > following for t in (started, published, drawn)):
+                raise ValueError("Continuous drag attributed a stale result to an earlier edit")
+        if published is not None:
+            publications += 1
+        if drawn is not None:
+            draws.append(drawn)
+    gaps = summary((right - left) / 1e9 for left, right in zip(draws, draws[1:]))
+    return {
+        "control": "Input Midtones EV",
+        "requested_edits": len(edits),
+        "current_publication_generations": publications,
+        "current_draw_generations": len(draws),
+        "lagging_draws": drag["lagging_draws"],
+        "superseded_edit_count": len(edits) - publications,
+        "captured_samples_per_generation": sample_count,
+        "first_current_draw_seconds": (draws[0] - edits[0]["edit_started_ns"]) / 1e9,
+        "last_edit_to_current_draw_seconds": (draws[-1] - edits[-1]["edit_started_ns"]) / 1e9,
+        "inter_draw_gap_seconds": {
+            "count": len(draws) - 1,
+            "p50": None if gaps is None else gaps["p50_seconds"],
+            "maximum": None if gaps is None else gaps["maximum_seconds"],
+        },
+        "input_capture_task_count": sum(edit["input_capture_task_count"] for edit in edits),
+        "input_capture_tasks_without_cached_samples": misses,
+        "source_capture_job_count": jobs,
+    }
 
 
 def summarize_breakdown(scenarios):
@@ -104,6 +164,10 @@ def validate_scenarios(scenarios, expected_samples):
                 raise ValueError("Grade edits must not launch source capture workers")
             for measurement in MEASUREMENTS:
                 value = sample.get(measurement)
+                if value is None and measurement in {
+                        "analysis_request_to_task_start_seconds",
+                        "task_start_to_appearance_publish_seconds"}:
+                    continue
                 if (not isinstance(value, (int, float)) or not isfinite(value)
                         or value < 0.):
                     raise ValueError(f"Sample is missing a valid {measurement}")
@@ -125,12 +189,13 @@ def write_report(output_dir, report):
         "",
         "Each sample starts immediately before a Midtones EV value change and ends at "
         "the first completed draw of the current derived Appearance Distribution "
-        "trace for that value. It includes task scheduling, the Grade transform "
+        "trace for that value. Synthetic property edits mark the Gizmo as actively "
+        "dragging. It includes task scheduling, the Grade transform "
         "of cached source pixels, both plot analyses, publication, and diagram "
         "drawing. Grade edits must "
         "reuse the input scope capture and must not start an appearance capture. "
         "The runner changes the "
-        "Midtones EV RNA property used by the Shading control, without simulating mouse "
+        "Midtones EV RNA property used by the Shading control without simulating mouse "
         "delivery. Its Linux display fixture uses Mesa llvmpipe.",
         "",
         f"Blender `{report.get('blender', 'unknown')}`; GPU backend "
@@ -182,6 +247,34 @@ def write_report(output_dir, report):
                 f"{1000 * value['p95_seconds']:.3f} | "
                 f"{1000 * value['maximum_seconds']:.3f} |"
             )
+    drag_scenarios = report.get("continuous_drag")
+    if isinstance(drag_scenarios, dict):
+        lines.extend((
+            "",
+            "## Continuous full-sample Tone drag",
+            "",
+            "The runner submits a stream of Midtones EV values against the same full captured pixel set. "
+            "Each edit counts once when its current result is published or drawn. "
+            "Lagging draws count changed traces shown while updating. Draw times cover current results only.",
+            "",
+            "| Scenario | Edits | Current publications | Current draws | Lagging draws | Superseded edits | Samples | First draw (ms) | Last edit to draw (ms) | Maximum draw gap (ms) | Recaptures |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ))
+        for scenario, drag in drag_scenarios.items():
+            if not isinstance(drag, dict):
+                continue
+            maximum_gap = drag["inter_draw_gap_seconds"]["maximum"]
+            gap_text = "n/a" if maximum_gap is None else f"{1000 * maximum_gap:.3f}"
+            lines.append(
+                f"| {scenario} | {drag['requested_edits']} | "
+                f"{drag['current_publication_generations']} | "
+                f"{drag['current_draw_generations']} | {drag['lagging_draws']} | "
+                f"{drag['superseded_edit_count']} | "
+                f"{drag['captured_samples_per_generation']} | "
+                f"{1000 * drag['first_current_draw_seconds']:.3f} | "
+                f"{1000 * drag['last_edit_to_current_draw_seconds']:.3f} | "
+                f"{gap_text} | {drag['input_capture_tasks_without_cached_samples']} |"
+            )
     lines.extend((
         "",
         "Per-edit capture job starts and runtime timing spans are included in "
@@ -194,7 +287,7 @@ def write_report(output_dir, report):
 
 
 __all__ = (
-    "BREAKDOWN_STAGES", "MEASUREMENTS", "summary", "summarize_breakdown",
+    "BREAKDOWN_STAGES", "MEASUREMENTS", "summary", "summarize_breakdown", "summarize_drag",
     "summarize_scenarios", "validate_profile",
     "validate_scenarios", "write_report",
 )

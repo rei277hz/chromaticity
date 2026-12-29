@@ -3,7 +3,6 @@
 import ast
 import copy
 from importlib.resources import files
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +12,7 @@ import z3
 
 from color_tools.invariant.verification.checker import Checker, verify
 from color_tools.invariant.verification.model import Source, Type
+from color_tools.invariant.verification.specification import parse_spec
 from color_tools.invariant.verification.symbolic import Interpreter, boolean, integer
 
 
@@ -137,7 +137,7 @@ class PolicyVerificationTests(unittest.TestCase):
     def test_helper_claims_prune_unrelated_event_bodies(self):
         resources = files("tests.perceptual_grade_blender") / "helper_inputs"
         source = Source((resources / "source.py").read_text())
-        requirements = json.loads((resources / "requirements.inv").read_text())
+        requirements = parse_spec((resources / "proof.py").read_text(), source)
         selected = {
             "terminal_poll_never_touches_transport",
             "stale_job_receipt_is_ignored",
@@ -321,14 +321,34 @@ class PolicyVerificationTests(unittest.TestCase):
     def test_impossible_premise_cannot_leave_a_success_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source, requirements, output = root / "policy.py", root / "policy.inv", root / "proof"
+            source, requirements, output = root / "policy.py", root / "policy_proof.py", root / "proof"
             source.write_text(SOURCE)
-            data = copy.deepcopy(REQUIREMENTS)
-            requirements.write_text(json.dumps(data))
+            spec = """from invariant_spec import machine, invariant, contract, requires, claim, assume
+from src.policy import State, Event, step, new, divide, present
+from typing import Optional
+
+machine(State, Event, step, initializers=(new,))
+
+@invariant
+def nonnegative(state: State) -> bool:
+    return state.value >= 0
+
+@contract(divide)
+def nonzero(n: int, result: int) -> None:
+    requires(n != 0)
+
+@contract(present)
+def available(value: Optional[int], result: int) -> None:
+    requires(value is not None)
+"""
+            requirements.write_text(spec)
             self.assertTrue(verify(source, requirements, output)["ok"])
             self.assertTrue((output / "receipt.json").exists())
-            data["properties"] = [{"name": "impossible", "assume": ["False"],
-                                   "assert": "True"}]
-            requirements.write_text(json.dumps(data))
+            requirements.write_text(spec + """
+@claim
+def impossible() -> None:
+    assume(False)
+    assert True
+""")
             self.assertFalse(verify(source, requirements, output)["ok"])
             self.assertFalse((output / "receipt.json").exists())

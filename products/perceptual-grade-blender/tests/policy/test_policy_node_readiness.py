@@ -3,9 +3,12 @@ import unittest
 from color_tools.features.grade.policy.node import (
     Effects,
     Event,
+    effective_bake,
+    inspection_action,
     new,
     output_allowed,
     output_mode,
+    selection_verified,
     step,
 )
 
@@ -341,6 +344,29 @@ class KernelReadinessTests(unittest.TestCase):
             cleared, effects = step(state, event)
             self.assertFalse(cleared.affected_only)
             self.assertIs(effects.affected_only, False)
+
+    def test_deferred_inspection_rechecks_demand_and_live_output(self):
+        self.assertEqual(inspection_action(True, False, True, True), "defer")
+        self.assertIsNone(inspection_action(False, True, True, True))
+        self.assertEqual(inspection_action(True, True, True, False), "restore")
+        self.assertFalse(effective_bake(True, False, True))
+        self.assertFalse(effective_bake(True, True, False))
+        self.assertTrue(effective_bake(True, False, False))
+
+    def test_verified_output_needs_a_reader_only_when_baked(self):
+        def ordinary(*, baked, wrapped=False, observed=False, image=False,
+                     color=None, alpha=None, shader=True):
+            return selection_verified(
+                baked, False, observed, True, wrapped, image, color, alpha, shader)
+
+        self.assertTrue(ordinary(baked=False))
+        self.assertFalse(ordinary(baked=False, observed=None))
+        self.assertFalse(ordinary(baked=False, observed=True))
+        self.assertFalse(ordinary(baked=True))
+        self.assertFalse(ordinary(baked=True, wrapped=True, color=True, alpha=True))
+        self.assertFalse(ordinary(baked=True, wrapped=True, image=True, color=True))
+        self.assertTrue(ordinary(baked=True, wrapped=True, image=True, color=True, shader=False))
+        self.assertTrue(ordinary(baked=True, wrapped=True, image=True, color=True, alpha=True))
 
     def test_correlated_late_receipts_cannot_restore_disposed_demand(self):
         state, _ = step(

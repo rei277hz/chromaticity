@@ -3,8 +3,9 @@
 In Blender, you can share a
 Grade between Shader and Compositor nodes, animate a node-owned Grade, or
 combine multiple Grades in a Stack. In DaVinci Resolve, use a single DCTL
-node for the A02 model. The [Technical Report](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
-describes the shared A02_1000 model and its host implementations.
+node for the PG 0.1 model. The [Technical Report](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
+describes the shared model and its host implementations. PG 0.1 names
+the grading model. Both products retain version 0.2.0.
 
 <div class="download-grid">
 <a class="download primary" href="downloads/perceptual_grade-v0.1.0-alpha.zip"><strong>Blender extension</strong><span>Latest published snapshot · ZIP</span></a>

@@ -1,4 +1,5 @@
 """Cineon input preparation and the nine-slider D65 Linear stage."""
+from typing import NamedTuple
 
 import numpy as np
 import jax.numpy as jnp
@@ -22,9 +23,31 @@ WHITE_XYZ = np.asarray(color.xyz(color.D65))
 _CAT = np.asarray(color.CAT16)
 _WHITE_CONES = _CAT @ WHITE_XYZ
 _INV_CAT = np.asarray(color.ICAT16)
-_ANCHORS = np.asarray(controls.references())
-_BASIS = np.stack([WHITE_XYZ, *(color.xyz(anchor) for anchor in _ANCHORS)], axis=1)
-_INV_BASIS = np.linalg.inv(_BASIS)
+
+
+def axis_basis(references):
+    """Prepare the fixed xy references and their unit-Y XYZ basis for a design."""
+    anchors = np.asarray(references)
+    basis = np.stack([WHITE_XYZ, *(color.xyz(anchor) for anchor in anchors)], axis=1)
+    return anchors, basis, np.linalg.inv(basis)
+
+
+class OpponentAxes(NamedTuple):
+    basis: np.ndarray
+    inverse: np.ndarray
+    quarter_turns: np.ndarray
+
+
+def opponent_axes(references):
+    """Prepare constant-Y axes once, outside the differentiated matrix construction."""
+    anchors, turns = zip(*references, strict=True)
+    basis = np.column_stack((WHITE_XYZ, *anchors))
+    return OpponentAxes(basis, np.linalg.inv(basis), np.asarray(turns))
+
+
+# Archived designs retain their original 30% reference displacement.
+DEFAULT_AXES = axis_basis(controls.references())
+_ANCHORS = DEFAULT_AXES[0]
 
 # The DCTL generator consumes these same polygon vertices and half-planes.
 _VERTICES = np.asarray(controls.WHITE_POLYGON)
@@ -85,7 +108,7 @@ def _xyz(x, y):
     return jnp.stack((x / y, jnp.ones_like(x), (1. - x - y) / y), axis=-1)
 
 
-def linear_matrix(theta):
+def linear_matrix(theta, axes=DEFAULT_AXES):
     """Return the XYZ-D65 correction matrix for nine native DCTL sliders."""
     theta = jnp.asarray(theta, dtype=jnp.float64)
     source = _xyz(*_source_white(theta[1:3]))
@@ -96,14 +119,27 @@ def linear_matrix(theta):
     # it there also gives the gradients of the DCTL's identity fast path.
     angle = jnp.deg2rad(theta[7:9])
     cos, sin = jnp.cos(angle), jnp.sin(angle)
-    dx, dy = (_ANCHORS - WHITE_XY).T
-    direction = jnp.stack((cos * dx - sin * dy, sin * dx + cos * dy), axis=1)
-    target_xy = WHITE_XY + (1. + theta[5:7, None] / 100.) * direction
-    targets = _xyz(target_xy[:, 0], jnp.maximum(target_xy[:, 1], .01))
+    spread = 1. + theta[5:7, None] / 100.
+    if isinstance(axes, OpponentAxes):
+        basis, inv_basis, turns = axes
+        offsets = basis[:, 1:].T - WHITE_XYZ
+        direction = cos[:, None] * offsets + sin[:, None] * turns
+        targets = WHITE_XYZ + spread * direction
+    else:
+        # Historical studies rotate interpolated chromaticities in CIE xy.
+        anchors, basis, inv_basis = axes
+        dx, dy = (anchors - WHITE_XY).T
+        direction = jnp.stack((cos * dx - sin * dy, sin * dx + cos * dy), axis=1)
+        target_xy = WHITE_XY + spread * direction
+        targets = _xyz(target_xy[:, 0], jnp.maximum(target_xy[:, 1], .01))
     targets *= jnp.exp2(-theta[3:5, None])
-    delta = targets.T - _BASIS[:, 1:]
-    directional = jnp.eye(3) + delta @ _INV_BASIS[1:, :]
+    delta = targets.T - basis[:, 1:]
+    directional = jnp.eye(3) + delta @ inv_basis[1:, :]
     return jnp.exp2(theta[0]) * (directional @ cat)
+
+
+def ap1_matrix(theta, axes):
+    return XYZ_D65_TO_AP1 @ linear_matrix(theta[:9], axes) @ AP1_TO_XYZ_D65
 
 
 def reference_matrix(theta):

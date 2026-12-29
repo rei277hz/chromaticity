@@ -22,19 +22,19 @@ layout or meaning depends on the host UI.
 ## Resolve DCTL controls
 
 DCTL UI declarations take their controls from
-`libraries/perceptual-grade-lut-fit/src/a02_spec.py`. The catalog in
+`libraries/perceptual-grade-lut-fit/src/pg01_spec.py`. The catalog in
 `products/perceptual-grade-dctl/src/cone-locales.json` supplies the
 English and Simplified Chinese labels. The DCTL interface tests check generated
 declarations, slider types, counts, and locale coverage. Numerical and
 portability tests check the generated entry points independently of Resolve's
 interactive UI.
 
-The DCTL uses 62 floating-point sliders. Warp has six sets of Hue, Density,
-Exposure, Midpoint Hue and Midpoint Density, plus shared Neutral Protection.
-Toning has five a/b pairs. Four floating-point value boxes set the cyan,
-magenta and yellow thresholds and the shared Limit. One Mode menu selects
-Open Forward, Open Inverse or a forward gamut limit. Both language editions
-use the same identifiers, defaults and ranges.
+The DCTL uses 64 floating-point sliders. The open Grade has 61, including
+31 for Warp and five a/b pairs for Toning. The remaining three adjust
+Compression Strength, Knee and Density. One Mode menu selects Open Forward,
+Open Inverse or a forward gamut mode. Clip Negative and Tone Curve Overlay
+have dedicated checkboxes. Both language editions use the same identifiers,
+defaults and ranges.
 
 ## User Manual
 

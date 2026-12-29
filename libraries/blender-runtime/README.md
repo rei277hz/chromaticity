@@ -59,10 +59,13 @@ compensation.
 
 The handwritten policies own attempt, GPU health, retry, startup, ownership
 admission, transaction edge effects and native evaluation leases. Execution and
-lifecycle coordinators compose them. Their
-[leaf requirements](requirements/inventory.bzl) and
-[coordinator requirements](requirements/coordinators/inventory.bzl) enumerate
-the mandatory source-bound properties, witnesses and mutation controls.
+lifecycle coordinators compose them. The runtime's
+[`proofs/inventory.bzl`](proofs/inventory.bzl) lists the required properties,
+witnesses and mutations for both policies and coordinators in `POLICY_REQUIREMENTS`.
+Each key names a file directly under `proofs/`, including the
+[execution](proofs/execution_coordinator_proof.py) and
+[lifecycle](proofs/lifecycle_coordinator_proof.py) coordinator proofs.
+
 Runtime edge counting retains duplicate occurrences and empty-input behavior;
 the edge policy receives those counts and proves compensation decisions.
 
@@ -131,7 +134,7 @@ to use the live Store.
 Run from the repository root:
 
 ```sh
-buck2 build //libraries/blender-runtime:verify
-buck2 test //libraries/blender-runtime/tests:app //libraries/blender-runtime/tests:execution_runtime
-buck2 test //libraries/blender-runtime/tests:physical_ownership //libraries/blender-runtime/tests:isolation
+buck2 build --remote-only //libraries/blender-runtime:verify
+buck2 test --remote-only //libraries/blender-runtime/tests:app //libraries/blender-runtime/tests:execution_runtime
+buck2 test --remote-only //libraries/blender-runtime/tests:physical_ownership //libraries/blender-runtime/tests:isolation
 ```

@@ -39,7 +39,7 @@ def build_stack_group(prepared, tree_type, *, name="Perceptual Grade Stack"):
         sink.is_active_output = True
         scene_rgb = append_lut_lookup(graph, prepared.cube, source.outputs[color_input.name])
         from .compositor_output import finite_color
-        transformed = finite_color(graph, apply_output(graph, scene_rgb, source),
+        transformed = finite_color(graph, apply_output(graph, scene_rgb, source, prepared.cube.space),
                                    observed=graph.split(scene_rgb))[0]
         if tree_type == "ShaderNodeTree":
             graph.connect(transformed, sink.inputs[color_output.name])

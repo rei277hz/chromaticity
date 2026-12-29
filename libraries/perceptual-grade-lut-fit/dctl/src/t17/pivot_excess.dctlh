@@ -1,0 +1,8 @@
+// Pivot about 25% of the span above the knee. Above the boundary, use
+// the reciprocal ratio to keep both powers in [0, 1].
+__DEVICE__ float pg_pivot_excess(float excess, float width, float shape) {
+    int outside = excess > width;
+    float x = outside ? width/excess : excess/width;
+    float exponent = .5f + (outside ? -.25f : .25f)*shape;
+    return (outside ? width : excess)/(1.0f + 2.0f*_powf(x, exponent) + x);
+}

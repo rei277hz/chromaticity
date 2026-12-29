@@ -71,6 +71,7 @@ python_test(
     base_module = "tests.hdr_picker",
     resources = {
         "hdr_color_picker.zip": "//products/hdr-color-picker-blender:extension[zip]",
+        "package-report.json": "//products/hdr-color-picker-blender:extension[report]",
         "perceptual_grade.zip": "//products/perceptual-grade-blender:extension[zip]",
         "color_core": "//libraries/color-core:sources",
     },

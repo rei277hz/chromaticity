@@ -1,6 +1,7 @@
 """Verify the vectorscope's installed analysis and receipt decisions."""
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 import importlib
 from importlib.resources import files
@@ -34,6 +35,28 @@ class ImmediateExecutor:
         return None
 
 
+class PendingExecutor:
+    """Hold each worker call until the test chooses to complete it."""
+
+    def __init__(self):
+        self.futures = []
+        self.calls = []
+
+    def submit(self, function, *args, **kwargs):
+        future = Future()
+        self.futures.append(future)
+        self.calls.append(lambda: function(*args, **kwargs))
+        return future
+
+    def complete(self):
+        result = self.calls[-1]()
+        self.futures[-1].set_result(result)
+        return result.value
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        return None
+
+
 class VectorscopeTests(unittest.TestCase):
     FRAME = (91, 1, 0.)
 
@@ -49,6 +72,7 @@ class VectorscopeTests(unittest.TestCase):
         cls.addClassCleanup(sys.path.remove, directory.name)
         scope = package_name + ".features.vectorscope."
         cls.policy = importlib.import_module(scope + "policy.scope")
+        cls.ownership = importlib.import_module(package_name + ".policy.capture_ownership")
         cls.runtime = importlib.import_module(scope + "runtime")
         cls.thread_pool_executor = cls.runtime.ThreadPoolExecutor
         cls.runtime.ThreadPoolExecutor = ImmediateExecutor
@@ -67,12 +91,97 @@ class VectorscopeTests(unittest.TestCase):
     def setUp(self):
         self._grade_settings = self.kernel.Settings()
 
+    def test_stage_analysis_only_builds_requested_plot_data(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
+        settings = self.kernel.Settings()
+        tone = self.runtime._analyze_pixels(settings, pixels, stage="TONE").value
+        self.assertIsNone(tone.vectorscope)
+        self.assertIsNotNone(tone.tone_histogram)
+        self.assertIsNotNone(tone.appearance)
+        self.assertIsNone(tone.warp)
+        self.assertIsNone(tone.output)
+
+        warp = self.runtime._analyze_pixels(settings, pixels, stage="WARP").value
+        self.assertIsNone(warp.vectorscope)
+        self.assertIsNone(warp.tone_histogram)
+        self.assertIsNone(warp.appearance)
+        self.assertIsNotNone(warp.warp)
+        self.assertIsNone(warp.output)
+
+    def test_cached_grade_prefix_matches_complete_grade(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
+        cache = self.runtime._AnalysisCache()
+        identity = ("capture", 3, 7)
+        cache.use_source(identity)
+        initial = self.kernel.Settings()
+        actual, _grade = self.runtime._prepared_grade_rgb(
+            initial, pixels.astype(np.float64), cache, identity,
+        )
+        expected = self.kernel.prepare(initial).forward_rgb(pixels.astype(np.float64))
+        np.testing.assert_array_equal(actual, expected)
+
+        changed_appearance = replace(
+            initial, appearance=replace(initial.appearance, saturation_stops=.4,
+                                        shadow_saturation=.5, highlight_saturation=-.6),
+            tone=replace(initial.tone, white_contrast=.8, merged_black_level=.5),
+            toning=replace(initial.toning, targets=((.3, -.6),) * 5),
+        )
+        actual, _grade = self.runtime._prepared_grade_rgb(
+            changed_appearance, pixels.astype(np.float64), cache, identity,
+        )
+        expected = self.kernel.prepare(changed_appearance).forward_rgb(pixels.astype(np.float64))
+        np.testing.assert_array_equal(actual, expected)
+
+        changed_output_only = changed_appearance
+        repeated, _grade = self.runtime._prepared_grade_rgb(
+            changed_output_only, pixels.astype(np.float64), cache, identity,
+        )
+        self.assertIs(repeated, actual)
+        self.assertLessEqual(cache.bytes, cache.byte_limit)
+
+    def test_shared_tone_features_preserve_both_plot_reductions(self):
+        appearance = np.array([[[32., 4., -2., 1.], [51., -1., 3., .5]],
+                               [[81., 2., 1., 0.], [118., 8., -4., 1.]]],
+                              dtype=np.float64)
+        tone = self.kernel.ToneSettings()
+        shared = self.appearance_scope.features(appearance)
+        np.testing.assert_array_equal(
+            self.tone_scope.histogram(appearance, tone),
+            self.tone_scope.histogram(appearance, tone, shared=shared),
+        )
+        peak = self.tone_scope.peak_j(tone)
+        expected = self.appearance_scope.analyze(appearance, peak)
+        actual = self.appearance_scope.analyze(appearance, peak, shared=shared)
+        self.assertTrue(np.isfinite(actual.rgba).all())
+        self.assertGreater(actual.rgba[..., 3].max(), 0.)
+        np.testing.assert_array_equal(actual.rgba, expected.rgba)
+
     def make_runtime(self, snapshot_scope, working_space, **options):
         options.setdefault("grade_settings", self.grade_settings)
         return self.runtime.ScopeRuntime(snapshot_scope, working_space, **options)
 
     def grade_settings(self, _node, *, frame=None, context=None, inspect_output=False):
         return self._grade_settings
+
+    def pending_scope(self, **options):
+        executor = PendingExecutor()
+        runtime = self.make_runtime(
+            Mock(), lambda: "Linear Rec.709", create_job=Mock(),
+            analysis_executor=executor, **options,
+        )
+        runtime.create_job.return_value.retired.return_value = True
+        node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"),
+                               pg_use_bake=False, mute=False)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        pixels = np.array([[[.23, .21, .19, 1.], [.42, .2, .1, .5]]], dtype=np.float32)
+        self.enterContext(patch.object(self.runtime.routes, "describe_vectorscope",
+                                       return_value=route))
+        capture = self.enterContext(patch.object(self.runtime, "capture_loaded_image",
+                                                 return_value=pixels))
+        return runtime, node, executor, route, capture
 
     def observe(self, runtime, node, *, key=1, tone=None, dragging=False, frame=None):
         if tone is not None:
@@ -472,6 +581,34 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(runtime.queued, {})
         self.assertFalse(scheduler.has_work())
 
+    def test_other_scope_worker_does_not_hide_task_from_shared_scheduler(self):
+        scheduler = self.scheduler()
+        runtime = self.make_runtime(
+            Mock(), lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        )
+        runtime._dispatch(2, self.policy.Event(
+            "request", capture_signature="frame-2", source_signature="source-2",
+            analysis_signature="analysis-2",
+        ))
+        runtime.active = SimpleNamespace(ticket=SimpleNamespace(key=1, generation=1))
+
+        self.assertTrue(runtime._task_ready(2))
+
+    def test_other_scope_analysis_keeps_its_poll_owner_until_retirement(self):
+        scheduler = self.scheduler()
+        runtime = self.make_runtime(
+            Mock(), lambda: "Linear Rec.709", create_job=Mock(), scheduler=scheduler,
+        )
+        runtime._dispatch(2, self.policy.Event(
+            "request", capture_signature="frame-2", source_signature="source-2",
+            analysis_signature="analysis-2",
+        ))
+        runtime.analysis_active = SimpleNamespace(
+            ticket=SimpleNamespace(key=1, generation=1),
+        )
+
+        self.assertFalse(runtime._task_ready(2))
+
     def test_coordinator_reuses_samples_only_when_its_plot_task_runs(self):
         pixels = np.ones((2, 2, 4), dtype=np.float32)
         scheduler = self.scheduler()
@@ -498,19 +635,292 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(trace.shape, (self.analysis.SIZE, self.analysis.SIZE, 4))
         runtime.create_job.assert_not_called()
 
+    def test_evicted_queued_plot_recovers_gpu_and_prerequisites_without_observation(self):
+        scheduler = self.scheduler()
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, consistency_keys=lambda _grades: ("stack",),
+        )
+        self.observe_appearance(runtime, node)
+        ticket = runtime.demands[1]
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        self.observe_appearance(runtime, node, dragging=True)
+        task = runtime._task_key(1)
+        self.assertEqual(scheduler.resources(task), ())
+        self.assertEqual(scheduler.prerequisites(task), ())
+        self.assertTrue(scheduler._tasks[task].interactive_plot)
+        scheduler.submit("stack", "consistency", lambda: None)
+        runtime.upstream_ready = Mock(return_value=True)
+        for index in range(self.runtime.CACHE_LIMIT):
+            runtime._remember_samples(str(index), capture.return_value)
+
+        runtime.upstream_ready.assert_not_called()
+        self.assertNotIn(ticket.capture_signature, runtime.samples)
+        self.assertEqual(scheduler.resources(task), ("gpu",))
+        self.assertEqual(scheduler.prerequisites(task), ("stack",))
+        self.assertFalse(scheduler._tasks[task].interactive_plot)
+        scheduler.advance()
+        capture.assert_not_called()
+        scheduler.advance()
+        runtime.upstream_ready.assert_called()
+        capture.assert_called_once()
+        executor.complete()
+        scheduler.wake(task)
+        scheduler.advance()
+        self.assertEqual(runtime._scope_state(1).published_current_generation, ticket.generation)
+        self.assertFalse(scheduler.has_work())
+
+    def test_eviction_respects_policy_denial_and_preserves_playback_pins(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe(runtime, node)
+        ticket = runtime.demands[1]
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        self.observe(runtime, node)
+        task = runtime._task_key(1)
+        with patch.object(self.policy, "scheduler_decision",
+                          return_value=self.policy.SchedulerDecision()) as decision:
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), capture.return_value)
+        decision.assert_called_once()
+        self.assertEqual(scheduler.resources(task), ())
+        self.assertFalse(runtime._task_ready(1))
+        runtime._remember_samples(ticket.capture_signature, capture.return_value)
+        runtime.playback_begin(self.FRAME[0])
+        for index in range(self.runtime.CACHE_LIMIT):
+            runtime._remember_samples(str(index), capture.return_value)
+        self.assertNotIn(ticket.capture_signature, runtime.samples)
+        self.assertEqual(scheduler.resources(task), ())
+        scheduler.advance()
+        self.assertIs(runtime.analysis_active.samples, capture.return_value)
+        capture.assert_not_called()
+
+    def test_interactive_cached_tone_edit_prioritizes_its_plot_task(self):
+        pixels = np.ones((2, 2, 4), dtype=np.float32)
+        scheduler = self.scheduler()
+        runtime = self.make_runtime(
+            Mock(), lambda: 'Linear Rec.709', create_job=Mock(), scheduler=scheduler,
+            analysis_executor=ImmediateExecutor(),
+        )
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree)
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
+            self.observe_appearance(runtime, node)
+            ticket = runtime.demands[1]
+            runtime._remember_samples(ticket.capture_signature, pixels)
+            scheduler.advance()
+            self.assertEqual(self.observe_appearance(runtime, node)[1], "current")
+
+            tone = replace(self._grade_settings.tone, white_contrast=.2)
+            self.observe_appearance(runtime, node, tone=tone, dragging=True)
+
+        task = scheduler._tasks[runtime._task_key(1)]
+        self.assertTrue(task.interactive_plot)
+
+    def test_white_drag_begins_only_with_the_current_linear_analysis(self):
+        runtime, node, executor, _route, _capture = self.pending_scope()
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+        result = executor.complete()
+        self.assertFalse(runtime.poll())
+        self.assertEqual(self.observe(runtime, node).status, "current")
+        receipt, target, settings = runtime.begin_white_drag(1, node, frame=self.FRAME)
+        self.assertIs(target, result.white_target)
+        self.assertEqual(settings, self._grade_settings)
+        drag = self.white_drag.WhiteDrag.from_target(target, settings)
+        self.assertIsNotNone(drag)
+        moved = drag.move(settings.linear.source_xy, 10., 0., 300.)
+        self.assertNotEqual(moved, settings.linear.source_xy)
+
+        def current(stage="LINEAR", frame=self.FRAME):
+            return runtime.white_drag_current(receipt, node, frame=frame, stage=stage)
+
+        self.assertTrue(current())
+        self.assertFalse(current("TONE"))
+        self.assertFalse(current(frame=(91, 2, 0.)))
+        self._grade_settings = replace(settings, linear=replace(settings.linear, source_xy=moved))
+        self.assertTrue(current())
+        self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+        self._grade_settings = settings
+        for output in (self.kernel.OutputSettings(compression_strength=.5),
+                       self.kernel.OutputSettings(clip_negative=True)):
+            with patch.object(runtime, "output_settings", return_value=output):
+                self.assertFalse(current())
+                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+        node.mute = True
+        self.assertFalse(current())
+        node.mute = False
+        runtime.frame_changed(self.FRAME[0])
+        self.assertFalse(current())
+        self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+
+    def test_reentrant_begin_and_edit_cannot_cancel_the_next_drag(self):
+        with patch.dict(sys.modules, bpy=SimpleNamespace()):
+            module = importlib.import_module(self.runtime.__package__ + ".interaction")
+            callbacks = Mock()
+            router = module.Interaction(None, callbacks, {}, None, None, None)
+            router._control_values = Mock(return_value=(0.,))
+            key = (1, 2)
+            node = object()
+            drag = module._Drag(key, (1, None), self.FRAME, "exposure", (), (), 1.,
+                                "LINEAR", ("exposure",), (0.,))
+            replacement = replace(drag, token=22)
+            router.drags[1] = drag
+
+            def reopen(*_args):
+                router.drags[1] = replacement
+                return 11
+
+            callbacks.begin.side_effect = reopen
+            self.assertFalse(router._edit_drag(drag, node, (1.,)))
+            callbacks.cancel.assert_called_once_with(1, 11, True)
+            callbacks.edit.assert_not_called()
+            self.assertIs(router.drags[1], replacement)
+
+            def displace(*_args):
+                router.drags[1] = replacement
+                return False
+
+            callbacks.edit.side_effect = displace
+            router.drags[1] = drag
+            self.assertFalse(router._edit_drag(drag, node, (2.,)))
+            callbacks.cancel.assert_called_once()
+            self.assertIs(router.drags[1], replacement)
+
+    def test_tab_switch_never_exposes_another_plot_as_linear_rgba(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        for observe_stage in (self.observe_warp, self.observe_output):
+            with self.subTest(stage=observe_stage.__name__):
+                observe_stage(runtime, node)
+                self.assertTrue(runtime.poll())
+                executor.complete()
+                self.assertFalse(runtime.poll())
+                self.assertEqual(observe_stage(runtime, node).status, "current")
+                pending = self.observe(runtime, node)
+                self.assertEqual(pending.status, "updating")
+                self.assertIsNone(pending.rgba)
+                self.assertIsNone(pending.brightness)
+                linear = executor.complete()
+                self.assertFalse(runtime.poll())
+                self.assertIs(self.observe(runtime, node).rgba, linear.vectorscope)
+        capture.assert_called_once()
+
+    def test_failed_superseded_analysis_reuses_input_for_latest_stage(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        self.observe_appearance(runtime, node)
+        latest = runtime.demands[1]
+        self.assertNotIn(1, runtime.queued)
+        executor.futures[0].set_exception(ValueError("Linear analysis failed"))
+        self.assertTrue(runtime.poll())
+        self.assertEqual(runtime.queued[1][1], latest)
+        self.assertTrue(runtime.poll())
+        self.assertEqual(runtime.analysis_active.ticket, latest)
+        result = executor.complete()
+        self.assertFalse(runtime.poll())
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.appearance, result.appearance)
+        capture.assert_called_once()
+
+        self.observe_appearance(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=1))
+        executor.futures[-1].set_exception(ValueError("Tone analysis failed"))
+        self.assertFalse(runtime.poll())
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("error", "error"))
+        self.assertEqual(state.appearance_error, "Tone analysis failed")
+        self.assertIsNone(state.appearance)
+
+    def test_pending_tone_result_satisfies_a_new_identical_revision(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe_appearance(runtime, node)
+        self.assertTrue(runtime.poll())
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node)
+        result = executor.complete()
+        self.assertFalse(runtime.poll())
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.tone_histogram, result.tone_histogram)
+        self.assertIs(state.appearance, result.appearance)
+        capture.assert_called_once()
+
+    def test_return_to_published_settings_rejects_late_tone_analysis(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        tone = self.kernel.ToneSettings()
+        self.observe(runtime, node, tone=tone)
+        self.assertTrue(runtime.poll())
+        original = executor.complete()
+        self.assertFalse(runtime.poll())
+        self.observe(runtime, node, tone=replace(tone, shadow_contrast=1))
+        restored = self.observe(runtime, node, tone=tone)
+        self.assertEqual(restored.appearance_status, "current")
+        self.assertIs(restored.appearance, original.appearance)
+        executor.complete()
+        self.assertFalse(runtime.poll())
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.tone_histogram, original.tone_histogram)
+        self.assertIs(state.appearance, original.appearance)
+        capture.assert_called_once()
+
+    def test_foreground_change_does_not_block_another_editors_worker(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe(runtime, node)
+        scheduler.advance()
+        self.observe(runtime, node, key=2)
+        runtime.focus(2)
+        executor.complete()
+        now[0] += .02
+        scheduler.advance()
+        self.assertEqual(self.observe(runtime, node).status, "current")
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket.key, 2)
+        executor.complete()
+        now[0] += .02
+        scheduler.advance()
+        self.assertEqual(self.observe(runtime, node, key=2).status, "current")
+        self.assertEqual(capture.call_count, 2)
+        self.assertFalse(scheduler.has_work())
+
+    def test_new_source_waits_for_gpu_after_previous_analysis_retires(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        ready = Mock(return_value=True)
+        runtime, node, executor, route, capture = self.pending_scope(
+            scheduler=scheduler, resource_ready=ready,
+        )
+        self.observe(runtime, node)
+        scheduler.advance()
+        ready.return_value = False
+        route["capture_signature"] = "new frame"
+        self.observe(runtime, node)
+        executor.complete()
+        now[0] += .02
+        scheduler.advance()
+        self.assertIsNone(runtime.analysis_active)
+        self.assertIsNone(self.observe(runtime, node).rgba)
+        now[0] += .02
+        scheduler.advance()
+        key = runtime._task_key(1)
+        self.assertEqual(scheduler.resources(key), ("gpu",))
+        scheduler.advance()
+        capture.assert_called_once()
+        ready.return_value = True
+        now[0] += .02
+        scheduler.advance()
+        self.assertEqual(capture.call_count, 2)
+        executor.complete()
+        now[0] += .02
+        scheduler.advance()
+        self.assertEqual(self.observe(runtime, node).status, "current")
+
     def test_cpu_analysis_publishes_without_waiting_for_gpu_readiness(self):
-        class PendingExecutor:
-            def __init__(self):
-                self.futures = []
-
-            def submit(self, _function, *_args, **_kwargs):
-                future = Future()
-                self.futures.append(future)
-                return future
-
-            def shutdown(self, wait=True, cancel_futures=False):
-                return None
-
         pixels = np.ones((4, 4, 4), dtype=np.float32)
         now = [0.0]
         scheduler = self.scheduler(clock=lambda: now[0])
@@ -535,9 +945,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIsNotNone(runtime.analysis_active)
             self.assertEqual(scheduler._tasks[runtime._task_key(1)].resources, ())
 
-            executor.futures[0].set_result(self.runtime._analyze_pixels(
-                runtime.payloads[1].settings, pixels,
-            ))
+            executor.complete()
             resource_ready.return_value = False
             now[0] += 0.02
             scheduler.advance()
@@ -546,6 +954,217 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIsNone(runtime.analysis_active)
         self.assertEqual(runtime._scope_state(1).published_current_generation,
                          runtime.demands[1].generation)
+
+    def test_helper_handoff_keeps_polling_analysis_after_releasing_gpu(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        runtime.create_job.return_value.advance.return_value = {"rgba": capture.return_value}
+        capture.return_value = None
+        key = runtime._task_key(1)
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        self.assertIsNotNone(runtime.active)
+        self.assertEqual(scheduler.resources(key), ("gpu",))
+        now[0] += .02
+        scheduler.advance()
+        self.assertIsNone(runtime.active)
+        self.assertTrue(scheduler.has(key))
+        self.assertEqual(scheduler.resources(key), ())
+        result = executor.complete()
+        now[0] += .02
+        scheduler.advance()
+        self.assertFalse(scheduler.has(key))
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.appearance, result.appearance)
+
+    def test_playback_readiness_failure_isolated_between_cached_and_queued_editors(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+
+        def ready(grades):
+            if grades == ("broken",):
+                raise RuntimeError("unreadable upstream Grade")
+            return True
+
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, upstream_ready=ready,
+        )
+        scene = self.FRAME[0]
+        appearance = self.runtime._AppearanceKey
+        self.observe_appearance(runtime, node, key=1)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        self.observe_appearance(runtime, node, key=2)
+        runtime._plot_grades[2] = ("broken",)
+        self.observe_appearance(runtime, node, key=3)
+        self.assertEqual(runtime.playback_begin(scene), (1, 2, 3))
+        self.assertIn(scene, runtime.playing_scenes)
+        self.assertEqual(set(runtime.playback_inputs), {1, 3})
+        self.assertEqual(capture.call_count, 2)
+        self.assertNotIn(2, runtime.demands)
+        self.assertNotIn(appearance(2), runtime.demands)
+        failed = runtime.display_state(2, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
+        self.assertEqual(failed.error, "unreadable upstream Grade")
+
+        pinned = runtime.playback_inputs[1]
+        self.assertEqual(runtime.playback_begin(scene), ())
+        self.assertIs(runtime.playback_inputs[1], pinned)
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        self.observe_appearance(runtime, node, key=2)
+        self.observe_appearance(runtime, node, key=4)
+        scheduler.advance()
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(runtime.playback_end(scene), (1, 2, 3, 4))
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.observe_appearance(runtime, node, key=2)
+        ticket = runtime.demands[2]
+        self.assertEqual(runtime.playback_end(scene), ())
+        self.assertIs(runtime.demands[2], ticket)
+        self.assertIn(appearance(2), runtime.demands)
+        now[0] += .1
+        scheduler.advance()
+        self.assertEqual(capture.call_count, 3)
+
+    def test_playback_helper_failure_withdraws_both_tone_demands(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.advance.side_effect = RuntimeError("capture failed")
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIn(1, runtime.playback_inputs)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
+        self.assertEqual(failed.appearance_error, "capture failed")
+        self.assertFalse(scheduler.has_work())
+
+    def test_playback_helper_failure_after_edit_does_not_orphan_empty_pin(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.advance.side_effect = RuntimeError("outdated failure")
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        runtime.tone_changed(node)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
+        self.assertIsNone(display.error)
+        self.assertFalse(scheduler.has_work())
+
+    def test_playback_previous_frame_pin_survives_a_turn_before_reobservation(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        previous = runtime.demands[1].capture_signature
+        route["capture_signature"] = "queued frame"
+        self.observe_appearance(runtime, node)
+        self.assertIn(1, runtime.queued)
+        runtime.playback_begin(scene)
+        self.assertFalse(runtime.queued)
+        self.assertFalse(runtime.demands)
+        scheduler.advance()
+        self.assertEqual(runtime.playback_inputs[1].signature, previous)
+        self.observe_appearance(runtime, node)
+        self.assertEqual(runtime.demands[1].capture_signature, previous)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .1
+        scheduler.advance()
+        display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
+        self.assertIsNotNone(display.appearance)
+        self.assertEqual(capture.call_count, 1)
+        route["source_signature"] = "incompatible"
+        self.observe_appearance(runtime, node)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.playback_inputs)
+
+    def test_playback_dispatch_exception_releases_editor_and_ends_the_offer(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        with patch.object(scheduler, "dispatch_playback_capture",
+                          side_effect=RuntimeError("scheduler rejected admission")):
+            runtime.playback_begin(scene)
+        self.assertIn(scene, runtime.playing_scenes)
+        self.assertIsNone(runtime._playback_offer)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(scheduler.has_work())
+        failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(failed.appearance_error, "scheduler rejected admission")
+        capture.assert_not_called()
+
+    def test_stopped_analysis_cannot_repin_on_immediate_restart(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(scene)
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertTrue(executor.futures[0].set_running_or_notify_cancel())
+        result = executor.calls[0]()
+        runtime.playback_end(scene)
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(scene)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        executor.futures[0].set_result(result)
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(capture.call_count, 1)
+
+    def test_playback_admission_and_scene_callbacks_require_policy_authority(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        scene = self.FRAME[0]
+        self.observe_appearance(runtime, node)
+        with patch.object(self.policy, "playback_boundary", return_value=None):
+            self.assertEqual(runtime.playback_begin(scene), ())
+        self.assertNotIn(scene, runtime.playing_scenes)
+        with patch.object(self.policy, "playback_admission",
+                          return_value=self.policy.PlaybackDecision()):
+            runtime.playback_begin(scene)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertIn(1, runtime.demands)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        scheduler.advance()
+        capture.assert_not_called()
+        self.assertFalse(runtime.demands)
+        self.assertFalse(scheduler.has_work())
 
     def test_playback_reanalyzes_frozen_pixels_and_recaptures_the_stopped_frame(self):
         pixels = np.array([[[.12, .06, .02, 1.], [.9, .7, .3, 1.]]], dtype=np.float32)
@@ -621,12 +1240,225 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
             create_job.assert_called_once()
 
+    def test_preempted_playback_capture_without_pixels_releases_both_tone_demands(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        job = runtime.create_job.return_value
+        job.retired.return_value = True
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIsNone(runtime.playback_inputs[1].samples)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        job.cancel.assert_called_once_with()
+        scheduler.advance()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.assertFalse(runtime.queued)
+        self.assertFalse(scheduler.has_work())
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        runtime.create_job.assert_called_once()
+        self.assertFalse(scheduler.has_work())
+        runtime.playback_end(self.FRAME[0])
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        self.assertEqual(runtime.create_job.call_count, 2)
+
+    def test_preempted_capture_outside_playback_resumes_after_retirement(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.retired.return_value = True
+        self.observe(runtime, node)
+        scheduler.advance()
+        ticket = runtime.active.ticket
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        scheduler.advance()
+        self.assertEqual(runtime.queued[1][1], ticket)
+        scheduler.advance()
+        self.assertEqual(runtime.active.ticket, ticket)
+        self.assertEqual(runtime.create_job.call_count, 2)
+
+    def test_throwing_cancel_and_retirement_probe_keep_the_lifecycle_turn(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "old"
+        root.mkdir()
+        runtime.snapshot_scope.side_effect = [(root, "old.blend", []), (None, "new.blend", [])]
+        job = runtime.create_job.return_value
+        job.cancel.side_effect = [RuntimeError("cancel failed"), None]
+        job.retired.side_effect = [RuntimeError("probe failed"), False, True]
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        retirement = runtime._retirement_task_key()
+        self.assertTrue(scheduler.has(retirement))
+        for _ in range(2):
+            now[0] += .1
+            scheduler.advance()
+            self.assertTrue(scheduler.has(retirement))
+            self.assertIs(runtime.active, first)
+            self.assertTrue(root.is_dir())
+            self.assertTrue(runtime.scheduler.busy)
+            self.assertEqual(runtime.create_job.call_count, 1)
+        self.assertEqual(job.cancel.call_count, 2)
+        job.advance.assert_not_called()
+        now[0] += .1
+        scheduler.advance()
+        self.assertFalse(scheduler.has(retirement))
+        self.assertFalse(root.exists())
+        self.assertFalse(runtime.scheduler.busy)
+        scheduler.advance()
+        replacement = runtime.active
+        self.assertEqual(replacement.ticket, first.ticket)
+        self.assertIsNot(replacement.owner, first.owner)
+        self.assertIsNone(runtime._retire_paused_capture(first))
+        self.assertIs(runtime.active, replacement)
+        self.assertEqual(job.retired.call_count, 3)
+
+    def test_throwing_advance_holds_snapshot_until_retired_and_fails_once(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "capture"
+        root.mkdir()
+        runtime.snapshot_scope.return_value = (root, "snapshot.blend", [])
+        job = runtime.create_job.return_value
+        job.advance.side_effect = RuntimeError("capture poll failed")
+        job.retired.side_effect = [False, RuntimeError("retirement unknown"), True]
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        first = runtime.active
+        for _ in range(2):
+            self.assertTrue(runtime.poll())
+            self.assertIs(runtime.active, first)
+            self.assertTrue(runtime.scheduler.busy)
+            self.assertTrue(root.is_dir())
+            self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.poll())
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIsNone(runtime.active)
+        self.assertFalse(root.exists())
+        self.assertFalse(executor.calls)
+        self.assertEqual(runtime._scope_state(1).failure_error, "capture poll failed")
+        job.advance.assert_called_once_with()
+        job.cancel.assert_called_once_with()
+
+    def test_retirement_registration_failure_leaves_owner_turn_available(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        scheduler.submit("render", "render", lambda: None)
+        with patch.object(scheduler, "submit", side_effect=RuntimeError("submit failed")):
+            scheduler.advance()
+        first.job.cancel.assert_called_once_with()
+        self.assertFalse(scheduler.has(runtime._retirement_task_key()))
+        self.assertTrue(runtime._task_ready(1))
+        self.assertFalse(runtime._task_ready(2))
+        now[0] += .2
+        scheduler.advance()
+        self.assertIsNone(runtime.active)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime.queued[1][1], first.ticket)
+        first.job.advance.assert_not_called()
+
+    def test_retirement_registration_retried_after_editor_closes(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        capture.return_value = None
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        self.observe(runtime, node)
+        scheduler.advance()
+        first = runtime.active
+        retirement = runtime._retirement_task_key()
+        with patch.object(scheduler, "submit", side_effect=RuntimeError("submit failed")):
+            runtime.release(1)
+            self.assertTrue(runtime.poll())
+        self.assertFalse(runtime.editors)
+        self.assertFalse(scheduler.has(retirement))
+        self.assertEqual(scheduler.resources(runtime._task_key(1)), ("gpu",))
+        first.job.cancel.assert_called_once_with()
+        self.assertTrue(runtime.poll())
+        self.assertTrue(scheduler.has(retirement))
+        scheduler.advance()
+        self.assertIsNone(runtime.active)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertFalse(runtime.queued)
+        first.job.advance.assert_not_called()
+
+    def test_withheld_release_keeps_scope_snapshot_and_blocks_analysis(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        runtime.create_job.return_value.advance.return_value = {"rgba": capture.return_value}
+        capture.return_value = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "capture"
+        root.mkdir()
+        runtime.snapshot_scope.return_value = (root, "snapshot.blend", [])
+        self.observe(runtime, node)
+        self.assertTrue(runtime.poll())
+        first = runtime.active
+        step = self.ownership.step
+
+        def deny_release(state, event):
+            after, effects = step(state, event)
+            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+
+        with patch.object(self.ownership, "step", side_effect=deny_release):
+            self.assertTrue(runtime.poll())
+        self.assertIs(runtime.active, first)
+        self.assertTrue(runtime.scheduler.busy)
+        self.assertTrue(root.is_dir())
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.displays)
+
+    def test_playback_release_requires_policy_effect(self):
+        scheduler = self.scheduler()
+        runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime.snapshot_scope.return_value = (None, "snapshot.blend", [])
+        capture.return_value = None
+        runtime.create_job.return_value.retired.return_value = True
+        self.observe_appearance(runtime, node)
+        runtime.playback_begin(self.FRAME[0])
+        scheduler.submit("render", "render", lambda: None)
+        scheduler.advance()
+        step = self.policy.step
+        denied = []
+
+        def deny_release(state, event):
+            result = step(state, event)
+            if result.effects.release_playback:
+                denied.append(event.kind)
+                return replace(result, effects=replace(result.effects, release_playback=False))
+            return result
+
+        with patch.object(self.policy, "step", side_effect=deny_release):
+            scheduler.advance()
+        self.assertEqual(denied, ["deferred"])
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertIn(1, runtime.demands)
+        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+
     def test_queued_shader_capture_can_finish_in_playback_and_is_pinned(self):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "ShaderNodeTree"))
         now = [0.]
         scheduler = self.scheduler(clock=lambda: now[0])
         pixels = np.full((2, 2, 4), (.2, .4, .3, 1.), dtype=np.float32)
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": pixels}
         create_job = Mock(return_value=job)
         runtime = self.make_runtime(
@@ -673,18 +1505,6 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(create_job.call_count, 2)
 
     def test_continuous_tone_edits_publish_lagging_analysis_and_queue_latest(self):
-        class PendingExecutor:
-            def __init__(self):
-                self.futures = []
-
-            def submit(self, _function, *_args, **_kwargs):
-                future = Future()
-                self.futures.append(future)
-                return future
-
-            def shutdown(self, wait=True, cancel_futures=False):
-                return None
-
         pixels = np.ones((4, 4, 4), dtype=np.float32)
         now = [0.0]
         scheduler = self.scheduler(clock=lambda: now[0])
@@ -708,7 +1528,6 @@ class VectorscopeTests(unittest.TestCase):
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe(runtime, node, tone=first_tone)
             scheduler.advance()
-            first_payload = runtime.payloads[1]
             self.assertIsNotNone(runtime.analysis_active)
             self.assertIn(1, runtime.queued)
 
@@ -719,10 +1538,7 @@ class VectorscopeTests(unittest.TestCase):
 
             self.assertNotIn(1, runtime.queued)
             self.assertTrue(scheduler.has(key))
-            first_result = self.runtime._analyze_pixels(
-                first_payload.settings, pixels,
-            )
-            executor.futures[0].set_result(first_result)
+            first_result = executor.complete()
             now[0] += 0.02
             scheduler.advance()
 
@@ -730,9 +1546,9 @@ class VectorscopeTests(unittest.TestCase):
                 1, node, frame=self.FRAME, stage="TONE",
             )
             self.assertEqual(retained.status, "updating")
-            self.assertIs(retained.tone_histogram, first_result.value.tone_histogram)
+            self.assertIs(retained.tone_histogram, first_result.tone_histogram)
             self.assertEqual(retained.appearance_status, "retained")
-            self.assertIs(retained.appearance, first_result.value.appearance)
+            self.assertIs(retained.appearance, first_result.appearance)
 
             self.assertEqual(runtime.tone_changed(node), (1,))
             self.observe(runtime, node, tone=latest_tone)
@@ -752,31 +1568,18 @@ class VectorscopeTests(unittest.TestCase):
 
         latest_payload = runtime.payloads[1]
         self.assertEqual(latest_payload.settings.tone, latest_tone)
-        latest_result = self.runtime._analyze_pixels(
-            latest_payload.settings, pixels,
-        )
-        executor.futures[1].set_result(latest_result)
+        latest_result = executor.complete()
         now[0] += 0.02
         scheduler.advance()
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             current = self.observe(runtime, node, tone=latest_tone)
         self.assertEqual(current.status, "current")
-        self.assertIs(current.tone_histogram, latest_result.value.tone_histogram)
+        self.assertIs(current.tone_histogram, latest_result.tone_histogram)
         self.assertEqual(current.appearance_status, "current")
-        self.assertIs(current.appearance, latest_result.value.appearance)
+        self.assertIs(current.appearance, latest_result.appearance)
         runtime.finish_shutdown()
 
     def test_poll_restores_scheduler_task_for_in_flight_analysis(self):
-        class PendingExecutor:
-            def __init__(self):
-                self.future = Future()
-
-            def submit(self, _function, *_args, **_kwargs):
-                return self.future
-
-            def shutdown(self, wait=True, cancel_futures=False):
-                return None
-
         pixels = np.ones((4, 4, 4), dtype=np.float32)
         scheduler = self.scheduler()
         executor = PendingExecutor()
@@ -800,10 +1603,7 @@ class VectorscopeTests(unittest.TestCase):
 
             scheduler.discard_ordinary()
             self.assertFalse(scheduler.has(key))
-            executor.future.set_result(SimpleNamespace(
-                value=SimpleNamespace(vectorscope=pixels, tone_histogram=None, appearance=None),
-                timings=(), started=0, finished=0,
-            ))
+            executor.complete()
 
             self.assertTrue(runtime.poll())
             self.assertTrue(scheduler.has(key))
@@ -816,16 +1616,6 @@ class VectorscopeTests(unittest.TestCase):
         runtime.finish_shutdown()
 
     def test_lifecycle_recovery_retires_stale_analysis_without_publication(self):
-        class PendingExecutor:
-            def __init__(self):
-                self.future = Future()
-
-            def submit(self, _function, *_args, **_kwargs):
-                return self.future
-
-            def shutdown(self, wait=True, cancel_futures=False):
-                return None
-
         pixels = np.ones((4, 4, 4), dtype=np.float32)
         now = [0.0]
         scheduler = self.scheduler(clock=lambda: now[0])
@@ -847,7 +1637,7 @@ class VectorscopeTests(unittest.TestCase):
             self.observe(runtime, node)
             scheduler.advance()
             self.assertIsNotNone(runtime.analysis_active)
-            self.assertTrue(executor.future.set_running_or_notify_cancel())
+            self.assertTrue(executor.futures[0].set_running_or_notify_cancel())
 
             scheduler.set_phase("changing")
             scheduler.discard_ordinary()
@@ -857,7 +1647,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertTrue(scheduler.has(key))
             self.assertEqual(scheduler._tasks[key].resources, ())
             scheduler.set_phase("ready")
-            executor.future.set_result(SimpleNamespace(
+            executor.futures[0].set_result(SimpleNamespace(
                 value=SimpleNamespace(vectorscope=None, tone_histogram=None, appearance=None),
                 timings=(), started=0, finished=0,
             ))
@@ -968,9 +1758,11 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertTrue(entered.wait(1))
                 runtime.release(1)
                 resume.set()
-                runtime.analysis_active.future.result(timeout=5)
+                with self.assertRaises(CancelledError):
+                    runtime.analysis_active.future.result(timeout=5)
                 self.assertFalse(runtime.poll())
                 self.assertNotIn(1, runtime.displays)
+                self.assertNotIn(1, runtime.analysis_caches)
                 self.assertFalse(runtime.scheduler.busy)
         finally:
             resume.set()
@@ -1060,6 +1852,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.ones((1, 1, 4), dtype=np.float32)
         first.advance.side_effect = [None, {"rgba": pixels}]
         second.advance.return_value = {"rgba": pixels.copy()}
+        first.retired.return_value = second.retired.return_value = True
         backend = Mock()
         backend.create_job.side_effect = [first, second]
         tree = self.changed_id(100, "CompositorNodeTree")
@@ -1135,11 +1928,10 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((status, error), ("current", None))
             self.assertFalse(np.array_equal(second, first))
 
-            retained = runtime.displays[1]
             route["capture_signature"] = "frame two"
             updating = self.observe(runtime, node)
             self.assertEqual((updating.status, updating.error), ("updating", None))
-            self.assertIs(updating.rgba, retained)
+            self.assertIsNone(updating.rgba)
             self.assertEqual(capture.call_count, 1)
             self.assertFalse(runtime.poll())
             trace, status, error = self.input_result(self.observe(runtime, node))
@@ -1150,6 +1942,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_pending_capture_publishes_the_latest_stage(self):
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": np.ones((1, 1, 4), dtype=np.float32)}
         backend = Mock()
         backend.create_job.return_value = job
@@ -1159,6 +1952,7 @@ class VectorscopeTests(unittest.TestCase):
             lambda _route: (None, 'snapshot.blend', []),
             lambda: 'Linear Rec.709',
             create_job=backend.create_job,
+            analysis_executor=ImmediateExecutor(),
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
@@ -1170,6 +1964,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertTrue(runtime.poll())
             self.assertEqual(self.input_result(self.observe(runtime, node, tone=tone)),
                              (None, "updating", None))
+            self.assertTrue(runtime.poll())
             self.assertFalse(runtime.poll())
             histogram, status, error = self.input_result(self.observe(runtime, node, tone=tone))
             self.assertEqual(histogram.shape, (128,))
@@ -1207,7 +2002,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIsInstance(trace, self.appearance_scope.AppearanceScope)
             self.assertEqual((status, error), ("current", None))
             old_trace = trace
-            old_histogram = runtime.displays[1]
+            old_histogram = runtime._input_analyses[1][1].tone_histogram
             prerequisites[0] = (grade_key, stack_key)
             scheduler.submit(grade_key, "consistency", grade_consistency)
             scheduler.submit(stack_key, "consistency", stack_consistency)
@@ -1222,7 +2017,7 @@ class VectorscopeTests(unittest.TestCase):
             updated = self.observe_appearance(runtime, node, tone=changed_tone)
             self.assertEqual(updated[1], "current")
             self.assertIsNot(updated[0], old_trace)
-            self.assertIsNot(runtime.displays[1], old_histogram)
+            self.assertIsNot(runtime._input_analyses[1][1].tone_histogram, old_histogram)
             grade_consistency.assert_not_called()
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
@@ -1230,25 +2025,29 @@ class VectorscopeTests(unittest.TestCase):
             intermediate_tone = self.kernel.ToneSettings(shadow_contrast=-2)
             self.observe(runtime, node, tone=intermediate_tone)
             intermediate_ticket = runtime.demands[1]
-            intermediate_result, _timings = runtime._analyze_payload(
-                runtime.payloads[1], pixels,
-            )
+            intermediate_result = runtime.payloads[1].evaluate(pixels).value
             plot_key = runtime._task_key(1)
             plot_serial = scheduler._tasks[plot_key].serial
 
-            latest_tone = None
-            for fit in (0, 1, 2, -1):
-                latest_tone = self.kernel.ToneSettings(shadow_contrast=fit)
-                self.observe(runtime, node, tone=latest_tone)
-                self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
-                self.assertEqual(scheduler._tasks[plot_key].resources, ())
+            self.observe(runtime, node, tone=tone)
+            self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
+            restored = self.observe(runtime, node, tone=changed_tone)
+            self.assertEqual((restored.status, restored.appearance_status), ("current", "current"))
+            self.assertIs(restored.appearance, updated[0])
+            self.assertFalse(scheduler.has(plot_key))
+            self.observe(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=2))
+            latest_tone = self.kernel.ToneSettings(shadow_contrast=-1)
+            plot_serial = scheduler._tasks[plot_key].serial
+            self.observe(runtime, node, tone=latest_tone)
+            self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
+            self.assertEqual(scheduler._tasks[plot_key].resources, ())
 
             runtime._publish_appearance(intermediate_ticket, intermediate_result)
             retained = runtime.display_state(
                 1, node, frame=self.FRAME, stage="TONE",
             )
             self.assertEqual(retained.appearance_status, "retained")
-            # fit=1 above already published the newer generation from the cache.
+            # Restoring the cached result published a newer generation.
             self.assertIs(retained.appearance, updated[0])
 
             scheduler.advance()
@@ -1292,6 +2091,21 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(self.input_result(self.observe(runtime, node)),
                              (None, "updating", None))
 
+    def test_shutdown_retries_failed_withdrawal_and_retires_analysis_turn(self):
+        runtime, node, executor, _route, _capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        self.assertTrue(runtime.scheduler.busy)
+        with patch.object(runtime, "reset", side_effect=RuntimeError("withdrawal")):
+            with self.assertRaisesRegex(RuntimeError, "withdrawal"):
+                runtime.begin_shutdown()
+        runtime.begin_shutdown()
+        self.assertFalse(runtime.demands)
+        self.assertTrue(executor.futures[0].cancelled())
+        runtime.finish_shutdown()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIsNone(runtime.analysis_active)
+
     def test_shutdown_preserves_snapshot_until_capture_retires(self):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree)
@@ -1330,6 +2144,7 @@ class VectorscopeTests(unittest.TestCase):
         tree = self.changed_id(100, "CompositorNodeTree")
         node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
         job = Mock()
+        job.retired.return_value = True
         job.advance.return_value = {"rgba": pixels}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "capture"
@@ -1356,13 +2171,11 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIsNot(runtime.payloads[1], original_payload)
                 self.assertTrue(runtime.poll())
 
-                cached_signature, cached_result = runtime._input_analyses[1]
-                expected_result, _timings = runtime._analyze_payload(
-                    original_payload, pixels,
-                )
-                self.assertEqual(cached_signature, original_ticket.analysis_signature)
+                cached_ticket, cached_result = runtime._input_analyses[1]
+                expected_result = original_payload.evaluate(pixels).value
+                self.assertEqual(cached_ticket, original_ticket)
                 np.testing.assert_array_equal(
-                    cached_result.vectorscope, expected_result.vectorscope,
+                    cached_result.tone_histogram, expected_result.tone_histogram,
                 )
                 np.testing.assert_array_equal(
                     cached_result.appearance.rgba, expected_result.appearance.rgba,
@@ -1374,7 +2187,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIs(retained.appearance, cached_result.appearance)
                 self.assertFalse(runtime.poll())
                 self.assertEqual(
-                    runtime._input_analyses[1][0], runtime.demands[1].analysis_signature,
+                    runtime._input_analyses[1][0], runtime.demands[1],
                 )
                 self.observe_appearance(runtime, node, tone=edited_tone)
                 latest = runtime.display_state(
@@ -1403,7 +2216,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(state[1], "current")
             previous = state[0]
             ticket = runtime.demands[1]
-            result, _timings = runtime._analyze_payload(runtime.payloads[1], pixels)
+            result = runtime.payloads[1].evaluate(pixels).value
 
             self.assertEqual(runtime.tone_changed(node), (1,))
             runtime._publish_appearance(ticket, result)
@@ -1445,7 +2258,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((status, error), ("current", None))
             self.assertEqual(dragging(), (trace, "current", None))
 
-            previous_histogram = runtime.displays[1]
+            previous_histogram = runtime._input_analyses[1][1].tone_histogram
             previous_trace = trace
             edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
             runtime.tone_changed(node)
@@ -1455,7 +2268,7 @@ class VectorscopeTests(unittest.TestCase):
             refreshed = dragging(edited_tone)
             self.assertEqual(refreshed[1:], ("current", None))
             self.assertIsNot(refreshed[0], previous_trace)
-            self.assertIsNot(runtime.displays[1], previous_histogram)
+            self.assertIsNot(runtime._input_analyses[1][1].tone_histogram, previous_histogram)
             self.assertEqual(capture_loaded_image.call_count, 1)
 
             frame = "second frame"
@@ -1472,7 +2285,7 @@ class VectorscopeTests(unittest.TestCase):
             bypass_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
             expected = self.runtime._analyze_pixels(
-                self._grade_settings, pixels, final_pixels=True,
+                self._grade_settings, pixels, stage="TONE", final_pixels=True,
             ).value.appearance
             np.testing.assert_array_equal(bypass_trace.rgba, expected.rgba)
             node.mute = False
@@ -1492,6 +2305,49 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((panel_status, panel_error), ("current", None))
             runtime.reset()
         create_job.assert_not_called()
+
+    def test_identical_analysis_is_republished_for_a_new_revision(self):
+        pixels = np.array([[[.18, .12, .08, 1.], [.42, .2, .1, .5]],
+                           [[.04, .03, .02, 1.], [.8, .7, .6, 0.]]], dtype=np.float32)
+        tree = self.changed_id(100, "CompositorNodeTree")
+        node = self.changed_id(1, "Grade", id_data=tree, pg_use_bake=False, mute=False)
+        runtime = self.make_runtime(
+            Mock(), lambda: "Linear Rec.709", create_job=Mock(),
+            analysis_executor=ImmediateExecutor(),
+        )
+        route = {"owner_kind": "compositor", "capture_signature": "frame",
+                 "source_signature": "source"}
+        with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
+              patch.object(self.runtime, "capture_loaded_image", return_value=pixels) as capture,
+              patch.object(runtime.analysis_executor, "submit",
+                           wraps=runtime.analysis_executor.submit) as analyze):
+            self.observe_appearance(runtime, node)
+            runtime.poll()
+            first = self.observe_appearance(runtime, node)
+            self.assertEqual(
+                first[1], "current",
+                (first, runtime.scope_states, runtime._input_analyses,
+                 runtime.demands, runtime.displays),
+            )
+            prior_ticket = runtime.demands[1]
+            prior_analysis = runtime._input_analyses[1][1]
+            analyze.reset_mock()
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), pixels)
+            self.assertIsNone(runtime._cached_samples(prior_ticket.capture_signature))
+            runtime.upstream_ready = Mock(return_value=False)
+
+            self.assertEqual(runtime.tone_changed(node), (1,))
+            repeated = self.observe(runtime, node, tone=self._grade_settings.tone)
+
+            self.assertEqual((repeated.status, repeated.appearance_status), ("current", "current"))
+            self.assertIs(repeated.appearance, first[0])
+            self.assertIs(repeated.tone_histogram, prior_analysis.tone_histogram)
+            self.assertEqual(runtime.demands[1].capture_signature, prior_ticket.capture_signature)
+            self.assertEqual(runtime.demands[1].source_generation, prior_ticket.source_generation)
+            self.assertIs(runtime._input_analyses[1][1], prior_analysis)
+            analyze.assert_not_called()
+            capture.assert_called_once()
 
     def test_cached_input_survives_successive_appearance_evaluations(self):
         runtime = self.make_runtime(
@@ -1568,10 +2424,9 @@ class VectorscopeTests(unittest.TestCase):
             frozenset({image_pointer}), {}, frozenset({41}), 31, 41,
             True, True, "material", False,
             target_grade_pointer, target_kernel_pointer,
-            frozenset({59}),
         )
         runtime = self.make_watch_runtime(
-            watch, (image_pointer, target_grade_pointer, target_kernel_pointer, 59),
+            watch, (image_pointer, target_grade_pointer, target_kernel_pointer),
         )
         grade_data = self.changed_id(target_grade_pointer, "NodeTree")
         kernel = self.changed_id(target_kernel_pointer, "NodeTree")
@@ -1585,6 +2440,280 @@ class VectorscopeTests(unittest.TestCase):
         image = self.changed_id(image_pointer, "Image")
         self.assertEqual(runtime.invalidate(None, (image,)), (1,))
         self.assertEqual(runtime.source_epochs[1], 2)
+
+    def test_current_and_former_outputs_used_as_inputs_remain_observable(self):
+        runtime, node, _executor, route, _capture = self.pending_scope()
+        route["owner_kind"] = "material"
+        shared = self.changed_id(47, "NodeTree", session_uid=201)
+        former = self.changed_id(53, "NodeTree", session_uid=202)
+        inputs = []
+
+        def describe(*_args, dependencies, watch, **_options):
+            dependencies.extend(inputs)
+            watch.update(target_grade_pointer=47, target_kernel_pointer=61 if inputs else 53)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe(runtime, node)
+        self.assertEqual(runtime.watches[1].output_only_pointers, {47, 53})
+        self.assertEqual(runtime.invalidate(None, (shared, former)), ())
+        inputs.extend((shared, former))
+        self.observe(runtime, node)
+        self.assertEqual(runtime.watches[1].output_only_pointers, {61})
+        self.assertEqual(runtime.invalidate(None, (shared,)), (1,))
+        self.assertEqual(runtime.invalidate(None, (former,)), (1,))
+
+    def test_same_route_replacement_fences_in_flight_tone_and_playback_results(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        image = self.changed_id(43, "Image", session_uid=100)
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.append(image)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        tone = self._grade_settings.tone
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        original = runtime.demands[1]
+        # A completion is waiting to be consumed when the ID is replaced.
+        executor.complete()
+        image.session_uid += 1
+        self.observe(runtime, node, tone=tone)
+        self.assertNotEqual(runtime.demands[1].capture_signature, original.capture_signature)
+        runtime.poll()
+        pending = self.observe(runtime, node, tone=tone)
+        self.assertEqual((pending.status, pending.appearance_status), ("updating", "updating"))
+        self.assertIsNone(pending.tone_histogram)
+        self.assertIsNone(pending.appearance)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
+        executor.complete()
+        runtime.poll()
+        current = self.observe(runtime, node, tone=tone)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIn(1, runtime.playback_inputs)
+        image.session_uid += 1
+        withdrawn = self.observe(runtime, node, tone=tone)
+        self.assertFalse(runtime.playback_inputs)
+        self.assertFalse(runtime.demands)
+        self.assertIsNone(withdrawn.tone_histogram)
+        self.assertIsNone(withdrawn.appearance)
+        self.assertEqual(capture.call_count, 2)
+        runtime.playback_end(self.FRAME[0])
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 3)
+
+    def test_queued_capture_cannot_read_rewired_pixels_as_the_original_source(self):
+        scheduler = self.scheduler()
+        runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_appearance(runtime, node)
+        ticket = runtime.demands[1]
+        route["capture_signature"] = "rewired"
+        scheduler.advance()
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(executor.calls)
+        # The route can revert before the next editor observation.
+        route["capture_signature"] = "frame"
+        scheduler.wake(runtime._task_key(1))
+        scheduler.advance()
+        capture.assert_called_once()
+        executor.complete()
+        scheduler.wake(runtime._task_key(1))
+        scheduler.advance()
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+
+    def test_replaced_id_after_scheduling_blocks_same_signature_readback(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        image = self.changed_id(43, "Image", session_uid=100)
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.append(image)
+            return route
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe(runtime, node)
+        before = runtime.demands[1]
+        image.session_uid += 1
+        runtime.poll()
+        capture.assert_not_called()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.observe(runtime, node)
+        self.assertNotEqual(runtime.demands[1].capture_signature, before.capture_signature)
+        runtime.poll()
+        capture.assert_called_once()
+        self.assertIn(("SimpleNamespace", 101), capture.call_args.kwargs["input_identities"])
+
+    def test_another_editors_inspection_blocks_baked_snapshot(self):
+        runtime, node, _executor, route, capture = self.pending_scope()
+        node.pg_use_bake = True
+        selector = SimpleNamespace(default_value=0.)
+        node.inputs = {"Affected Only": selector}
+
+        def describe(*_args, inspect_output, **_options):
+            return dict(route, capture_signature="inspection" if inspect_output else "baked",
+                        capture_output=not inspect_output)
+
+        self.runtime.routes.describe_vectorscope.side_effect = describe
+        self.observe_appearance(runtime, node)
+        selector.default_value = 1.
+        runtime.poll()
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertIn(1, runtime.queued)
+        selector.default_value = 0.
+        runtime.poll()
+        capture.assert_called_once()
+
+    def test_direct_read_rechecks_the_route_and_epoch_before_analysis(self):
+        runtime, node, executor, route, capture = self.pending_scope()
+        self.observe(runtime, node)
+
+        def rewire(*_args, **_options):
+            route["source_signature"] = "rewired"
+            return capture.return_value
+
+        capture.side_effect = rewire
+        runtime.poll()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.scheduler.busy)
+        route["source_signature"] = "source"
+
+        def update(*_args, **_options):
+            runtime.invalidate(complete=False)
+            return capture.return_value
+
+        capture.side_effect = update
+        runtime.poll()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime.scheduler.busy)
+        capture.side_effect = None
+        self.observe(runtime, node)
+        runtime.poll()
+        self.assertEqual(len(executor.calls), 1)
+
+    def test_helper_snapshot_discards_withdrawn_artifact_and_preserves_successor(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        self.observe(runtime, node)
+        original = runtime.demands[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "withdrawn"
+
+            def freeze(_route):
+                root.mkdir()
+                runtime.release(1)
+                self.observe(runtime, node)
+                return root, root / "scene.blend", []
+
+            runtime.snapshot_scope.side_effect = freeze
+            runtime.poll()
+            self.assertFalse(root.exists())
+            runtime.create_job.assert_not_called()
+            self.assertFalse(executor.calls)
+            self.assertFalse(runtime.scheduler.busy)
+            successor = runtime.demands[1]
+            self.assertGreater(successor.generation, original.generation)
+            self.assertEqual(runtime.queued[1][1], successor)
+
+    def test_release_during_create_cancels_and_keeps_snapshot_until_retirement(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        capture.return_value = None
+        self.observe(runtime, node)
+        job = Mock()
+        job.retired.return_value = False
+
+        def create(*_args, **_options):
+            runtime.release(1)
+            return job
+
+        runtime.create_job.side_effect = create
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "retiring"
+            root.mkdir()
+            runtime.snapshot_scope.return_value = (root, root / "scene.blend", [])
+            self.assertTrue(runtime.poll())
+            job.cancel.assert_called_once_with()
+            self.assertTrue(runtime.poll())
+            self.assertTrue(root.exists())
+            job.retired.return_value = True
+            self.assertFalse(runtime.poll())
+            self.assertFalse(root.exists())
+            self.assertFalse(executor.calls)
+            self.assertFalse(runtime.scheduler.busy)
+
+    def test_capture_and_handoff_each_require_policy_authorization(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe(runtime, node)
+        with patch.object(self.policy, "acquire", return_value=False):
+            runtime.poll()
+        capture.assert_not_called()
+        with patch.object(self.policy, "handoff", return_value=False):
+            runtime.poll()
+        capture.assert_called_once()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIn(1, runtime.queued)
+
+    def test_ready_before_gate_does_not_authorize_a_stale_upstream_kernel(self):
+        scheduler = self.scheduler()
+        ready = Mock(return_value=True)
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, upstream_ready=ready,
+        )
+        @contextmanager
+        def admission():
+            ready.return_value = False
+            yield
+
+        gate = Mock()
+        gate.commit.side_effect = admission
+        runtime.gate = lambda: gate
+        self.observe(runtime, node)
+        scheduler.advance()
+        gate.commit.assert_called_once()
+        capture.assert_not_called()
+        self.assertFalse(executor.calls)
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertIn(1, runtime.queued)
+
+    def test_editor_observation_failure_isolates_both_tone_plots(self):
+        runtime, node, _executor, _route, _capture = self.pending_scope()
+        self.observe_appearance(runtime, node, key=1)
+        self.observe_appearance(runtime, node, key=2)
+        runtime.observation_failed(1, ReferenceError("unreadable editor"))
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((state.status, state.appearance_status), ("error", "error"))
+        self.assertIn(2, runtime.queued)
+        self.assertNotIn(1, runtime.queued)
+        self.observe_appearance(runtime, node, key=1)
+        self.assertEqual(tuple(runtime.queued), (2, 1))
+
+    def test_unobserved_pixel_invalidation_blocks_publication_and_cache(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe_appearance(runtime, node)
+        runtime.poll()
+        executor.complete()
+        runtime.invalidate(complete=False)
+        runtime.poll()
+        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime.samples)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.scheduler.busy)
+        self.observe_appearance(runtime, node)
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
 
     def test_mesh_witness_compares_only_on_geometry_updates_and_advances_baseline(self):
         pointer = 37
@@ -1615,6 +2744,102 @@ class VectorscopeTests(unittest.TestCase):
                                  False, False, "compositor", True)
         runtime = self.make_watch_runtime(with_layers, (41,))
         self.assertEqual(runtime.invalidate(None, (object_id,)), (1,))
+
+    def test_evaluated_geometry_recaptures_both_tone_plots_even_with_identical_route(self):
+        node = self.changed_id(1, "Grade", id_data=self.changed_id(2, "ShaderNodeTree"),
+                               pg_use_bake=False, mute=False)
+        obj = self.changed_id(3, "Object")
+        mesh = self.changed_id(4, "Mesh")
+        runtime = self.make_runtime(Mock(), lambda: "Linear Rec.709", create_job=Mock())
+
+        def describe(*_args, dependencies, **_options):
+            dependencies.extend((obj, mesh))
+            return {"owner_kind": "material", "capture_signature": "unchanged",
+                    "source_signature": "source"}
+
+        before = np.array([[[.18, .12, .08, 1.]]], dtype=np.float32)
+        after = np.array([[[.03, .08, .91, 1.]]], dtype=np.float32)
+        self.enterContext(patch.object(self.runtime.routes, "describe_vectorscope", describe))
+        self.enterContext(patch.object(runtime, "_mesh_witness", return_value="base mesh"))
+        capture = self.enterContext(patch.object(
+            self.runtime, "capture_loaded_image", side_effect=(before, after),
+        ))
+        tone = self._grade_settings.tone
+        self.observe(runtime, node, tone=tone)
+        runtime.poll()
+        first = self.observe(runtime, node, tone=tone)
+        first_ticket = runtime.demands[1]
+        self.assertEqual((first.status, first.appearance_status), ("current", "current"))
+
+        # Transform-only notifications still recheck the route and can reuse it.
+        self.assertEqual(runtime.invalidate(None, (obj, mesh)), (1,))
+        reused = self.observe(runtime, node, tone=tone)
+        self.assertIs(reused.appearance, first.appearance)
+        self.assertIs(reused.tone_histogram, first.tone_histogram)
+        capture.assert_called_once()
+
+        # An evaluated deformation can leave the underlying mesh unchanged.
+        revision = runtime.revisions[1]
+        self.assertEqual(runtime.invalidate(None, (obj, mesh, obj), geometry_pointers={3}), (1,))
+        self.assertEqual(runtime.revisions[1], revision + 1)
+        self.assertEqual(runtime.revisions[self.runtime._AppearanceKey(1)], revision + 1)
+        stale = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((stale.status, stale.appearance_status), ("updating", "updating"))
+        self.observe(runtime, node, tone=tone)
+        self.assertNotEqual(runtime.demands[1].capture_signature, first_ticket.capture_signature)
+        runtime.poll()
+        refreshed = self.observe(runtime, node, tone=tone)
+        self.assertEqual((refreshed.status, refreshed.appearance_status), ("current", "current"))
+        self.assertEqual(capture.call_count, 2)
+        self.assertIsNot(refreshed.appearance, first.appearance)
+        self.assertIsNot(refreshed.tone_histogram, first.tone_histogram)
+        self.assertFalse(np.array_equal(refreshed.tone_histogram, first.tone_histogram))
+
+    def test_incomplete_updates_fence_cached_and_running_analysis(self):
+        runtime, node, executor, _route, capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        first = runtime.demands[1]
+        self.assertEqual(runtime.invalidate(None, (), complete=False), (1,))
+        self.observe(runtime, node)
+        self.assertNotEqual(first.capture_signature, runtime.demands[1].capture_signature)
+        executor.complete()
+        runtime.poll()
+        self.assertEqual(self.observe(runtime, node).status, "updating")
+        runtime.poll()
+        self.assertEqual(capture.call_count, 2)
+        executor.complete()
+        runtime.poll()
+        self.assertEqual(self.observe(runtime, node).status, "current")
+
+        for invalid in (self.changed_id(0, "Image"), SimpleNamespace()):
+            previous = runtime.demands[1]
+            self.assertEqual(runtime.invalidate(None, (invalid,)), (1,))
+            self.assertEqual(self.observe(runtime, node).status, "updating")
+            self.assertNotEqual(previous.capture_signature, runtime.demands[1].capture_signature)
+
+    def test_analysis_reuse_requires_matching_source_and_generation(self):
+        runtime, node, executor, _route, _capture = self.pending_scope()
+        self.observe(runtime, node)
+        runtime.poll()
+        completed = executor.complete()
+        runtime.poll()
+        current = runtime.demands[1]
+        self.assertIs(runtime._cached_input_analysis(current), completed)
+        self.assertIsNone(runtime._cached_input_analysis(replace(current, source_signature="other")))
+        self.assertIsNone(runtime._cached_input_analysis(replace(
+            current, source_generation=current.source_generation + 1,
+        )))
+
+    def test_unreadable_mesh_cannot_be_its_own_witness(self):
+        watch = self.runtime._ScopeWatch(frozenset(), {2: None}, frozenset(), None, None,
+                                         False, False, "compositor", True)
+        runtime = self.make_watch_runtime(watch, (2,))
+        mesh = self.changed_id(2, "Mesh")
+        with patch.object(self.runtime.routes, "vectorscope_mesh_witness", side_effect=ReferenceError):
+            self.assertEqual(runtime.invalidate(None, (mesh,)), (1,))
+            self.assertEqual(runtime.invalidate(None, (mesh,)), (1,))
+        self.assertEqual(runtime.source_epochs[1], 3)
 
     def test_reopened_scope_rejects_prior_receipt_with_equal_signatures(self):
         state = self.policy.initial_state()
@@ -1723,14 +2948,41 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        radius_k = self.kernel.settings.SATURATION_AXIS_SCALE
-        self.assertAlmostEqual(float(scope.saturation_position(1.)),
-                               1. / np.hypot(radius_k, 1.))
-        self.assertAlmostEqual(float(scope.saturation_position(radius_k)),
-                               1. / np.sqrt(2.))
+        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
+        positions = np.linspace(0., 1., 5)
+        np.testing.assert_allclose(scope.saturation_position(samples), positions)
+        np.testing.assert_allclose(scope.saturation_value(positions), samples)
         self.assertEqual(float(scope.saturation_position(np.inf)), 1.)
         np.testing.assert_array_equal(scope.saturation_position(np.array([0., np.inf], np.float32)),
                                       [0., 1.])
+
+    def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
+        scope = self.appearance_scope
+        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
+        expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
+        points = scope.saturation_position(raw)
+        self.assertTrue((np.diff(points) > 0.).all())
+        np.testing.assert_allclose(points, expected, rtol=0., atol=5.e-16)
+        np.testing.assert_allclose(points + points[::-1], 1., rtol=0., atol=2.e-15)
+        np.testing.assert_allclose(scope.saturation_value(points), raw, rtol=3.e-9)
+        np.testing.assert_array_equal(scope.saturation_value([-1., 2.]), [0., np.inf])
+
+    def test_display_projection_does_not_change_grade_parameters_or_pixels(self):
+        scope = self.appearance_scope
+        pack = importlib.import_module(self.kernel.__name__ + ".grade_parameters").prepare_parameters
+        settings = self.kernel.Settings(appearance=self.kernel.AppearanceSettings(1.7, .4, -2., 2.))
+        pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
+        grade = self.kernel.prepare(settings)
+        params, result = pack(grade).pixels, grade.forward_rgb(pixels)
+        raw = self.kernel.pg01_spec.SATURATION_PIVOT
+        before = scope.saturation_position(raw)
+        with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
+            self.assertNotEqual(scope.saturation_position(raw), before)
+            same = self.kernel.prepare(settings)
+            np.testing.assert_array_equal(pack(same).pixels, params)
+            np.testing.assert_array_equal(same.forward_rgb(pixels), result)
 
     def test_appearance_lightness_has_continuous_slope_and_curvature_at_reference(self):
         step = .01
@@ -1780,7 +3032,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.a02_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg01_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -1864,7 +3116,7 @@ class VectorscopeTests(unittest.TestCase):
             ),
             appearance=self.kernel.AppearanceSettings(
                 saturation_contrast=2.8,
-                saturation_stops=.4, sqrt_chroma_compression_strength=.5,
+                saturation_stops=.4, shadow_saturation=.5, highlight_saturation=-.75,
             ),
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -1904,43 +3156,41 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(vectorscope[..., 3].any())
         self.assertEqual(histogram.shape, (128,))
 
-    def test_output_scope_uses_inspection_mask_and_limit_selection(self):
+    def test_output_scope_uses_the_selected_space_controls_and_actual_affected_mask(self):
         pixels = np.array([[[-.2, 1., 1., 1.], [.22, .2, .18, .5],
                             [0., 0., 0., 1.]]], dtype=np.float64)
-        settings = self.kernel.Settings(space="Linear Rec.709")
-        grade = self.kernel.prepare(settings)
-        opened, limited, affected = self.kernel.inspect_output_rgb(grade.forward_rgb(pixels))
-        self.assertTrue(affected[0, 0])
-        self.assertFalse(affected[0, 1])
-
-        full = self.runtime._analyze_pixels(settings, pixels, include_output=True).value.output
-        expected_full = self.output_scope.analyze(limited, settings.space)
-        np.testing.assert_array_equal(full.rgba, expected_full.rgba)
-
-        for limit, expected in ((True, limited), (False, opened)):
-            with self.subTest(limit=limit):
-                result = self.runtime._analyze_pixels(
-                    settings, pixels, output_settings=self.kernel.OutputSettings(limit), include_output=True, affected_only=True,
-                ).value.output
-                wanted = self.output_scope.analyze(expected, settings.space, affected)
-                np.testing.assert_array_equal(result.rgba, wanted.rgba)
-                self.assertTrue(result.rgba[..., 3].any())
-                self.assertFalse(np.array_equal(result.rgba, full.rgba))
-                self.assertEqual(result.outside, wanted.outside)
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(space=space)
+            for output in (self.kernel.OutputSettings(),
+                           self.kernel.OutputSettings(clip_negative=True),
+                           self.kernel.OutputSettings(.8, .5, -.25)):
+                with self.subTest(space=space, output=output):
+                    opened = self.kernel.prepare(settings).forward_rgb(pixels)
+                    _, mapped, affected = self.kernel.inspect_output_rgb(opened, output, space)
+                    self.assertEqual(bool(affected[0, 0]), output != self.kernel.OutputSettings())
+                    self.assertFalse(affected[0, 1])
+                    for inspecting in (False, True):
+                        result = self.runtime._analyze_pixels(
+                            settings, pixels, output_settings=output,
+                            stage="OUTPUT", affected_only=inspecting,
+                        ).value.output
+                        wanted = self.output_scope.analyze(mapped, space, affected if inspecting else None)
+                        np.testing.assert_array_equal(result.rgba, wanted.rgba)
+                        self.assertEqual(result.outside, wanted.outside)
 
     def test_output_scope_mute_is_empty_for_affected_only_and_stack_capture_is_final(self):
         settings = self.kernel.Settings()
         pixels = np.array([[[.3, .1, .05, 1.], [0., 0., 0., .6]]],
                           dtype=np.float64)
         muted = self.runtime._analyze_pixels(
-            settings, pixels, final_pixels=True, include_output=True,
+            settings, pixels, final_pixels=True, stage="OUTPUT",
             affected_only=True, muted=True,
         ).value.output
         self.assertFalse(muted.rgba[..., 3].any())
 
         # A Stack's output selector has already blacked out non-affected pixels.
         stack = self.runtime._analyze_pixels(
-            settings, pixels, final_pixels=True, include_output=True,
+            settings, pixels, final_pixels=True, stage="OUTPUT",
             affected_only=True,
         ).value.output
         expected = self.output_scope.analyze(pixels, settings.space)
@@ -1991,11 +3241,12 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.Settings(space="Linear Rec.709")
         runtime.editors[1] = self.runtime._Editor((1, None), self.FRAME, "OUTPUT")
         runtime.payloads[1] = self.runtime._Payload(
-            route, settings, 1, final_pixels=True, include_output=True, affected_only=True,
+            route, settings, 1, final_pixels=True, stage="OUTPUT", affected_only=True,
         )
-        runtime.demands[1] = self.runtime._CaptureTicket(
-            1, 1, "stack-clipped", "source", "analysis", 1, 0,
-        )
+        runtime._dispatch(1, self.policy.Event(
+            "request", capture_signature="stack-clipped", source_signature="source",
+            analysis_signature="analysis",
+        ))
         pixels = np.ones((1, 1, 4), dtype=np.float32)
         runtime._remember_samples("stack-full", pixels)
         runtime.last_captures[1] = (
@@ -2066,7 +3317,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertGreater(moved.radial_hue_offset[i], 59.)
             self.assertEqual(moved.midpoint_hue, warp.midpoint_hue)
 
-    def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
+    def test_warp_scope_uses_appearance_projection_tone_ties_and_measured_tint(self):
         size = 65
         anchors = np.asarray(self.warp_scope.TONING_J)
         heights = np.r_[anchors[0], (anchors[1:4]+anchors[:3])*.5] * [1.,-1.,1.,-1.]
@@ -2081,8 +3332,8 @@ class VectorscopeTests(unittest.TestCase):
             rgb, appearance, "Linear Rec.709", size=size,
         )
         self.assertEqual(len(traces), 6)
-        compressed = self.appearance_scope.saturation_position(raw_saturation)
-        low, high = (int(.5 * size * (1. + offset)) for offset in (-compressed, compressed))
+        radius = self.appearance_scope.saturation_position(raw_saturation)
+        low, high = (int(.5 * size * (1. + offset)) for offset in (-radius, radius))
         center = size // 2
         # Every sample after S lies exactly on a midpoint and belongs to the upper band.
         bins = ((center, low), (center, high), (high, center), (low, center))
@@ -2176,26 +3427,31 @@ class VectorscopeTests(unittest.TestCase):
             tone=self.kernel.ToneSettings(shadow_contrast=2, input_ev=(0., 0., 1.)),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
         )
-        result = self.runtime._analyze_pixels(settings, pixels, final_pixels=True).value
+        linear = self.runtime._analyze_pixels(
+            settings, pixels, stage="LINEAR", final_pixels=True,
+        ).value
+        tone = self.runtime._analyze_pixels(
+            settings, pixels, stage="TONE", final_pixels=True,
+        ).value
         identity = self.kernel.Settings(
             tone=self.kernel.ToneSettings(input_ev=(0., 0., 1.)),
         )
         expected_appearance = self.kernel.prepare(identity).appearance_from_rgb(pixels)
         np.testing.assert_array_equal(
-            result.vectorscope,
+            linear.vectorscope,
             self.analysis.analyze(pixels, np.eye(3), settings.space),
         )
         np.testing.assert_array_equal(
-            result.appearance.rgba,
+            tone.appearance.rgba,
             self.appearance_scope.analyze(
                 expected_appearance, self.tone_scope.peak_j(settings.tone),
             ).rgba,
         )
-        self.assertEqual(result.appearance.peak_j,
+        self.assertEqual(tone.appearance.peak_j,
                          self.tone_scope.peak_j(settings.tone))
         graded_rgb, _appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         self.assertFalse(np.array_equal(
-            result.vectorscope,
+            linear.vectorscope,
             self.analysis.analyze(graded_rgb, np.eye(3), settings.space),
         ))
 
@@ -2309,9 +3565,23 @@ class VectorscopeTests(unittest.TestCase):
         positions = {label: (cb, cr) for label, cb, cr in self.analysis.color_bar_targets()}
         self.assertEqual(tuple(positions), ("R", "Y", "G", "C", "B", "M"))
         np.testing.assert_allclose(positions["R"], (-0.15945 / 1.8556, 0.375))
+        np.testing.assert_allclose(positions["G"], (-0.5364 / 1.8556, -0.5364 / 1.5748))
         np.testing.assert_allclose(positions["B"], (0.375, -0.05415 / 1.5748))
         for primary, secondary in (("R", "C"), ("G", "M"), ("B", "Y")):
             np.testing.assert_allclose(positions[primary], -np.asarray(positions[secondary]))
+
+    def test_decoded_bars_hit_all_six_boxes_in_every_working_space(self):
+        level = ((.75 + .099) / 1.099)**(1. / .45)
+        bars = level * np.array(((1., 0., 0.), (1., 1., 0.), (0., 1., 0.),
+                                 (0., 1., 1.), (0., 0., 1.), (1., 0., 1.)))
+        xyz = bars @ self.kernel.prepare_linear(space="Linear Rec.709").rgb_to_xyz.T
+        target = [(cb, cr) for _, cb, cr in self.analysis.color_bar_targets()]
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                linear = self.kernel.prepare_linear(space=space)
+                pixels = np.column_stack((xyz @ linear.xyz_to_rgb.T, np.ones(len(xyz))))
+                cr, cb, _, _ = self.analysis.chroma_samples(pixels[None], linear.rgb_matrix, space)
+                np.testing.assert_allclose(np.column_stack((cb, cr)), target, atol=1.e-12, rtol=0.)
 
     def white_target(self, rgba, settings=None, space="Linear Rec.709"):
         settings = self.kernel.LinearSettings() if settings is None else settings

@@ -1,0 +1,68 @@
+__DEVICE__ float pg_shoulder_excess(float excess, float width, PGShoulder shoulder) {
+    // Evaluate x below the edge and 1/x above it so powers never overflow.
+    int outside = excess > width;
+    float x = outside ? width/excess : excess/width;
+    if (outside && shoulder.tail != 0.0f) {
+        // The tail's cubic departure preserves curvature at the boundary.
+        float t = shoulder.tail*(.75f-.15f*shoulder.tail);
+        float a = 1.0f-x;
+        x /= 1.0f + t*a*a*a;
+    }
+    float p = shoulder.power;
+    float scale = outside ? width : excess;
+    if (shoulder.pivot != 0.0f) {
+        // Pivot about the edge. Factoring x^(2p) swaps q for 1-q.
+        float q = .5f + (outside ? -.25f : .25f)*shoulder.pivot;
+        float base = 1.0f + 2.0f*_powf(x, 2.0f*p*q) + _powf(x, 2.0f*p);
+        return scale * _powf(base, -.5f/p);
+    }
+    return scale * _powf(1.0f + _powf(x, p), -1.0f/p);
+}
+
+__DEVICE__ float3 pg_output_chart(float3 q, PGSettings s) {
+    float height = _fabs(q.x), chroma = pg_hypot(q.y, q.z);
+    if (chroma == 0.0f) return q;
+    float hue = 57.2957795131f*_atan2f(q.z, q.y);
+    int gamut = s.mode-2;
+    float capacity = pg_gamut_capacity(gamut, hue, height);
+    float strength = s.shoulder.strength;
+    if (capacity == 0.0f)
+        return make_float3(q.x, (1.0f-strength)*q.y, (1.0f-strength)*q.z);
+    float knee = s.shoulder.knee;
+    float start = knee*capacity;
+    if (chroma <= start) return q;
+
+    float excess = chroma-start;
+    float retained = pg_shoulder_excess(excess, s.shoulder.span*capacity, s.shoulder);
+    // Bound the full-strength target only. Partial Strength preserves some
+    // out-of-gamut chroma and Density follows only the chroma removed.
+    float target = _fminf(capacity, start + retained);
+    float flat = (1.0f-strength)*chroma + strength*target;
+    float gain = flat/chroma;
+    if (s.density != 0.0f) {
+        float removed = strength*(excess-retained);
+        float moved = height;
+        if (s.shoulder.densityPath == 0) {
+            // Original Lightness uses the T17 reciprocal shadow axis.
+            float slope = .9f*s.density/_fmaxf(.45f, knee);
+            float shift = -slope*removed;
+            float square = PG_DENSITY_ANCHOR*PG_DENSITY_ANCHOR;
+            float axis = height < PG_DENSITY_ANCHOR ? 2.0f*PG_DENSITY_ANCHOR-square/height : height;
+            axis += shift;
+            if (shift != 0.0f)
+                moved = axis < PG_DENSITY_ANCHOR ? square/(2.0f*PG_DENSITY_ANCHOR-axis) : axis;
+        } else {
+            // Shared Path uses a constant log-lightness slope against u/(1+u).
+            float delta = -(removed/(chroma+capacity))*(capacity/(flat+capacity));
+            moved = height*_exp2f(4.0f*s.density*delta);
+        }
+        // Preserve the new fraction of the gamut at the new lightness.
+        if (moved != height) {
+            gain *= pg_gamut_capacity(gamut, hue, moved)/capacity;
+            q.x = q.x < 0.0f ? -moved : moved;
+        }
+    }
+    q.y *= gain;
+    q.z *= gain;
+    return q;
+}

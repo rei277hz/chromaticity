@@ -1,58 +1,103 @@
 # RGB gamut compression at Output
 
-Decode the closed cone responses to signed linear color first. Output operates
-in the selected linear RGB space. Resolve and the reference XYZ adapter offer
-AP1, Rec.2020 and Rec.709. The AP1 conversion uses Bradford adaptation between
-D65 and ACES white. Blender uses the scene working space. Open Forward in
-Resolve and disabling **Limit to Gamut** in Blender preserve signed values.
+Output acts once on a forward result. Open Forward and Open Inverse
+preserve signed color. The gamut modes use the same controls in AP1,
+Rec.2020 or Rec.709. Blender uses the scene working space.
 
-## Measure each channel against the peak
+## Measure gamut capacity
 
-Let \(A=\max(R,G,B)\). With limiting enabled, a nonpositive peak maps to
-black. Otherwise, for each channel \(c\), define its deficit as \(d=1-c/A\).
-A peak channel has deficit zero, a zero channel has deficit one, and negative
-channels have deficits above one.
+For hue \(h\) and absolute lightness \(j=|J_A|\), write \(B(h,j)\)
+for the estimated chroma at which a channel reaches zero. A calibrated
+table interpolates inverse radii on the three arcs between primary hues.
+The color volume is a cone without a fixed peak. The 1,024 upper bound on
+Blender's Stack lattice plays no part in the gamut definition.
 
-| Threshold | Channel | RGB at deficit one with both other channels at one |
-|---|---|---|
-| Cyan | Red | (0, 1, 1) |
-| Magenta | Green | (1, 0, 1) |
-| Yellow | Blue | (1, 1, 0) |
+**Relative Chroma** measures chroma \(C\) as a fraction of the incoming
+capacity \(B=B(h,j)\). A ratio \(C/B=1\) places a positive-lightness color
+at the estimated boundary. For negative \(J_A\), the model uses the same
+capacity at \(|J_A|\) and preserves the sign of lightness.
 
-Each channel is processed independently against the same peak. Every peak channel is preserved, including ties.
-Multiplying the input by a positive scalar scales the result by the same
-factor. There is no upper gamut ceiling. Hue and perceptual lightness can
-change as the weaker channels rise.
+## PG 0.1 Output shoulder
 
-## Shared A02 shoulder
-
-The three thresholds \(T\) share a single limit \(L\). Set \(w=1-T\),
-\(r=L-1\) and \(v=c/A\). If either width is zero, or if \(v\) lies
-outside \((-r,w)\), the result is \(\max(c,0)\). Inside the interval,
-two quadratics meet at zero with equal value and slope.
+Compression Knee \(K\) selects a start \(s=K B\). Chroma at or below
+the start passes through. Above it, the half-power shoulder uses excess
+\(e=C-s\) and width \(w=B-s\). Compression Strength \(S\) blends the
+full-strength target \(C_f\) with the input, both at the incoming lightness.
 
 $$
-c'=\max(c,0)+A\frac{wr}{2(w+r)}
-\begin{cases}
-(1+v/r)^2 & v<0,\\
-(1-v/w)^2 & v\geq 0.
-\end{cases}
+C_f=s+\frac{\min(e,w)}{(1+\sqrt{\min(e,w)/\max(e,w)})^2},
+\qquad U=(1-S)C+S C_f.
 $$
 
-The implementation compares \(c\) with \(Aw\) and \(A(1-L)\) before dividing.
-This keeps a tiny positive peak paired with a large negative channel out of
-the ratio calculation. The maximum protects positive channels against
-roundoff at the join.
+At full Strength, an input at the boundary retains one quarter of the
+span above Knee. For the default \(K=0.65\), this gives \(U/B=0.7375\).
+The fraction approaches one as excess grows. Partial Strength can leave
+it above one. If \(B=0\), use \(C'=(1-S)C\) and leave \(J_A\) unchanged.
 
 ![Red deficit before and after RGB Output](../assets/figures/output-rgb-compression.svg)
 
-<p class="figure-caption">Green and blue stay at one. The three Cyan Threshold curves use Shared Limit 1.25. Lowering the threshold starts the lift sooner. At the default Limit of 1, negative red clips to zero.</p>
+<p class="figure-caption">Input green and blue stay at one in AP1. Three knees at full Strength and zero Density are compared with clipping alone.</p>
+
+## Adjust lightness at fixed relative chroma
+
+For \(B>0\), Compression Density \(D\in[-0.6,1]\) scales signed lightness
+according to the change in the compact coordinate \(C/(C+B)\).
+The product form avoids subtracting two nearly equal fractions.
+
+$$
+\Delta=\frac{U}{U+B}-\frac{C}{C+B}
+=-\frac{C-U}{C+B}\frac{B}{U+B},
+\qquad J_A'=J_A\,2^{4D\Delta}.
+$$
+
+As \(\Delta\le 0\), positive Density darkens compressed colors with
+positive lightness and negative Density brightens them. Use the capacity
+at the new lightness to restore the same fraction at unchanged hue.
+
+$$
+C'=\frac{U}{B}\,B(h,|J_A'|).
+$$
+
+Moving Density leaves the knee and compressed fraction unchanged.
+Lowering Density can increase absolute chroma as the color brightens.
+Both lookups use the same table. At zero Density the DCTL reuses the first value.
+
+## Why Density stops at −0.6
+
+Hold the input, Knee and Density fixed and increase Strength. The fraction
+\(x=U/B\) decreases or stays constant. With negative Density, a falling
+fraction also brightens a positive-lightness color. Where brightening
+raises capacity, the lower limit keeps that increase small enough that
+absolute chroma cannot rise in the current table model.
+
+To see the condition, let \(E\) be the slope of \(\ln B(h,j)\) against
+\(\ln j\) at the adjusted lightness \(j=|J_A'|\), holding hue fixed.
+Where the derivative exists and \(x>0\),
+
+$$
+\frac{d\ln C'}{d\ln x}=1+4D\ln(2)\frac{x}{(1+x)^2}\,E.
+$$
+
+The factor \(4x/(1+x)^2\) is at most one. A sufficient condition for
+the derivative to remain nonnegative across both ends of the slider is
+
+$$
+-\frac{1}{\ln 2}\le E\le\frac{1}{0.6\ln 2}.
+$$
+
+The capacity audit bounds \(E\) across all 9,216 interpolation cells of
+the three gamuts, from about −0.179 to 2.351. Both limits lie inside
+the required interval of about −1.443 to 2.404. Continuity extends the
+result across cell boundaries. This conclusion applies before clipping
+in exact arithmetic. Floating-point rounding can affect very small steps.
 
 ## Apply Output once
 
-The float64 evaluator accepts a destination gamut at the end of an open
-grade. Use `evaluate_stage("output", xyz, controls, gamut="ap1")` for the
-isolated operation in XYZ D65. A Blender Grade or Stack node owns the final settings. Its shared
-Grade resources and Stack LUT therefore remain reusable across Output edits.
-Clipping loses information, so [inverse grading](../development/forward-inverse-math.md)
-works on the open transform and never reverses Output.
+The reference call <code>evaluate_stage("output", xyz, controls, gamut="ap1")</code>
+accepts and returns XYZ D65. In Blender, a Grade applies Output after
+the open transform. A Stack applies it after interpolation, so changing
+a node's Output leaves its LUT unchanged.
+
+Clip Negative can set negative RGB channels to zero after decoding,
+even at zero Strength. Colors with negative \(J_A\) can become very dark
+after clipping. Open inversion excludes both compression and clipping.

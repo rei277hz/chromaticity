@@ -1,0 +1,10 @@
+    // Near a negative primary the last positive channel can be smaller
+    // than the rounding error of the matrix product. Recover its sign
+    // before computing HK from the positive part. No RGB floor is applied.
+    if (_fabs(peak) < .01f*deficit) {
+        ColorMat m = space.to_rgb;
+        rgb = make_float3(pg_cone_dot(m.a, xyz), pg_cone_dot(m.b, xyz), pg_cone_dot(m.c, xyz))
+              + color_mv(space.rgb_error, xyz);
+        if (!color_finite3(rgb)) return rgb;
+        peak = _fmaxf(rgb.x, _fmaxf(rgb.y, rgb.z));
+    }

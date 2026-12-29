@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from color_tools.color_core import linear as color_linear
 from color_tools.kernel import (
     AppearanceSettings, LinearSettings, OutputSettings, Settings, ToneSettings, ToningSettings,
     Warp6Settings, prepare, prepare_linear, prepare_update,
@@ -24,11 +25,17 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "singular Linear"):
             grade.inverse_rgb([1., 0., 0., .5])
 
+    def test_inverse_rejects_collapsed_axes(self):
+        for spread in ((-100., 0.), (50., -100.)):
+            grade = prepare(Settings(linear=LinearSettings(spread=spread, heading=(16., 7.))))
+            with self.assertRaisesRegex(ValueError, "singular Linear"):
+                grade.inverse_rgb([.3, .2, .1, .5])
+
     def test_toning_interpolates_from_black_and_continues_beyond_white(self):
         targets = tuple((i, -i) for i in range(1, 6))
         grade = prepare(Settings(toning=ToningSettings(targets)))
-        from color_tools.kernel import a02_spec
-        j = np.array([0., *a02_spec.TONING_J, 2.*a02_spec.TONING_J[-1]-a02_spec.TONING_J[-2]])
+        from color_tools.kernel import pg01_spec
+        j = np.array([0., *pg01_spec.TONING_J, 2.*pg01_spec.TONING_J[-1]-pg01_spec.TONING_J[-2]])
         for sign in (-1., 1.):
             chart = np.column_stack((j*sign, np.zeros((len(j), 2))))
             mapped = grade._toning(chart)
@@ -48,6 +55,39 @@ class PreparationTests(unittest.TestCase):
                 expected = 2. ** exposure * np.eye(3)
                 np.testing.assert_allclose(linear_matrix(settings), expected, atol=1.e-14)
                 np.testing.assert_allclose(prepare_linear(settings).rgb_matrix, expected, atol=1.e-14)
+
+    def test_balance_scales_rec709_bar_rays_in_every_working_space(self):
+        # Decode 75% R'G'B' color bars, then repeat at a different intensity.
+        rec709 = np.asarray(color_linear.rgb_to_xyz("Linear Rec.709"))
+        bars = np.array([[1., 0., 0.], [0., 0., 1.]]) * ((.75 + .099) / 1.099)**(1. / .45)
+        basis = np.vstack((np.ones(3), bars, 4. * bars)) @ rec709.T
+        settings = LinearSettings(balance=(1., -1.))
+        expected = basis * np.array([1., .5, 2., .5, 2.])[:, None]
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                linear = prepare_linear(settings, space)
+                rgb = basis @ linear.xyz_to_rgb.T
+                mapped = rgb @ linear.rgb_matrix.T @ linear.rgb_to_xyz.T
+                np.testing.assert_allclose(mapped, expected, rtol=1.e-12, atol=1.e-12)
+
+    def test_linear_spread_and_heading_act_at_fixed_luminance(self):
+        def chroma(rgb):
+            luma = rgb @ np.array((.2126, .7152, .0722))
+            return (rgb[:, [2, 0]] - luma[:, None]) / (1.8556, 1.5748)
+
+        bars = np.array([[1., 0., 0.], [0., 0., 1.]])
+        cb, cr = chroma(bars).T
+        for spread, heading in (((0., 150.), (0., 0.)), ((100., -50.), (90., -90.)),
+                                ((35., 20.), (-25., 47.))):
+            with self.subTest(spread=spread, heading=heading):
+                linear = prepare_linear(LinearSettings(spread=spread, heading=heading))
+                np.testing.assert_allclose(linear.rgb_matrix @ np.ones(3), 1., atol=1.e-12)
+                np.testing.assert_allclose(linear.xyz_matrix[1], (0., 1., 0.), atol=1.e-12)
+                c, s = np.cos(np.deg2rad(heading)), np.sin(np.deg2rad(heading))
+                expected = np.column_stack((c*cb - s*cr, s*cb + c*cr))
+                expected *= 1. + np.asarray(spread)[:, None] / 100.
+                mapped = bars @ linear.rgb_matrix.T
+                np.testing.assert_allclose(chroma(mapped), expected, rtol=1.e-12, atol=1.e-12)
 
     def test_linear_white_and_balances_remain_finite(self):
         for settings in (
@@ -95,7 +135,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(appearance.shape, rgba.shape)
         np.testing.assert_array_equal(appearance[:, 3], rgba[:, 3])
 
-    def test_disabled_output_limiter_preserves_each_working_space(self):
+    def test_open_grade_preserves_each_working_space(self):
         rng = np.random.default_rng(17)
         rgba = np.concatenate((rng.uniform(.01, .8, (12, 3)),
                                np.ones((12, 1))), axis=-1)
@@ -120,8 +160,9 @@ class PreparationTests(unittest.TestCase):
                                            rtol=0., atol=1e-12)
                 self.assertEqual(out[3], .625)
 
-    def test_limiter_is_enabled_by_default(self):
-        self.assertTrue(OutputSettings().limit_to_gamut)
+    def test_output_is_inactive_by_default(self):
+        self.assertEqual(OutputSettings().compression_strength, 0.)
+        self.assertFalse(OutputSettings().clip_negative)
 
     def test_update_reuses_only_unchanged_linear_and_tone_preparation(self):
         baseline = prepare(Settings())
@@ -149,9 +190,9 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ToneSettings(merged_black_level=100.)
         with self.assertRaises(ValueError):
-            AppearanceSettings(saturation_stops=2.01)
+            AppearanceSettings(saturation_stops=3.01)
         with self.assertRaises(ValueError):
-            OutputSettings(limit_to_gamut=1)
+            OutputSettings(clip_negative=1)
 
 
 if __name__ == "__main__":

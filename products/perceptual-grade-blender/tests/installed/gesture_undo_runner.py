@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 
@@ -256,6 +257,101 @@ while runtime.scheduler.has(nodes._LIFECYCLE_TASK) and time.monotonic() < deadli
     runtime._scheduler_tick()
     time.sleep(.01)
 assert not nodes._lifecycle.reset_pending
+
+
+def exercise_cancellation():
+    tree = current_node().id_data
+    edited = nodes.create_per_node_node(tree)
+    settings = bpy.context.scene.tool_settings
+    previous_auto_key = settings.use_keyframe_insert_auto
+    settings.use_keyframe_insert_auto = True
+    try:
+        # A dropped field is observable even if the RNA writer reports success.
+        token = nodes._begin_color_gesture(window_key, edited, fields)
+        assert nodes._edit_color_gesture(window_key, token, edited, (1., -.5))
+        other = current_node()
+        other_token = nodes._begin_color_gesture(window_key + 1, other, fields)
+        assert nodes._edit_color_gesture(window_key + 1, other_token, other, (-1., .5))
+        write = nodes._write_properties
+
+        def partial_restore(controls, values):
+            return write(controls, values[:1] if controls == edited else values)
+
+        with patch.object(nodes, "_write_properties", side_effect=partial_restore):
+            nodes._cancel_color_gestures()
+        assert nodes._gesture_token(window_key + 1) is None
+        assert other.pg_grade.pg_settings.toning_a_1 == 0.
+        assert edited.toning_b_1 == -.5
+        assert nodes._gesture_token(window_key) == token
+        assert token in nodes._gesture_keyframe_baselines
+        assert nodes._record_for(edited)["state"].gesture_active
+        assert not nodes._end_color_gesture(window_key, token, edited)
+        with patch.object(nodes, "_grade_settings_changed", side_effect=RuntimeError("notify")):
+            nodes._gesture_router_tick()
+        assert nodes._gesture_token(window_key) == token
+        assert nodes._record_for(edited)["state"].gesture_active
+        nodes._gesture_router_tick()
+        assert nodes._gesture_token(window_key) is None
+        assert token not in nodes._gesture_keyframe_baselines
+        assert not nodes._record_for(edited)["state"].gesture_active
+        assert all(not edited.is_property_set(name) for name in fields)
+
+        # The next native press arrives before the timer observing Escape.
+        observer = nodes._gesture_observer_token(window_key)
+        assert observer is not None
+        token = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                     observer=observer)
+        nodes._activate_gesture(window_key, token)
+        original = nodes._sidebar_warp_gestures[token].origin.authored
+        edited.warp_radial_hue_offset_0 = 20.
+        assert nodes._sidebar_warp_gestures[token].field == "warp_radial_hue_offset_0"
+        nodes._dispatch_gesture(nodes.gesture_policy.Event(
+            "finish_requested", window_id=window_key, token=observer,
+            gesture_token=token, cancelled=True,
+        ))
+        replacement = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                           observer=observer)
+        assert replacement is not None and replacement != token
+        assert nodes._sidebar_warp_gestures[replacement].origin.authored == original
+        nodes._observe_gesture_finish(window_key, token)
+        assert nodes._gesture_token(window_key) == replacement
+        nodes._end_gesture(window_key, replacement)
+        assert not nodes._record_for(edited)["state"].gesture_active
+        # No per-press timer closures remain in the application router.
+        timer = nodes._deferred_gesture_tick
+        count = len(runtime.callbacks._timers)
+        for _ in range(32):
+            token = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                         observer=observer)
+            nodes._dispatch_gesture(nodes.gesture_policy.Event(
+                "finish_requested", window_id=window_key, token=observer, gesture_token=token,
+            ))
+            assert timer() is None
+            assert nodes._gesture_token(window_key) is None
+        assert len(runtime.callbacks._timers) == count
+        # A failed timer registration cannot strand a finishing gesture.
+        nodes._unregister_timer(timer)
+        with patch.object(nodes, "_register_host_timer", side_effect=RuntimeError("busy")):
+            token = nodes._press_gesture(window_key, edited, (0, 0), bpy.context.scene,
+                                         observer=observer)
+            nodes._dispatch_gesture(nodes.gesture_policy.Event(
+                "finish_requested", window_id=window_key, token=observer, gesture_token=token,
+            ))
+            assert nodes._gesture_token(window_key) == token
+        with patch.object(nodes, "_gesture_windows", return_value=(set(), False)):
+            nodes._gesture_router_tick()
+            assert nodes._gesture_token(window_key) == token
+            assert nodes._gesture_observer_token(window_key) == observer
+        nodes._gesture_router_tick()
+        assert nodes._gesture_token(window_key) is None
+        assert tree.animation_data is None or tree.animation_data.action is None
+        assert push_results == [True] * 6
+    finally:
+        settings.use_keyframe_insert_auto = previous_auto_key
+        tree.nodes.remove(edited)
+
+
+exercise_cancellation()
 
 # Reconciliation is idempotent, and independent nodes share the same immutable
 # fallback. Removing either reader must preserve the ID held by undo history.

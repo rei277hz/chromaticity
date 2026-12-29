@@ -88,7 +88,7 @@ class GradePreparationTests(unittest.IsolatedAsyncioTestCase):
         preparer = self.preparer()
         settings = self.settings.Settings()
         original = await preparer.prepare(settings)
-        changed_settings = replace(settings, tone=replace(settings.tone, tone_tangent_stops=1))
+        changed_settings = replace(settings, tone=replace(settings.tone, midtone_contrast=1))
         changed = await preparer.prepare(changed_settings)
         self.assertIs(changed.tone.settings, changed_settings.tone)
         self.assertEqual(changed.tone.slopes.shape, (5,))

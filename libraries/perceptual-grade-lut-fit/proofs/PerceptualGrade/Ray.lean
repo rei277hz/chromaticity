@@ -52,12 +52,6 @@ theorem ray_formula {j c h : ℝ} (hc : 0 ≤ c) (hh : 0 < h) (hn : 0 < j^2 + 66
     field_simp
     nlinarith [hs]
 
-def follow (f e : ℝ) := (2 : ℝ) ^ (f*((e^2-1)/(e^2+1)))
-
-theorem squared_follow_inverse (f e : ℝ) : follow (-f) e * follow f e = 1 := by
-  unfold follow
-  rw [neg_mul, Real.rpow_neg (by norm_num : (0:ℝ) ≤ 2), inv_mul_cancel₀ (by positivity)]
-
 def rayStage (domain : Set ℝ) (angle magnitude : ℝ → ℝ) (gain : ℝ → ℝ → ℝ)
     (x y : Pixel) : Prop :=
   0 ≤ x.2.1 ∧ x.2.2 ∈ domain ∧ 0 ≤ y.2.1 ∧

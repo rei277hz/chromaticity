@@ -3,38 +3,49 @@
 For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
 Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
 Distribution. A Grade Stack opens directly on Output, its only tab.
-The sidebar and the Gizmo edit the same A02_1000 controls. The tabs group
-related edits. Warp Hue and Density run before Tone, and Warp Exposure
-uses the final hue after Toning, Saturation and Compression.
+The sidebar and the Gizmo edit the same PG 0.1 controls. Warp Hue and
+Density run before Tone. Warp Exposure uses the hue after Toning and
+Saturation. Output runs once at the end of the consuming node.
 
-The Tone Curve plots the prepared rational quadratic spline in normalized
-H–K lightness. Circles mark Shadows, Midtones and Highlights. Drag a circle
-horizontally to change the source level in EV relative to its destination.
-Midtones is selected initially. The title shows the selected offset.
-The square marks the fixed 203-nit White knot.
+The circular arrow next to Close resets the current page in one undo
+step. Linear owns Exposure, including edits made on the Tone background.
+Warp owns Toning and the Warp controls. Tone owns all Tone landmarks,
+the three contrasts, Black Level and Appearance. Output owns Strength,
+Knee, Density and Clip Negative.
 
-| Anchor | Destination in nits | Source range in nits |
-| --- | ---: | ---: |
-| Shadows | 203 / 1,024 | 0.01–50 |
-| Midtones | 50.75 | 0.1–202.4 |
-| White | 203 | Fixed |
-| Highlights | 1,000 | 203.6–10,000 |
+## Tone Curve
 
-Shadows must stay below Midtones. The graph ends at the neutral lightness
-of 1,000 nits. Higher source values keep their EV offset and appear at the
-right edge. The SDR/HDR bars split at input lightness 1. The histogram
-shows alpha-weighted lightness from the final Grade result.
+The square plot shows the prepared rational quadratic spline in normalized
+H–K lightness. Each knot stays at its fixed output level. Short tangents
+show how steeply the curve rises through Low Midtones, Midtones and White.
+Drag a knot up to increase its local contrast or down to decrease it.
+A change of +1 stop doubles the slope. On either midtone circle a
+diagonal gesture adjusts the source EV and contrast in one undo step.
 
-The Exposure slider along the bottom of the curve changes Linear exposure.
-Two rows below the plots adjust Saturation, Saturation Contrast, Chroma
-Compression, Compression Slope, Tone Tangent, Shadow Contrast, Color Follows
-Contrast and Black Level. The Tone spline passes through the four marked
-landmarks before Black Level and Toning.
+| Knot | Destination in nits | Horizontal drag | Vertical drag |
+| --- | ---: | --- | --- |
+| Low Midtones | 203 × 2⁻⁸·⁵ | Input from 0.00125 to 50 nits | Shadow Contrast |
+| Midtones | 50.75 | Input from 0.1 to 202.4 nits | Midtone Contrast |
+| White (square) | 203 | Fixed | White Contrast |
+| Highlights | 1,000 | Input from 203.6 to 10,000 nits | Fixed |
 
-Press **R** during a drag to reset the held control and continue from its
-reset value. Tone anchors reset toward 0 EV within their ordering bounds.
-Release confirms the gesture. Escape or right-click restores its pre-drag
-value.
+Low Midtones and Midtones must remain at least 0.1 apart in raw J.
+The graph ends at the neutral lightness of 1,000 nits. Higher source
+values keep their EV offset and appear at the right edge. The SDR/HDR
+bars split at input lightness 1. The histogram shows alpha-weighted
+lightness from the final Grade result.
+
+Drag the background horizontally to adjust Linear Exposure. The curve
+segments are guides. The black disc between two arrows controls Black
+Level. Drag right to raise it or left to lower it. The disc travels from
+the left edge to a quarter of the way across the plot.
+
+Hovering over a handle replaces the legend with its name and value.
+The handle stays active throughout the drag. Use the sidebar for numeric
+entry. Press **R** during a drag to reset the held control and continue
+from its reset value. This resets both fields on a two-axis knot.
+Source levels reset toward 0 EV within their ordering bounds. Release
+confirms the gesture. Escape or right-click restores the pre-drag values.
 
 Undo and redo preserve the open stage, position, size, and selected Tone
 anchor. The scopes refresh for the restored Grade after recovery. Drag an
@@ -65,9 +76,20 @@ to the dark background at that intensity. The fixed circle and six outlined
 guide is neutral.
 
 Red and Cyan share the CR direction, and Blue and Yellow share the YB
-direction. Drag either color handle to adjust the pair's spread and heading.
-Each handle has a vertical balance slider. Dragging it upward increases that
-side's balance and lowers the opposite slider by the same amount.
+direction. At reset the handles coincide with the corresponding color
+bars. A 75% Rec.709 bar uses 0.75 for each active encoded channel and zero
+for the others. In the scope's Cb/Cr coordinates this places red at
+`(−0.15945 / 1.8556, 0.375)` and blue at `(0.375, −0.05415 / 1.5748)`.
+
+The matrix uses the same red and blue rays at unit luminance. The 75%
+level sets only the displayed radius. Spread and Heading act on linear
+Cb/Cr, while the trace measures encoded output. The handles report the
+controls, so edited bars can appear away from their handles.
+Drag either color handle to adjust the pair's spread and heading.
+Each handle has a vertical balance slider. Dragging it upward brightens
+that side and lowers the opposite slider by the same amount. Moving red
+or blue upward decreases CR Balance or YB Balance respectively. Moving
+cyan or yellow upward increases the corresponding property.
 
 Left-drag anywhere in a current plot to steer its white-balance target in the
 pointer direction. Linear scope analysis uses a Gray-Edge estimate to locate a
@@ -111,12 +133,10 @@ Capture failures and unavailable contexts appear in the scope.
 ## Warp saturation scope
 
 The Warp chart places neutral at the center, with positive modCAM16 a upward
-and positive b to the left. Its radius is the Appearance Distribution's
-compressed saturation, `compress(C / |J_A|)`. Infinite saturation lies on
-the unit rim. The six outlined targets lie at 30°, 90°, 150°, 210°, 270°,
-and 330°. Each has radius `compress(0.75 × uncompress(0.9))`, about 0.84,
-placing all six primary handles and six midpoint handles on the same
-circle at the defaults.
+and positive b to the left. It projects raw saturation using the same
+spacing as Appearance Distribution. Infinite saturation lies on the rim.
+The six outlined targets lie at 30°, 90°, 150°, 210°, 270° and 330°.
+All six primary handles and six midpoint handles share a circle at reset.
 
 The colored trace bins the selected Grade's final output pixels. Color
 comes from measured RGB, and intensity shows alpha-weighted pixel density.
@@ -147,13 +167,13 @@ during a drag. Retracing to the starting point restores the original
 settings, including properties that were unset before the press.
 
 Warp Exposure interpolates stops between the six fixed hues using the hue
-after Compression. **Neutral Protection** sets the raw saturation at which
+after Toning and Saturation. **Neutral Protection** sets the raw saturation at which
 half the interpolated adjustment applies. Raising it reduces the influence
 of Exposure near neutral. The slider is available in every band and **All**.
-Its range is 0.05–1.00. Press **R** to reset to 0.25 or Escape to cancel.
+Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.
 
 The cyan center edits the selected Toning a/b pair. Toning uses five fixed
-levels at `203 × 2^−7`, `203 × 2^−3.5`, 50.75, 203 and 1,000 nits. After Black
+levels at `203 × 2^−9.5`, `203 × 2^−4.25`, 101.5, 203 and 1,000 nits. After Black
 Level, the Grade interpolates offsets in raw opponent coordinates by
 absolute achromatic lightness. The offset fades smoothly from black to
 Shadows and continues linearly beyond Highlights.
@@ -161,37 +181,44 @@ Shadows and continues linearly beyond Highlights.
 ## Tone Appearance Distribution
 
 The plot fills the left column and shares the Tone Curve's height. It
-measures the selected Grade's final appearance, including gamut limiting
-when enabled. It uses the same Compositor input or Shader viewport
+measures the selected Grade's final appearance, including Output compression
+and clipping when enabled. It uses the same Compositor input or Shader viewport
 context as the other Gizmo scopes. With **Use Bake** active it samples the
 displayed baked RGB output directly.
 
 The vertical axis is Lightness with normalized J ticks. The 1,000-nit
 neutral is at the top, while \(J_\mathrm{HK}/100=1\) remains at 80% of the
-height and uses the regular grid style. The horizontal axis follows the HDR
-Color Picker’s saturation compression. The plot position is
-\(s/\sqrt{k^2+s^2}\), where \(s=C/|J_A|\) and \(k=34.09902169100728/75\).
-The numerator is the fitted `K` from `//libraries/hdr-color-picker-core:radius_fit`.
-Ticks display the compressed coordinate. Black is at zero and infinite
-saturation is at the right edge, labeled `1`.
+height and uses the regular grid style. The horizontal axis displays raw
+modCAM16 saturation \(s=C/|J_A|\), from 0 at neutral to ∞ at the right
+edge. For a chromatic sample with zero achromatic lightness the trace
+uses the last bin. Black stays at zero.
 
-Drag the cyan guide or the circle on the x-axis to adjust Saturation Knee.
-The guide marks compressed saturation. It defaults to 0.65 and ranges from
-0 to 0.95. The knee and Compression Slope constrain each other to keep the
-mapping invertible.
+For drawing and dragging only, the horizontal position is
+\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.36\).
+The labels 0.18, 0.36 and 0.72 mark the quarter points and center.
+The grading kernels consume raw values directly.
 
-The two drag regions meet at the fixed pivot of 0.5. The knee guide takes
-priority where it overlaps either region. Hovering over a region brightens
-its background.
+Drag the plot background right to increase **Saturation** or left to
+decrease it. Drag either end of the linked handles above the plot away
+from the diamond to increase **Saturation Contrast**, or toward it to
+decrease contrast. The pointers and diamond show where global contrast
+followed by Saturation maps half the pivot, the pivot and twice the pivot.
+Saturation moves all three marks, so the two caps can sit at
+different distances from the diamond.
 
-- Drag the left half horizontally to scale the Cyan–Red and Yellow–Blue
-  Linear axes. Their lengths are `1 + spread/100`. Dragging one region
-  width to the right doubles both lengths. Dragging one width to the left
-  halves them. The longer axis reaching +150% stops the pair. A collapsed
-  axis stays collapsed while its partner can still move. **R** restores
-  the two press-time spreads and re-centers the drag.
-- Drag the right half horizontally to change Saturation Contrast from 0.1×
-  to 4×. The matching slider below the plots edits the same setting.
+Two circles on the ivory contour control **Shadow Saturation** and
+**Highlight Saturation** independently. Drag the lower circle to edit
+shadows and the upper one to edit highlights. Right increases saturation
+and left decreases it. Both adjustments fade to zero at 52.5% of the
+chart height. Hovering reveals the corresponding responses for the two
+outer samples and dashed guides for all three samples at zero regional
+adjustment.
+
+The contours multiply raw saturation by the regional stop gain at each
+post-Tone H–K brightness, then apply global contrast and gain. Dragging
+undoes the screen projection and both global controls before recovering
+regional stops. The measured trace includes Black Level, Toning, Warp Exposure
+and node-local Output as well. These can move it away from the guides.
 
 Opacity shows alpha-weighted density. Each bin's tint follows its weighted
 circular mean hue, with tint strength set by how closely its hues agree.
@@ -216,53 +243,24 @@ Fully transparent samples, nonfinite samples, and undefined chromaticities
 such as black contribute no trace. A count reports defined samples outside
 the plotted rectangle. The plot shows chromaticity and omits intensity.
 
-**Limit to Gamut** starts on. At the defaults, negative channels clip to
-zero. Raising Shared Limit above 1 softens the transition for every
-channel whose Threshold is below 1. The [RGB limiter](kernel/OUTPUT.md)
-preserves a positive peak and allows hue and lightness to change.
-Disabling it preserves signed RGB and dims the three Thresholds and
-Shared Limit.
+Three horizontal controls beside the plot adjust [Output](kernel/OUTPUT.md).
+The default settings preserve signed RGB.
 
-### Editing the guides
+- **Compression Strength** blends from open chroma at zero to the full
+  shoulder at one.
+- **Compression Knee** sets where the shoulder starts as a fraction of
+  local gamut capacity at the input lightness. The default is 0.65.
+- **Compression Density** ranges from −0.600 to +1.000.
+  The neutral notch at zero sits 37.5% of the way along the rail. Positive
+  values darken the affected colors and negative ones brighten them. The
+  compressed fraction of gamut capacity stays fixed as lightness changes.
+- **Clip Negative** optionally clamps negative RGB channels after compression.
 
-The cyan, magenta and yellow guides run from the white ring to the xy
-positions of RGB (0, 1, 1), (1, 0, 1) and (1, 1, 0) respectively. Each
-secondary lies on an edge of the orange triangle. Each guide follows
-the xy projection of the RGB mixture \( (1,1,1)-d\,e_i \), where \(i\)
-selects red for cyan, green for magenta and blue for yellow. Let \(s\)
-be that primary's column sum in the native RGB-to-XYZ matrix divided by
-the sum of all nine coefficients. In units of the white-to-secondary
-distance, the position and its inverse are
-
-\[
-r(d)=\frac{d(1-s)}{1-sd},\qquad d(r)=\frac{r}{1-s+rs}.
-\]
-
-- Drag the shorter **Threshold** tick along the solid segment. White is 0
-  and the triangle edge is 1. At the default of 0.8 the channel starts to
-  lift below 20% of the peak when the shoulder is active.
-- Drag any longer tick along its dashed segment to change **Shared Limit**.
-  All three outer ticks follow the same value. The triangle edge is 1 and
-  the outer stop is 2. When a projected endpoint would leave the inset plot,
-  the Gizmo shortens only that outer segment and accounts for its length
-  when converting motion back to a deficit.
-- The horizontal **Shared Limit** slider adjusts the same value linearly
-  from 1 to 2. The white notch marks the default of 1.
-
-Crowded ticks move sideways with connectors to their true positions.
-Thresholds at 0 fan out around white. Grab the visible stroke and drag
-parallel to the guide. Sideways motion leaves the value unchanged.
-Hovering over a Threshold tick brightens its guide and underlines its
-number. Hovering over an outer tick highlights all three outer ticks and
-underlines the Shared Limit value. The right column keeps the C, M and Y
-readouts and slider beside the plot down to 280 by 232 logical pixels.
-All four values show three decimals. Use the sidebar to type a value.
-
-Press **R** to reset just the held control and continue dragging. Escape
-or right-click restores the original setting, even after a reset. Release
-records one undo step. Output stays static with Auto Key enabled. A change of
-owner, frame, working space or stage cancels the drag, as does switching
-limiting off. **Updating** identifies a pending refresh of the trace.
+The white notch on each rail marks its default. Press **R** during a
+drag to return to that value. Escape or right-click restores the original
+setting even after a reset. Release records one undo step. Output stays
+static with Auto Key enabled. A change of owner, frame, working space or
+stage cancels the drag. **Updating** identifies a pending trace refresh.
 
 The Gizmo and sidebar edit the same node-local settings. A Stack
 owns its Output settings independently of the active entry, even when it
@@ -271,12 +269,11 @@ the working space. Entries remain open-range.
 
 ### Inspecting affected pixels
 
-**Affected Only** starts off. Enable it to isolate pixels the Output
-operation would change, using the open-range result to decide which pixels
-to show. With limiting off, affected pixels show their original colors. With
-limiting on, they show their limited colors, including pixels moved by the
-soft shoulder. The diagram omits all other samples and the selected node's
-live preview shows black at those pixels, preserving alpha. Other nodes
+**Affected Only** starts off. Enable it to isolate pixels that the current
+Output settings change. With Strength at zero and Clip Negative off,
+the diagram is empty. With compression or clipping active, it shows the
+resulting colors of the changed pixels. The selected node's live preview
+shows black at unaffected pixels, preserving alpha. Other nodes
 sharing the same Grade keep their own output. Inspection temporarily uses the
 live result even when **Use Bake** is active. Leaving Output, closing the
 Gizmo, or changing selection ends inspection. Saving, baking, and rendering

@@ -7,8 +7,8 @@ __DEVICE__ float3 pg_tint(float3 ab) {
 
 __DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
     float h = _fabs(q.x);
-    float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_MID_J, 100.0f, PG_HIGH_J};
-    int i = (h >= PG_TINT1_J) + (h >= PG_TINT2_J) + (h >= PG_MID_J) + (h >= 100.0f);
+    float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_TINT3_J, 100.0f, PG_TINT5_J};
+    int i = (h >= PG_TINT1_J) + (h >= PG_TINT2_J) + (h >= PG_TINT3_J) + (h >= 100.0f);
     float t = (h-levels[i]) / (levels[i+1]-levels[i]);
     // Fade in smoothly from black and extrapolate the last interval linearly.
     if (i == 0) t = t*t*(3.0f-2.0f*t);
@@ -22,17 +22,13 @@ __DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
     return make_float3(q.x, gain*ab.x, gain*ab.y);
 }
 
-__DEVICE__ float pg_decode_saturation(float position) {
-    return (34.09902169100728f/75.0f) * position / _sqrtf((1.0f-position)*(1.0f+position));
-}
-
 __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
     if (s.contrastSat == 1.0f && s.saturationEV == 0.0f) return q;
     float globalGain = _exp2f(s.saturationEV);
     float c = pg_hypot(q.y, q.z);
     if (c == 0.0f) return q;
     if (inverse) c /= globalGain;
-    float pivot = _fabs(q.x) * pg_decode_saturation(PG_PIVOT);
+    float pivot = _fabs(q.x) * PG_SATURATION_PIVOT;
     float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
     float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
     float blend = contrast*(1.0f-ratio) + ratio;
@@ -41,50 +37,45 @@ __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
     return make_float3(q.x, q.y*gain, q.z*gain);
 }
 
-// F(j) = 2A - A^2/j below A and j above it. F(j)-slope*C is
-// invariant under compression. Solve F(j) - rate*j = position.
-__DEVICE__ float pg_join(float position, float rate) {
-    float gain = 1.0f - rate;
-    if (position >= gain*PG_TRANSITION) return position / gain;
-    float b = 2.0f - position/PG_TRANSITION;
-    return (2.0f*PG_TRANSITION/b) / (1.0f + _sqrtf(1.0f-4.0f*rate/b/b));
+// The fitted lightness axis puts White at 0.8 and the independent
+// regional peak at 1. The shoulder joins smoothly across White.
+__DEVICE__ float pg_regional_position(float h) {
+    if (h >= PG_REGIONAL_PEAK) return 1.0f;
+    float p = PG_REGIONAL_PEAK / 100.0f;
+    float offset = .5f*(_sqrtf(1.0f+.15f*.15f)-1.0f);
+    float knee = .075f-offset;
+    float peak = .5f*(p-1.0f + _sqrtf((p-1.0f)*(p-1.0f)+.15f*.15f))-offset;
+    float slope = (1.0f-.8f*p)/(peak-p*knee);
+    float t = h/100.0f;
+    float shoulder = .5f*(t-1.0f + _sqrtf((t-1.0f)*(t-1.0f)+.15f*.15f))-offset;
+    return .8f*t + slope*(shoulder-t*knee);
 }
 
-typedef struct { float3 point; int valid; } PGCompression;
+// Integrated smoothstep reaches the same slope on either side of b
+// and has zero curvature at a, b and c.
+__DEVICE__ float pg_regional_fade(float v, float a, float b, float c) {
+    if (v <= a) return 0.0f;
+    if (v >= c) return 1.0f;
+    float width = v < b ? b-a : c-b;
+    float t = (v < b ? v-a : c-v)/width;
+    float area = (width/(c-a))*t*t*t*(2.0f-t);
+    return v < b ? area : 1.0f-area;
+}
 
-__DEVICE__ PGCompression pg_compress(float3 q, PGSettings s, float knee, int inverse) {
-    PGCompression result = {q, 1};
-    if (s.strength == 0.0f) return result;
-    float height = _fabs(q.x);
-    float chroma = pg_hypot(q.y, q.z);
-    float start = knee*height;
-    if (chroma <= start) return result;
+__DEVICE__ float3 pg_regional(float3 q, PGSettings s, int inverse) {
+    if ((s.shadowSat == 0.0f && s.highlightSat == 0.0f) ||
+        q.x == 0.0f || (q.y == 0.0f && q.z == 0.0f)) return q;
+    float h = pg_brightness(q);
+    float v = pg_regional_position(h);
+    float control = v < PG_SAT3 ? s.shadowSat : s.highlightSat;
+    if (control == 0.0f) return q;
+    float fade = v < PG_SAT3 ? pg_regional_fade(-v, -PG_SAT3, -PG_SAT2, -PG_SAT1)
+                             : pg_regional_fade(v, PG_SAT3, PG_SAT4, 1.0f);
+    if (fade == 0.0f) return q;
 
-    int steer = s.slope != 0.0f && height > 0.0f;
-    float axis = height;
-    if (steer) {
-        if (height < PG_TRANSITION)
-            axis = 2.0f*PG_TRANSITION - PG_TRANSITION*PG_TRANSITION/height;
-        start = knee*pg_join(_fmaf(-s.slope, chroma, axis), s.slope*knee);
-    }
-    // Strength is the fitted square root of q. The inverse is defined
-    // only below the asymptote, including at zero signed lightness.
-    float excess = _fmaxf(chroma - start, 0.0f);
-    float u = s.strength * _sqrtf(.01f*excess);
-    float denominator = inverse ? 1.0f-u : 1.0f+u;
-    if (!(denominator > 0.0f)) {
-        result.valid = 0;
-        return result;
-    }
-    float radius = start + excess/(denominator*denominator);
-    if (radius == chroma) return result;
-    if (steer) {
-        float shifted = _fmaf(s.slope, radius - chroma, axis);
-        float j = shifted < PG_TRANSITION
-            ? PG_TRANSITION*PG_TRANSITION/(2.0f*PG_TRANSITION-shifted) : shifted;
-        result.point.x = q.x < 0.0f ? -j : j;
-    }
-    result.point.y *= radius/chroma;
-    result.point.z *= radius/chroma;
-    return result;
+    // Restoring H-K brightness along the new ray preserves its C/|J_A|
+    // ratio. The inverse sees the same fade and applies the opposite stops.
+    float stops = fade*control;
+    float gain = _exp2f(inverse ? -stops : stops);
+    return pg_ray(make_float3(q.x, q.y*gain, q.z*gain), h);
 }

@@ -1,0 +1,35 @@
+typedef struct {
+    float strength, knee;
+    int valid;
+} PGShoulder;
+
+__DEVICE__ PGShoulder pg_shoulder(float strength, float knee) {
+    PGShoulder result = {strength, knee, 0};
+    result.valid = pg_inside(strength, 0.0f, 1.0f) &&
+        pg_inside(knee, 0.0f, PG_MAX_COMPRESSION_KNEE);
+    return result;
+}
+
+// For x = excess/width the shoulder is x/(1 + sqrt(x))^2.
+// Flip the ratio above the boundary so it stays in [0,1] even at a narrow knee.
+__DEVICE__ float pg_half_power_excess(float excess, float width) {
+    float small = _fminf(excess, width);
+    float large = _fmaxf(excess, width);
+    float root = 1.0f + _sqrtf(small/large);
+    return small/(root*root);
+}
+
+typedef struct {
+    int mode;
+    float exposure, sourceX, sourceY;
+    float redBalance, blueBalance, redSpread, blueSpread, redHeading, blueHeading;
+    float3 sourceEV;
+    float contrastMid, contrastShadow, contrastWhite, lift;
+    float3 tint[5];
+    float contrastSat, saturationEV, shadowSat, highlightSat;
+    PGAnchor anchors[6];
+    float protection;
+    PGShoulder shoulder;
+    float density;
+    int clipNegative;
+} PGSettings;

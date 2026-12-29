@@ -46,15 +46,16 @@ def _black(design, level):
     return slopes.min(), jnp.all(jnp.isfinite(slopes))
 
 
-def _verify_black(design, effective, record):
+def _verify_black(design, effective, record, *, signed=False):
     level = float(effective[alt_black.LEVEL])
-    minimum = model.minimum(design, level)
+    minimum = model.minimum(design, abs(level) if signed else level)
     cap = model.maximum(design)
     measured, finite = _black(design, level)
     record.update(min_slope=minimum, slope_bound=design.floor, measured_min_slope=float(measured),
                   level=level, max_level=cap, gradient_finite=bool(finite),
                   inverse_amplification=1. / minimum if minimum > 0. else None)
-    record["passed"] &= bool(finite and 0. <= level <= cap + 1.e-10 and minimum >= design.floor - 1.e-10
+    valid = abs(level) if signed else level
+    record["passed"] &= bool(finite and 0. <= valid <= cap + 1.e-10 and minimum >= design.floor - 1.e-10
                              and abs(float(measured) - minimum) < 1.e-10)
 
 

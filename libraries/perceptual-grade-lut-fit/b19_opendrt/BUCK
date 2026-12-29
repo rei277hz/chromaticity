@@ -1,0 +1,28 @@
+http_file(
+    name = "source",
+    out = "OpenDRT_v1.1.0.dctl",
+    sha256 = "645ba89745691742c5403f8de5964b5934cd1c59bf06fb1f1a1f6b45f54830a1",
+    urls = ["https://github.com/jedypod/open-display-transform/releases/download/v1.1.0/OpenDRT_v1.1.0.dctl"],
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+cxx_binary(
+    name = "host",
+    srcs = ["host.cpp"],
+    _cxx_toolchain = "toolchains//:clang",
+    compiler_flags = ["-std=c++17", "-O2", "-ffp-contract=off"],
+    header_namespace = "",
+    headers = {
+        "OpenDRT.dctl": ":source",
+        "float3.h": "//tools/dctl-testing:float3_shim",
+    },
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+python_test(
+    name = "tests",
+    srcs = ["test_opendrt.py"],
+    base_module = "b19_opendrt",
+    env = {"OPENDRT_HOST": "$(exe :host)"},
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)

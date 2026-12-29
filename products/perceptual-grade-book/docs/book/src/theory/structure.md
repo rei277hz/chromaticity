@@ -1,6 +1,6 @@
 # Appearance coordinates and grading
 
-Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Black Level, Toning, Saturation, Compression and Warp Exposure operate in the opened appearance chart. After the chart closes, the cone responses decode to signed linear color. Optional Output compression then acts on individual RGB channels. This chapter introduces the coordinates used by those stages.
+Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Regional Saturation, Black Level, Toning, Saturation and Warp Exposure operate in the opened appearance chart. Optional Output compression uses the same coordinates to reduce chroma relative to the destination gamut's capacity. Clip Negative acts on decoded linear RGB. This chapter introduces the coordinates used by those stages.
 
 This chapter describes the analytic model in `libraries/perceptual-grade-lut-fit`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
 
@@ -27,7 +27,7 @@ $$
 H=2B-\sqrt{J_A^2+B^2}=2B-M\quad (J_A<0).
 $$
 
-The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). A02_1000 carries signed \(J_A\) in the open chart so it survives even when rounded \(H\) equals \(B\).
+The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). PG 0.1 carries signed \(J_A\) in the open chart so it survives even when rounded \(H\) equals \(B\).
 
 ![Published relationship between modCAM16 lightness, chroma and hue](../assets/illustrations/modcam16-lightness-chroma.png)
 
@@ -39,9 +39,9 @@ On the nonnegative branch, normalized lightness is \(j=H/100=M/100\). A referenc
 
 The reference fixes \(Y_b=10\) on Colour's scale where the test white has \(Y_w=100\), with the illuminant discounted. Internally, XYZ and the white \(W\) use \(Y=1\) units; normalized cone inputs are \((A\,XYZ)/(A\,W)\), with \(A\) the CAT16 matrix. The background setting is distinct from the adapting luminance of 20.3 nits.
 
-A02_1000 fixes D65 and the 203-nit reference. Tone remaps \(M\)
-and preserves the sign of \(J_A\). Black Level follows Tone. Toning uses
-absolute achromatic lightness after Black Level. Appearance then compresses
+PG 0.1 fixes D65 and the 203-nit reference. Tone remaps \(M\)
+and preserves the sign of \(J_A\). Regional Saturation precedes Black Level. Toning uses
+absolute achromatic lightness after Black Level. Global saturation then scales
 chroma before Warp Exposure reads the resulting hue and saturation.
 
 The [Tone model](tone.md) describes the exact spline and its chroma response. [Warp, Toning and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains RGB gamut compression, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.

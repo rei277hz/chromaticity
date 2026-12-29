@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from color_tools.kernel import lut
+from color_tools.kernel import lut, prepare_linear
 from color_tools.kernel.settings import (
     ToningSettings, AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings,
 )
@@ -90,9 +90,10 @@ class Backend:
 class LUTWorkerTests(unittest.TestCase):
     def test_inverse_rejects_linear_that_becomes_singular_in_float32(self):
         matrix = np.array(((1., 1., 0.), (1., 1. + 1e-9, 0.), (0., 0., 1.)))
-        self.assertEqual(np.linalg.matrix_rank(matrix), 3)
+        self.assertNotEqual(np.linalg.det(matrix), 0.)
+        grade = SimpleNamespace(linear=prepare_linear(), linear_to_cones=matrix)
         with self.assertRaisesRegex(ValueError, "Grade 1 has a singular Linear"):
-            _inverse_transforms((SimpleNamespace(linear_to_cones=matrix),), ("INVERSE",), np.eye(3))
+            _inverse_transforms((grade,), ("INVERSE",), np.eye(3))
 
     def worker(self):
         backends = {}
@@ -109,10 +110,10 @@ class LUTWorkerTests(unittest.TestCase):
         settings = (Settings(
             linear=LinearSettings(exposure=.5, balance=(.1, .2),
                                   matrix=((1., 0., 0.), (0., 2., 0.), (0., 0., 3.))),
-            tone=ToneSettings(tone_tangent_stops=1, merged_black_level=.4), space="ACEScg",
+            tone=ToneSettings(midtone_contrast=1, white_contrast=-.5, merged_black_level=.4), space="ACEScg",
             appearance=AppearanceSettings(saturation_contrast=1.2,
-                                          saturation_stops=.3, compression_slope=-.25,
-                                          saturation_knee=.6, sqrt_chroma_compression_strength=1.4),
+                                          saturation_stops=.3, highlight_saturation=-.25,
+                                          shadow_saturation=1.4),
             toning=ToningSettings(targets=((1., -.5),)*5),
             warp=Warp6Settings(radial_hue_offset=(2.,)*6, exposure_stops=(.2,)*6),
         ),)

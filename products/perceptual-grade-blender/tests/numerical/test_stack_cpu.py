@@ -12,7 +12,7 @@ from color_tools.kernel.settings import (
     Settings,
     ToneSettings,
     Warp6Settings,
-    from_a02,
+    from_pg01,
 )
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
@@ -30,12 +30,12 @@ def bake_until_receipt(job, expected_quality):
 
 
 class CPUStackLUTTests(unittest.TestCase):
-    def test_stack_vertices_use_the_live_a02_forward_and_inverse(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "a02-fixtures.json").read_text())
+    def test_stack_vertices_use_the_live_pg01_forward_and_inverse(self):
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg01-fixtures.json").read_text())
         mixed = {case["name"]: case for case in report["cases"]}
         for name in ("mixed", "inverse"):
             case = mixed[name]
-            settings, _ = from_a02(case["controls"])
+            settings, _ = from_pg01(case["controls"])
             grade = prepare(settings)
             direction = "INVERSE" if case["inverse"] else "FORWARD"
             job = StackCPUBackend().create_prepared(
@@ -137,9 +137,9 @@ class CPUStackLUTTests(unittest.TestCase):
                 np.testing.assert_allclose(cube.values[index], expected,
                                            atol=5e-4, rtol=1e-5)
 
-    def test_unreachable_chroma_is_reported_as_approximate(self):
+    def test_inverse_of_saturated_colors_has_no_capacity_cutoff(self):
         settings = Settings(space="ACEScg", appearance=AppearanceSettings(
-            sqrt_chroma_compression_strength=2., saturation_knee=0., compression_slope=.2))
+            saturation_contrast=1.4, shadow_saturation=-.75, highlight_saturation=.75))
         grade = prepare(settings)
         job = StackCPUBackend().create_prepared(
             (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
@@ -149,8 +149,8 @@ class CPUStackLUTTests(unittest.TestCase):
         finally:
             job.close()
         self.assertTrue(np.isfinite(prepared.cube.values).all())
-        self.assertGreater(prepared.diagnostics["inverse_approximate_vertices"], 0)
-        self.assertGreater(prepared.diagnostics["inverse_max_residual"], 1.)
+        self.assertEqual(prepared.diagnostics["inverse_approximate_vertices"], 0)
+        self.assertLess(prepared.diagnostics["inverse_max_residual"], 1.)
 
     def test_inverse_opens_hdr_targets_without_reapplying_linear(self):
         settings = Settings(space="ACEScg", linear=LinearSettings(exposure=4.),
@@ -175,13 +175,13 @@ class CPUStackLUTTests(unittest.TestCase):
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
                                neutral_protection=.6),
-            tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15, shadow_contrast=.25),
+            tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15, shadow_contrast=.25,
+                              midtone_contrast=.2, white_contrast=-.4),
             toning=ToningSettings(
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15), (-.2, .3)),
             ),
             appearance=AppearanceSettings(saturation_contrast=.9, saturation_stops=.2,
-                                          sqrt_chroma_compression_strength=.35, saturation_knee=.35,
-                                          compression_slope=.3),
+                                          shadow_saturation=-.35, highlight_saturation=.3),
         )
         grade = prepare(settings)
         backend = StackCPUBackend()

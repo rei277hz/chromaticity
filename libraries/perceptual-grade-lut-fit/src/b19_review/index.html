@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B19 · Blind review</title>
+<style>
+:root {
+  color-scheme: dark;
+  --line: #414141;
+  --dim: #b7b7b7;
+  --ink: #f4f4f4;
+  --accent: #c6e3db;
+  font: 14px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #1b1b1b;
+  color: var(--ink);
+}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(280px,1fr) auto;
+}
+header, nav, footer, .tools, .buttons, .row {display: flex; align-items: center; gap: 8px}
+header, nav, footer {flex-wrap: wrap; padding: 10px 20px}
+header {background: #242424; border-bottom: 1px solid var(--line); gap: 14px}
+h1, h2, p {margin: 0}
+h1 {font-weight: 600; font-size: 17px; letter-spacing: -.02em}
+h1 span {color: var(--accent); letter-spacing: .06em; font: 600 13px ui-monospace, monospace; margin-right: 9px}
+#progress {color: var(--dim); font-size: 13px}
+progress {width: clamp(70px,12vw,180px); height: 5px; accent-color: var(--accent)}
+#save {margin-left: auto; font-size: 12px; color: var(--dim)}
+#save.error, #loading {color: #ffc79c}
+button, select, textarea {
+  border: 1px solid var(--line);
+  background: #292929;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 6px;
+}
+button, select {cursor: pointer; white-space: nowrap}
+button:disabled {opacity: .4; cursor: default}
+button:enabled:hover, select:hover {border-color: #878787; background: #383838}
+button:focus-visible, textarea:focus-visible, select:focus-visible {outline: 2px solid var(--accent); outline-offset: 2px}
+button[aria-pressed=true], button[aria-pressed=true]:hover {background: #e3e3e3; border-color: #e3e3e3; color: #191919}
+.buttons {gap: 0}
+.buttons button {border-radius: 0}
+.buttons button + button {margin-left: -1px}
+.buttons button:first-child {border-radius: 6px 0 0 6px}
+.buttons button:last-child {border-radius: 0 6px 6px 0}
+.buttons button:hover, .buttons button[aria-pressed=true] {position: relative}
+#help {border-radius: 50%; padding: 6px; min-width: 32px}
+nav {justify-content: space-between; gap: 12px}
+nav .tools {gap: 13px}
+#jump {min-width: 88px; font-variant-numeric: tabular-nums}
+#zoom {width: 5ch; text-align: right; font-size: 12px; color: var(--dim)}
+main {position: relative; display: flex; padding: 0 12px; gap: 4px; min-width: 0}
+figure {flex: 1; margin: 0; min-width: 0; display: flex; flex-direction: column-reverse; gap: 6px}
+figcaption {text-align: center; font-weight: 600; font-size: 13px; color: var(--dim)}
+.pane {flex: 1; position: relative; overflow: hidden; background: #262626; user-select: none; touch-action: none}
+.pane img {position: absolute; pointer-events: none}
+.pane.zoom {cursor: grab}
+.pane.zoom:active {cursor: grabbing}
+#loading {position: absolute; inset: 0; display: grid; place-items: center; background: #262626}
+footer {display: grid; grid-template-columns: 1fr minmax(180px, .7fr) auto; padding-block: 14px 20px; gap: 16px}
+small, .hint {color: var(--dim); font-size: 12px}
+fieldset {min-width: 0; border: none; margin: 0; padding: 0}
+legend, label[for=notes] {display: block; padding: 0; margin-bottom: 7px; font-size: 13px}
+#choices {display: grid; grid-template-columns: repeat(4,1fr); gap: 6px}
+#choices button {padding: 10px; font-weight: 550}
+#choices button[aria-pressed=true], #reveal {background: var(--accent); color: #151515; border-color: var(--accent)}
+kbd {font: 12px ui-monospace, monospace; opacity: .7; margin-right: 6px}
+textarea {display: block; height: 41px; resize: vertical; width: 100%; min-height: 41px; background: #151515}
+#actions {align-self: end}
+dialog {width: min(550px, 94%); padding: 24px; background: #272727; color: var(--ink); border: 1px solid #505050; border-radius: 10px}
+dialog::backdrop {background: #070707cc}
+dialog h2 {font-size: 18px; margin-bottom: 12px}
+dialog p {margin: 10px 0; color: #ddd}
+dialog form {margin-top: 18px; text-align: right}
+#results {width: min(1100px, 96%); overflow: auto}
+table {border-collapse: collapse; font-size: 13px; width: 100%}
+td, th {padding: 8px 12px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--line); white-space: pre-line; overflow-wrap: anywhere}
+th {position: sticky; top: 0; background: #272727}
+@media(max-width: 1040px) {
+  footer {grid-template-columns: 1fr auto; gap: 10px}
+  fieldset {grid-column: 1 / -1}
+  header {gap: 8px}
+  #save {display: none}
+  #save.error {display: block; order: 3; width: 100%}
+  header .tools {margin-left: auto}
+}
+@media(max-width: 755px) {
+  header, nav, footer {padding: 8px 10px}
+  header .tools {margin-left: 0}
+  .row, .tools, nav .tools {gap: 5px}
+  button, select {padding: 6px 9px}
+  main {padding: 0 8px; flex-direction: column; gap: 8px}
+  nav {gap: 8px}
+  #choices button {padding: 9px 4px}
+  kbd {display: none}
+  #actions {flex-wrap: wrap; max-width: 140px}
+  figcaption {font-size: 12px}
+  figure {gap: 2px}
+  #loading {text-align: center}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>B19</span>Blind review</h1>
+  <div class="row"><progress id="bar" max="48" value="0"></progress><span id="progress"></span></div>
+  <span id="save" role="status"></span>
+  <div class="tools">
+    <button id="import">Import CSV</button>
+    <div class="buttons">
+      <button id="csv">Export CSV</button>
+      <button id="json">JSON</button>
+    </div>
+    <button id="help" aria-label="Review guide">?</button>
+  </div>
+</header>
+<nav aria-label="Comparison controls">
+  <div class="row">
+    <button id="prev" aria-label="Previous pair">←</button>
+    <select id="jump" aria-label="Pair"></select>
+    <button id="next" aria-label="Next pair">→</button>
+    <button id="unanswered">Next unscored</button>
+  </div>
+  <div class="tools">
+    <div class="buttons" id="views">
+      <button data-view="both" title="Show both (S)">Both</button>
+      <button data-view="A" title="Show A only (X to switch)">A</button>
+      <button data-view="B" title="Show B only (X to switch)">B</button>
+    </div>
+    <span id="zoom"></span>
+    <div class="buttons">
+      <button id="out" aria-label="Zoom out">−</button>
+      <button id="fit" title="Fit both images (F)">Fit</button>
+      <button id="native" title="One image pixel per screen pixel (Z)">100%</button>
+      <button id="in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+</nav>
+<main id="stage">
+  <figure id="A"><div class="pane"></div><figcaption>A</figcaption></figure>
+  <figure id="B"><div class="pane"></div><figcaption>B</figcaption></figure>
+  <div id="loading" role="status">Loading both images…</div>
+</main>
+<footer>
+  <fieldset id="rating" disabled>
+    <legend>Which rendition would you keep?</legend>
+    <div id="choices">
+      <button data-choice="A"><kbd>1</kbd>Prefer A</button>
+      <button data-choice="B"><kbd>2</kbd>Prefer B</button>
+      <button data-choice="Same" title="No meaningful preference"><kbd>3</kbd>Same</button>
+      <button data-choice="Neither" title="Both are unacceptable"><kbd>4</kbd>Neither</button>
+    </div>
+  </fieldset>
+  <div>
+    <label for="notes">Notes <span class="hint">· Optional</span></label>
+    <textarea id="notes" placeholder="What stood out?" rows="1"></textarea>
+  </div>
+  <div id="actions" class="row">
+    <button id="undo" disabled>Undo</button>
+    <button id="advance">Next →</button>
+    <button id="reveal" hidden>Reveal results</button>
+  </div>
+</footer>
+<dialog id="guide">
+  <h2>Compare 48 pairs</h2>
+  <p>Use a color-managed SDR screen with adaptive brightness and night mode off. Compare each pair at Fit, then at 100%. Check color, fine texture, transitions and any areas that feel washed out.</p>
+  <p>Scroll to zoom. Drag either image to pan both. Press <b>X</b> to alternate A and B in place, <b>S</b> to see both, <b>F</b> to fit or <b>Z</b> for 100%.</p>
+  <p>Press <b>1</b> or <b>2</b> for your preference, <b>3</b> if there is no meaningful difference or <b>4</b> if both are unacceptable. Add notes if useful. The left and right arrows change pairs. Undo restores the previous score.</p>
+  <p>Export CSV regularly to back up your scores. Importing a CSV replaces your current scores. When all pairs are scored, export one last time and choose Reveal results to load <b>reveal/key.json</b>.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="results">
+  <h2>Review results</h2>
+  <p>Each rendition shows its family, strength, knee, shape and density, in that order.</p>
+  <table>
+    <thead><tr><th>Pair</th><th>Scene and view</th><th>A</th><th>B</th><th>Choice and notes</th></tr></thead>
+    <tbody id="summary"></tbody>
+  </table>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<input type="file" hidden id="csvFile" accept=".csv">
+<input type="file" hidden id="keyFile" accept=".json">
+<script>
+'use strict';
+const study = '__B19_STUDY_ID__';
+const storage = 'B19.' + study;
+const byId = id => document.getElementById(id);
+const choices = Array.from(byId('choices').children);
+const sides = ['A', 'B'];
+const panes = sides.map(id => byId(id).querySelector('.pane'));
+const ids = Array.from({length: 48}, (_, i) => String(i + 1).padStart(3, '0'));
+const undo = [];
+let scores = ids.map(pair => ({pair, choice: '', notes: ''}));
+let current = 0;
+for (const pair of ids) byId('jump').add(new Option(pair, pair));
+
+function checkScores(rows) {
+  if (!Array.isArray(rows) || rows.length !== ids.length || rows.some((row, i) =>
+    row.pair !== ids[i] || typeof row.notes !== 'string' ||
+    (row.choice !== '' && !choices.some(button => button.dataset.choice === row.choice)))) {
+    throw Error('Use all 48 pairs exactly once with A, B, Same, Neither or an empty choice.');
+  }
+  return rows;
+}
+try {
+  const data = JSON.parse(localStorage.getItem(storage));
+  if (data) {
+    scores = checkScores(data.scores);
+    current = Math.max(0, ids.indexOf(data.pair));
+  }
+} catch {
+  byId('save').textContent = 'Could not restore progress. Export CSV regularly.';
+  byId('save').className = 'error';
+}
+
+function save() {
+  try {
+    localStorage.setItem(storage, JSON.stringify({scores, pair: ids[current]}));
+    byId('save').textContent = 'Saved locally';
+  } catch {
+    byId('save').textContent = 'Storage unavailable. Export CSV before closing.';
+    byId('save').className = 'error';
+  }
+}
+
+function update() {
+  const done = scores.filter(row => row.choice).length;
+  byId('bar').value = done;
+  byId('progress').textContent = done + ' / ' + ids.length + ' scored';
+  byId('reveal').hidden = done !== ids.length;
+  byId('unanswered').hidden = byId('advance').hidden = done === ids.length;
+  byId('advance').textContent = current === ids.length - 1 ? 'Unscored →' : 'Next →';
+  byId('prev').disabled = current === 0;
+  byId('next').disabled = current === ids.length - 1;
+  byId('undo').disabled = !undo.length;
+  for (const [i, row] of scores.entries()) {
+    byId('jump').options[i].text = 'Pair ' + row.pair + (row.choice ? ' ✓' : '');
+  }
+  byId('jump').value = ids[current];
+  byId('notes').value = scores[current].notes;
+  for (const button of choices) {
+    button.setAttribute('aria-pressed', scores[current].choice === button.dataset.choice);
+  }
+}
+function rate(choice) {
+  if (byId('rating').disabled || scores[current].choice === choice) return;
+  undo.push({index: current, choice: scores[current].choice});
+  scores[current].choice = choice;
+  update();
+  save();
+}
+byId('notes').oninput = event => {
+  scores[current].notes = event.target.value;
+  save();
+};
+for (const button of choices) button.onclick = () => rate(button.dataset.choice);
+byId('undo').onclick = () => {
+  const previous = undo.pop();
+  scores[previous.index].choice = previous.choice;
+  navigate(previous.index);
+};
+
+// Keep both panes on the same image coordinates. A null scale means fit.
+let mode = 'both', scale = null, cx = 0, cy = 0, drag = null;
+let images = null;
+const clamp = (n, limit) => Math.min(limit, Math.max(-limit, n));
+function geometry() {
+  const pane = panes[mode === 'B' ? 1 : 0];
+  const width = images[0].naturalWidth, height = images[0].naturalHeight;
+  const fit = Math.min(pane.clientWidth / width, pane.clientHeight / height);
+  return {pane, width, height, fit, zoom: scale ?? fit};
+}
+function draw() {
+  if (!images) return;
+  const {pane, width, height, zoom} = geometry();
+  const maxX = Math.max(0, (width - pane.clientWidth / zoom) / 2);
+  const maxY = Math.max(0, (height - pane.clientHeight / zoom) / 2);
+  cx = clamp(cx, maxX);
+  cy = clamp(cy, maxY);
+  const align = n => Math.round(n * devicePixelRatio) / devicePixelRatio;
+  for (const [i, img] of images.entries()) {
+    const target = panes[i];
+    target.classList.toggle('zoom', !!(maxX || maxY));
+    img.style.width = width * zoom + 'px';
+    img.style.height = height * zoom + 'px';
+    img.style.left = align((target.clientWidth - width * zoom) / 2 - cx * zoom) + 'px';
+    img.style.top = align((target.clientHeight - height * zoom) / 2 - cy * zoom) + 'px';
+  }
+  byId('zoom').textContent = Math.round(100 * zoom * devicePixelRatio) + '%';
+  byId('fit').setAttribute('aria-pressed', scale === null);
+  byId('native').setAttribute('aria-pressed', scale === 1 / devicePixelRatio);
+}
+function show(modeName) {
+  mode = modeName;
+  for (const side of sides) byId(side).hidden = mode !== 'both' && mode !== side;
+  for (const button of byId('views').children) button.setAttribute('aria-pressed', mode === button.dataset.view);
+  draw();
+}
+for (const button of byId('views').children) button.onclick = () => show(button.dataset.view);
+function resize(factor, x = 0, y = 0) {
+  if (!images) return;
+  const {zoom, fit} = geometry();
+  scale = Math.max(Math.min(fit, 1 / devicePixelRatio), Math.min(zoom * factor, 12 / devicePixelRatio));
+  cx += x * (1 / zoom - 1 / scale);
+  cy += y * (1 / zoom - 1 / scale);
+  draw();
+}
+byId('fit').onclick = () => {scale = null; draw()};
+byId('native').onclick = () => {scale = 1 / devicePixelRatio; draw()};
+byId('in').onclick = () => resize(1.4);
+byId('out').onclick = () => resize(1 / 1.4);
+for (const pane of panes) {
+  pane.addEventListener('wheel', event => {
+    event.preventDefault();
+    resize(Math.exp(-event.deltaY * .002), event.offsetX - pane.clientWidth / 2, event.offsetY - pane.clientHeight / 2);
+  }, {passive: false});
+  pane.onpointerdown = event => {
+    if (!images || event.button || drag) return;
+    pane.setPointerCapture(event.pointerId);
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, cx, cy};
+  };
+  pane.onpointermove = event => {
+    if (drag?.id !== event.pointerId || !images) return;
+    const {zoom} = geometry();
+    cx = drag.cx - (event.clientX - drag.x) / zoom;
+    cy = drag.cy - (event.clientY - drag.y) / zoom;
+    draw();
+  };
+  pane.onlostpointercapture = () => {drag = null};
+}
+new ResizeObserver(draw).observe(byId('stage'));
+
+async function navigate(index, persist = true) {
+  if (index < 0 || index >= ids.length) return;
+  current = index;
+  update();
+  if (persist) save();
+  images = null;
+  scale = drag = null;
+  cx = cy = 0;
+  show('both');
+  byId('rating').disabled = true;
+  byId('loading').hidden = false;
+  byId('loading').textContent = 'Loading both images…';
+  byId('zoom').textContent = '';
+  for (const pane of panes) pane.replaceChildren();
+  const pair = ids[index];
+  try {
+    const decoded = await Promise.all(sides.map(async side => {
+      const image = new Image();
+      image.alt = 'Pair ' + pair + ', rendition ' + side;
+      image.src = 'pairs/' + pair + '-' + side + '.jpg';
+      await image.decode();
+      return image;
+    }));
+    if (index !== current) return;
+    if (decoded[0].naturalWidth !== decoded[1].naturalWidth || decoded[0].naturalHeight !== decoded[1].naturalHeight) {
+      throw Error('Image size mismatch');
+    }
+    images = decoded;
+    panes.forEach((pane, i) => pane.replaceChildren(images[i]));
+    draw();
+    byId('loading').hidden = true;
+    byId('rating').disabled = false;
+  } catch {
+    if (index === current) byId('loading').textContent = 'Cannot display pair ' + pair + '. Check both JPEGs in the pairs folder.';
+  }
+}
+function nextUnanswered() {
+  for (let step = 1; step <= ids.length; ++step) {
+    const index = (current + step) % ids.length;
+    if (!scores[index].choice) return navigate(index);
+  }
+}
+byId('next').onclick = () => navigate(current + 1);
+byId('prev').onclick = () => navigate(current - 1);
+byId('advance').onclick = () => current + 1 === ids.length ? nextUnanswered() : navigate(current + 1);
+byId('unanswered').onclick = nextUnanswered;
+byId('jump').onchange = event => navigate(event.target.selectedIndex);
+byId('help').onclick = () => byId('guide').showModal();
+document.addEventListener('keydown', event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]') ||
+      event.target.matches('textarea, select, input')) return;
+  const key = event.key.toLowerCase();
+  if (key === 'arrowleft') byId('prev').click();
+  if (key === 'arrowright') byId('next').click();
+  if (key === 's') show('both');
+  if (key === 'x' && !event.repeat) show(mode === 'A' ? 'B' : 'A');
+  if (key === 'z') byId('native').click();
+  if (key === 'f') byId('fit').click();
+  if (/^[1-4]$/.test(key) && !event.repeat) choices[Number(key) - 1].click();
+});
+
+function download(ext, content) {
+  const url = URL.createObjectURL(new Blob([content], {type: ext === 'csv' ? 'text/csv;charset=utf-8' : 'application/json'}));
+  const link = document.createElement('a');
+  link.download = 'B19-scores.' + ext;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+byId('json').onclick = () => download('json', JSON.stringify({study_id: study, scores}, null, 2));
+byId('csv').onclick = () => {
+  const rows = scores.map(row => row.pair + ',' + row.choice + ',"' + row.notes.replaceAll('"', '""') + '"');
+  download('csv', ['pair,choice,notes', ...rows, ''].join('\r\n'));
+};
+function parseCSV(text) {
+  const rows = [];
+  let row = [], value = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') + '\n';
+  for (let i = 0; i < text.length; ++i) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') {value += '"'; ++i}
+      else quoted = !quoted;
+    } else if (!quoted && (c === ',' || c === '\n')) {
+      row.push(value);
+      value = '';
+      if (c === '\n') {
+        if (row.length > 1 || row[0]) rows.push(row);
+        row = [];
+      }
+    } else value += c;
+  }
+  if (quoted || rows.some(fields => fields.length !== 3) || rows.shift()?.join(',') !== 'pair,choice,notes') {
+    throw Error('Expected a CSV with columns pair,choice,notes.');
+  }
+  const imported = rows.map(([pair, choice, notes]) => ({pair: pair.trim().padStart(3, '0'), choice: choice.trim(), notes}));
+  return checkScores(imported.sort((a, b) => Number(a.pair) - Number(b.pair)));
+}
+function readFile(id, accept) {
+  const input = byId(id);
+  input.onchange = async () => {
+    if (!input.files.length) return;
+    const file = input.files[0];
+    input.value = '';
+    try {accept(await file.text())} catch (error) {alert(error.message)}
+  };
+  input.click();
+}
+byId('import').onclick = () => readFile('csvFile', text => {
+  const imported = parseCSV(text);
+  if (scores.some(row => row.choice || row.notes) && !confirm('Replace your current scores and notes with the imported CSV?')) return;
+  scores = imported;
+  undo.length = 0;
+  navigate(Math.max(0, scores.findIndex(row => !row.choice)));
+});
+byId('reveal').onclick = () => readFile('keyFile', text => {
+  const key = JSON.parse(text);
+  if (scores.some(row => !row.choice) || key.study_id !== study || key.pairs?.length !== ids.length) {
+    throw Error('Complete this review and select its matching reveal/key.json file.');
+  }
+  const describe = item => [item.family, item.strength, item.knee, item.shape, item.density].join(' · ');
+  const table = byId('summary');
+  table.replaceChildren();
+  for (const row of scores) {
+    const pair = key.pairs.find(item => item.pair === row.pair);
+    if (!pair) throw Error('Missing pair ' + row.pair);
+    const scene = [pair.source, pair.view, pair.comparison, 'Saturation ' + pair.A.saturation].join('\n');
+    const tr = table.insertRow();
+    for (const value of [row.pair, scene, describe(pair.A), describe(pair.B), row.choice + '\n' + row.notes]) {
+      tr.insertCell().textContent = value;
+    }
+  }
+  byId('results').showModal();
+});
+navigate(current, false);
+</script>
+</body>
+</html>

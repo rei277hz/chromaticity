@@ -140,13 +140,14 @@ class ScopePointer:
                 )
             return result
 
-        def trace_cancel_drag(interaction, window_key, *, before_frame_change=False):
+        def trace_cancel_drag(interaction, window_key, *, expected=None, before_frame_change=False):
             if self.window is not None and window_key == self.window.as_pointer():
                 drag = interaction.drags.get(window_key)
-                if drag is not None:
+                if drag is not None and (expected is None or expected is drag):
                     self._record("cancel_drag", control=drag.mode, token=drag.token,
                                  before_frame_change=before_frame_change)
-            return cancel_drag(interaction, window_key, before_frame_change=before_frame_change)
+            return cancel_drag(interaction, window_key, expected=expected,
+                               before_frame_change=before_frame_change)
 
         interaction_cls._press_plot = trace_press_plot
         interaction_cls._cancel_drag = trace_cancel_drag
@@ -213,22 +214,11 @@ class ScopePointer:
             return x + width / 2, y + height / 2
         if control in self.nodes.OUTPUT_LIMITS:
             output = self.ui.display.output_geometry
-            space, settings, _ = self.nodes._scope_output_settings(node)
-            if control == "shared_limit":
-                x, y, width, height = box["shared_limit"]
-                return x + width * output.shared_limit_position(settings.shared_limit), y + height / 2
-            guides = output.guides(box["output"], space, settings, box["scale"])
-            return next(tick.center for guide in guides for tick in (guide.threshold, guide.limit)
-                        if tick.field == control)
-        if control == "curve":
-            settings = self.settings(node).tone
-            tone = geometry.tone_model(settings)
-            return geometry.curve_point(
-                box["curve"], tone.source[-1], tone.target[-1],
-                geometry.tone_peak_j(settings),
-            )
-        if control == "saturation_knee":
-            return geometry.knee_point(box["appearance"], self.settings(node).appearance.saturation_knee)
+            _, settings, _ = self.nodes._scope_output_settings(node)
+            x, y, width, height = box["output_sliders"][control]
+            return x + width * output.position(control, getattr(settings, control)), y + height * .25
+        if "curve" in box and control not in box:
+            return self.tone_point(box, control, self.settings(node))
         if control.startswith("warp_tone_"):
             index = int(control.rsplit("_", 1)[1])
             x, y, width, height = box["warp_tones"][index]
@@ -249,42 +239,50 @@ class ScopePointer:
                 point = view.corners[index]
             x, y, width, height = box["scope"]
             return (x + (point[0] + 1.) * width / 2., y + (point[1] + 1.) * height / 2.)
-        if control in geometry.DISTRIBUTION_DRAG_FIELDS:
-            return self.appearance_gain_point(control, node, box)
         x, y, width, height = box[control]
         return x + width / 2, y + height / 2
 
-    def appearance_gain_point(self, control, node, box=None):
-        """Choose an interior point in one appearance gain's active region."""
-        box = self.box() if box is None else box
-        geometry = self.ui.editor.geometry
-        rect = box["appearance"]
-        settings = self.settings(node)
+    def tone_point(self, box, control, settings):
+        """Grab a displayed marker or plot interior."""
         tone, appearance = settings.tone, settings.appearance
-        scale = box["scale"]
+        curve = self.ui.display.tone_geometry
+        geometry = self.ui.editor.geometry
+        rect = box["curve"]
         x, y, width, height = rect
-        # Pick a spot inside the requested half and clear of the knee guide.
-        candidates = ((.125, .375) if control == "linear_spreads" else (.625, .875))
-        fraction = max(candidates, key=lambda value: abs(value - appearance.saturation_knee))
-        point = (x + width * fraction, y + height * .5)
-        active = geometry.appearance_control_at(rect, appearance, geometry.tone_peak_j(tone), point, scale)
-        assert active == control, (control, point, active, rect)
-        return point
+        if control in curve.KNOTS:
+            index = curve.KNOT_FIELDS.index(curve.KNOTS[control]) + 1
+            model = geometry.tone_model(tone)
+            return geometry.curve_point(rect, model.source[index], model.target[index], geometry.tone_peak_j(tone))
+        if control == "exposure":
+            return x + .2 * width, y + .8 * height
+        if control == "merged_black_level":
+            return curve.black_point(rect, tone.merged_black_level)
+        distribution = self.ui.display.distribution_geometry
+        rect = box["appearance"]
+        if control in distribution.REGIONAL_HANDLES:
+            return distribution.regional_handles(rect, appearance)[control]
+        if control in {"contrast_left", "contrast_right"}:
+            left, _, right = distribution.contrast_handles(rect, appearance, box["scale"])
+            return left if control == "contrast_left" else right
+        if control == "saturation_stops":
+            x, y, width, height = rect
+            return x + width * .5, y + height * .5
+        raise ValueError(control)
 
-    def hover_appearance_control(self, control, node):
+    def hover_tone_control(self, control, node, cursor):
         point = self.control_point(control, node)
         result = yield from self.move_to(point)
         assert "RUNNING_MODAL" in result, (
-            "Gizmo did not own its hovered appearance control", control, result,
+            "Gizmo did not own its hovered Tone control", control, result,
         )
         key = self.ui.editor.key(self.window, self.area)
         box = self.box()
-        active = self.ui._interaction.active_appearance_control(
+        active = self.ui._interaction.active_tone_feedback(
             key, box, self.settings(node).tone, self.settings(node).appearance,
         )
         assert active == control, (control, active)
         window_key = self.window.as_pointer()
-        assert self.ui._interaction.hover_cursors[window_key][1] == "SCROLL_X"
+        assert self.ui._interaction.hover_cursors[window_key][1] == cursor
         return point
 
     def move_to(self, point):

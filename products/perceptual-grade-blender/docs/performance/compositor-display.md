@@ -6,7 +6,7 @@ Exposure and Input Midtones EV widgets, source colors, Tone anchors, native slid
 recipes and latency definitions. The Compositor evaluates a 438 × 841 image.
 The Shader fixture shades a plane in a viewport.
 
-## A02_1000 drag sample
+## previous model drag sample
 
 One three-second drag per control on the Blender 5.3.1 llvmpipe worker
 produced these acceptance-to-capture times. Both final palettes matched
@@ -53,7 +53,7 @@ Inputs use Blender's native simulated events on the production sidebar. A held
 slider alternates two calibrated endpoints and ends on a third distinct value.
 The next motion waits only for acceptance, allowing updates to supersede each
 other. Missed deadlines skip catch-up bursts. Calibration and independent
-lut-fit A02_1000 reference calculations happen outside measured intervals.
+lut-fit previous model reference calculations happen outside measured intervals.
 
 Only observed palette transitions count as displayed updates. Every accepted
 callback remains in the report, including superseded values. The final value

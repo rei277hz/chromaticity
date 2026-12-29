@@ -1,91 +1,105 @@
 # Perceptual Grade for DaVinci Resolve
 
-Grade **scene-linear XYZ D65 in a single DCTL node**. The A02 model uses
-203 nits for reference white (Y = 1) and one fixed 1,000-nit landmark for
-Tone and Toning. It accepts negative and HDR values. The node always returns
-linear XYZ D65. Apply any display rendering, including ACES 2.0, separately.
+Use **PG 0.1** in a single Resolve DCTL node. This is the grading model
+in product version **0.2.0**. The node accepts signed scene-linear XYZ D65
+and HDR values, with 203-nit reference white at Y = 1, and returns linear
+XYZ D65. Apply any display transform separately.
 
-## Install and use
+## Installation
 
-1. Install one file from the release ZIP. Use `en/Perceptual-Grade.dctl`
-   for English or `zh-Hans/Perceptual-Grade-zh-HANS.dctl` for Simplified Chinese.
-   For existing projects that use the earlier seven-node grade, keep their
-   original files installed. Those settings have no automatic conversion.
+1. Install one standalone file from the release ZIP, either
+   `en/Perceptual-Grade.dctl` or `zh-Hans/Perceptual-Grade-zh-HANS.dctl`.
+   For projects that depend on an older transform, leave that file in
+   place and install this release at a new path.
 2. In Resolve, open **Project Settings → Color Management → Lookup Tables**,
    open the LUT folder, copy the selected file there and choose **Update Lists**.
-3. Add a DCTL effect on a single Color page node and select Perceptual Grade.
+3. Add a DCTL effect on a Color page node and select Perceptual Grade.
    For RGB or log material, use a Color Space Transform to **CIE XYZ** with
    **Linear** gamma and D65 white before the node. Convert back to the working
    space after it. Disable tone and gamut mapping on both conversions.
-4. Start in **Open Forward**. At reset, the grade passes every finite input
-   through unchanged. Use the Mode selector to change how the node finishes.
+4. Start in **Open Forward**. At reset, the grade passes finite input
+   through unchanged. **Open Inverse** reverses the open Grade with
+   matching, invertible settings. Both open modes ignore Output.
+5. To compress for a specific gamut, select **Forward ACEScg AP1**,
+   **Forward Rec.2020** or **Forward Rec.709** and raise **Compression
+   Strength**. Output runs once after Warp Exposure. Only the open Grade
+   has an inverse.
 
-| Mode | Operation |
-|---|---|
-| Open Forward | Apply the grade and retain signed XYZ. |
-| Open Inverse | Undo an open forward grade with matching controls, including Linear. |
-| Forward ACEScg AP1 | Limit RGB in AP1 with Bradford adaptation to ACES white. |
-| Forward Rec.2020 | Limit RGB in linear Rec.2020 D65. |
-| Forward Rec.709 | Limit RGB in linear Rec.709 D65. |
+## Open Grade
 
-RGB limiting discards information. Only the open grade has an inverse.
-The highlight landmark sets a point on the curve. Brighter colors can
-extend beyond it.
+The 61 open sliders cover Linear (9), Tone (6), Black Level (1), Toning
+(10), Appearance (4) and Warp (31). The three Output sliders bring the
+total to 64. Mode, Clip Negative and Tone Curve Overlay use separate
+controls.
 
-## Controls
-
-There are 62 floating-point sliders, four numeric Output fields and one
-mode selector. The panel groups global controls first. Internally, the
-order is Linear → Warp Hue and Density → Tone with Color Follows Contrast
-→ Black Level → Toning → Saturation → Chroma Compression → Warp Exposure
-→ Output. The grade enters the signed modCAM16 chart once and leaves it
-after Warp Exposure.
+The processing order is Linear → Warp Hue and Density → Tone → regional
+saturation → Black Level → Toning → global saturation → Warp Exposure.
+Open Inverse reverses the order and undoes each operation.
 
 ### Linear
 
 **Global Exposure** is in stops. **Source White x/y** sets the white that
 CAT16 adapts to D65. Infeasible chromaticities project to the nearest
-admissible white. Balance, Spread and Heading act on the Cyan–Red and
-Yellow–Blue axes of the Linear matrix. A spread of −100% collapses an
-axis and prevents inversion.
+admissible white.
+
+The Cyan–Red and Yellow–Blue axes use the Rec.709 **75% red and blue
+bars** as references. Decoding each bar to linear RGB changes its
+intensity. Normalizing to unit luminance gives the corresponding primary.
+Each axis leaves D65 and the other bar fixed.
+
+- **Balance** at +1 stop halves the reference bar's luminance.
+- **Spread** changes the bar's distance from neutral by a percentage.
+- **Heading** rotates the bar in degrees, positive counterclockwise.
+
+Spread and Heading preserve XYZ luminance and act in the linear Rec.709
+Cb/Cr plane. A vectorscope that measures encoded video can show different
+angles and distances after an edit. A spread of −100% collapses an axis.
+The grade loses its inverse if either axis collapses or the two axes
+become collinear.
 
 ### Tone and Black Level
 
-Each input slider is an EV offset from its own fixed destination.
-The source in nits is `destination × 2^EV`. For example, **Input Midtones EV**
-at +1 maps 101.5 nits to 50.75 nits, darkening that region.
+Tone maps H–K brightness along the signed color ray with a monotone
+rational quadratic spline. Each source slider sets an EV offset from
+its own destination. For example, Input Highlights EV at +1 maps 2,000
+nits to 1,000. The curve extends linearly beyond Highlights.
 
-| Landmark | Destination in nits | Source range in nits |
-|---|---:|---:|
-| Shadows | 0.1982421875 | 0.01–50 |
-| Midtones | 50.75 | 0.1–202.4 |
-| White | 203 | Fixed |
-| Highlights | 1,000 | 203.6–10,000 |
+| Landmark | Destination | Source range | Slope control |
+|---|---:|---:|---|
+| Low Midtones | 0.5607 nits | 0.00125–50 nits | Shadow Contrast |
+| Midtones | 50.75 nits | 0.1–202.4 nits | Midtone Contrast |
+| White | 203 nits | Fixed | White Contrast |
+| Highlights | 1,000 nits | 203.6–10,000 nits | Automatic |
 
-The exact rational quadratic spline maps H–K brightness
-`sqrt(J_A² + 66 C)` and has a linear highlight extension. **Tone Tangent**
-adjusts the interior slopes where adjacent intervals differ. **Shadow Contrast**
-adjusts the first interior slope. **Color Follows Contrast** couples saturation
-to the squared local log slope while preserving the mapped brightness.
+Each Contrast slider multiplies its automatic slope by two per stop,
+without moving the knot. For example, White Contrast at +1 darkens tones
+just below White and brightens tones just above White. At zero, White
+uses the geometric mean of the slopes of its two neighboring intervals.
 
-**Black Level** raises black by up to 39.92019 Jₐ. The lift fades out at
-the midtone destination, 58.38229 Jₐ. The curve retains a minimum slope
-of 0.1 and supports signed inputs.
+**Tone Curve Overlay** draws the selected forward or inverse Tone curve.
+Both axes cover 0 to 1,000 equivalent nits in equal J_A steps. Disable
+the overlay before rendering a clean image.
 
-### Toning and saturation
+**Black Level** lifts black by up to 37.60747 J_A. Its influence fades
+to zero at ±55 J_A. The minimum slope is 0.1.
 
-Adjust the a/b pair at Shadows (−7 EV), Low Midtones (−3.5 EV),
-Midtones (−2 EV), White (203 nits) and Highlights (1,000 nits). EVs here
-use reference white. Toning fades in smoothly from black, interpolates
-in cone opponent coordinates at absolute Jₐ and extends the last interval
-linearly beyond Highlights.
+### Toning and Appearance
 
-**Saturation Contrast** pivots at compressed saturation 0.50. **Saturation**
-then scales chroma in stops. **Chroma Compression Strength** uses A02’s
-square-root scale from 0 to √8. Zero disables compression. Above
-**Saturation Knee**, a chroma excess `x` maps to
-`x / (1 + Strength × sqrt(x / 100))²`. **Compression Slope** sets the change
-in absolute lightness. The effect fades below 80 Jₐ.
+**Shadow Saturation · stops** and **Highlight Saturation · stops** each
+adjust raw modCAM16 saturation `C / |J_A|` by up to ±2 stops. Where the
+effect is strongest, +1 doubles this ratio and −1 halves it. The number
+of stops fades smoothly to zero toward the midtones. Both controls
+preserve hue and H–K brightness and leave neutrals and zero `J_A`
+unchanged. They act before Black Level, Toning and global saturation.
+
+Toning adds an a/b pair at Shadows (−9.5 EV), Low Midtones (−4.25 EV),
+Midtones (−1 EV), White (203 nits) and Highlights (1,000 nits). The EV
+positions are relative to reference white. Toning fades to neutral at
+black and extends the last interval above Highlights.
+
+**Saturation Contrast** uses the fixed raw pivot `C / |J_A| = 0.36`. Raising
+contrast above 1 increases saturation above the pivot and decreases it below.
+**Saturation** then scales chroma in stops.
 
 ### Warp
 
@@ -100,40 +114,77 @@ in absolute lightness. The effect fades below 80 Jₐ.
 
 - **Hue** rotates an anchor by up to ±180°. Keep all six destinations in
   circular order. **Midpoint Hue** shifts the transition between two
-  destinations by up to ±90% of their half-gap.
+  destinations by up to ±90% of their half-gap. A monotone rational
+  quadratic spline interpolates hue between the anchors and midpoints.
 - **Density** adjusts chroma gain by −95% to +150% while retaining H–K
   brightness. **Midpoint Density** trims the geometric mean of neighboring
   gains by ±1 stop. Gain interpolates linearly between these twelve knots.
-- **Exposure** interpolates ±1 stop on the final hue. **Neutral Protection**
+- **Exposure** interpolates ±2 stops on the final hue. **Neutral Protection**
   sets the raw saturation `C / |J_A|` at which half the interpolated stops
   apply. The default is 0.25. Neutrals receive zero Warp Exposure.
 
-### Output
+## Output
 
-The four numeric entries affect only the three limited forward modes.
-Cyan, Magenta and Yellow Threshold control the red, green and blue channels
-respectively. Each threshold ranges from 0 to 1 and defaults to 0.8.
-**Shared Limit** ranges from 1 to 2 and defaults to 1.
+To try it on a saturated image, choose **Forward Rec.709**, set Strength
+to 0.72 and Knee to 0.55. For a firmer shoulder, raise Knee and lower
+Strength. For a softer result, lower Knee and raise Strength. Then try
+Density at +0.35 and −0.35. Leave **Clip Negative** off to see the signed
+results before any downstream clipping.
 
-For example, enter 1.25 for Shared Limit. With Cyan Threshold at 0.8 the
-two quadratic segments start lifting red below 20% of the brightest
-channel. Red reaches zero at −25% of that peak. A limit or threshold of 1
-gives hard clipping. The limiter preserves the positive peak without an
-upper cap. All-nonpositive RGB maps to black.
+| Output slider | Default | Range and effect |
+|---|---:|---|
+| Compression Strength | 0 | 0 to 1. Blend between the input and compressed relative chroma. Zero bypasses compression. |
+| Compression Knee | 0.65 | 0 to 0.99999. Start compression at this fraction of the incoming gamut capacity. |
+| Compression Density | 0 | −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 
-## Diagnostics
+**Relative Chroma** is the fraction of the selected gamut's estimated
+chroma capacity at the current hue and `|J_A|`. Output uses the same
+curve for both signs of `J_A` without a peak ceiling.
 
-A magenta pattern identifies an invalid grade or an unreachable inverse.
-The center label identifies the controls to check.
+The fixed shoulder leaves chroma below Knee unchanged. Above Knee,
+measure excess chroma in units of the
+remaining span to the boundary. Full Strength maps this value `x` to
+`x / (1 + √x)²`. An input at the boundary keeps one quarter of that span,
+or 73.75% of total boundary chroma at the default Knee. Partial Strength
+can leave colors outside the gamut. The boundary is approximate even at
+full Strength.
 
-| Label | What to check |
-|---|---|
-| HUE | Keep destination hues in order with at least 0.0001° between neighbors. Check Warp ranges. |
-| TONE | Keep the source nits strictly increasing and check Tone, Black Level and Toning ranges. |
-| SLOPE | Reduce the absolute slope or the knee. Their product using the decoded knee must be at most 0.90. |
-| LIMIT | Check the three thresholds and shared limit in a limited mode. |
-| INVERSE | Check for a singular Linear matrix or chroma beyond the inverse shoulder. |
-| ERROR | Check for nonfinite input, invalid controls or numerical overflow. |
+With Density and Knee held fixed, raising Strength cannot increase
+relative or absolute chroma before clipping in the current capacity
+table model. The −0.6 limit keeps brightening from offsetting the
+chroma reduction. Float32 rounding can affect very small changes.
+
+Moving Density itself changes the magnitude of `J_A` while preserving its
+sign, the knee and the compressed relative chroma. Lowering Density can
+therefore increase absolute chroma. The DCTL looks up capacity once at the input
+lightness. When Density moves a compressed color, a second lookup at the
+new lightness converts its relative chroma back to absolute chroma.
+At zero capacity, Strength scales chroma toward zero and leaves lightness
+unchanged.
+
+**Clip Negative** applies a hard RGB floor after compression, including
+when Strength is zero. It defaults to off. Inspect strongly saturated
+highlights before enabling clipping.
+
+### Signed lightness and saturated blues
+
+At negative `J_A`, preserving the sign leaves the result outside the
+nonnegative RGB gamut, even at full Strength. Clipping or display
+rendering can turn saturated blue highlights very dark or black.
+Open Forward and Open Inverse ignore Output,
+so changing compression cannot correct a brightness shift caused by
+Warp Hue in an open Grade.
+
+## Troubleshooting
+
+Invalid settings turn the entire frame **solid magenta**. A nonfinite
+input or numerical failure turns the affected pixels magenta. The DCTL
+returns linear Rec.709 RGB `(1, 0, 1)` converted to XYZ D65.
+
+If the whole frame turns magenta, undo the last edit. Keep destination
+hues in circular order with at least 0.0001° between neighbors. Keep
+the Low Midtones input at least 0.1 J_A below Midtones. In Open Inverse,
+the two Linear axes must be noncollinear and have nonzero spread factors.
 
 ## Build and verify
 
@@ -145,19 +196,27 @@ buck2 test --remote-only //products/perceptual-grade-dctl/tests:{interface,numer
 ```
 
 The `:dctl[en]` and `:dctl[zh_HANS]` subtargets each contain one standalone
-file. Generation and playback require no JAX or private grades. Numerical
-tests and the quality report compare the compiled float32 transform with
-live FP64 JAX evaluations of the fitter’s `A02_1000` on synthetic colors.
+file. Buck2 validates and embeds the shared frozen capacity table.
+The installed files require no JAX or private grades. Numerical tests
+and the quality report compare the compiled float32 transform with
+live FP64 JAX evaluations of the fitter’s PG 0.1 model on synthetic colors.
+
 For the FP32 DCTL, the maximum absolute XYZ error per pixel must stay
 within 0.1% of the largest absolute expected channel, with an absolute
 floor of 10⁻⁷. The report shows the largest absolute error separately
 from the largest ratio of error to that pixel's limit. A ratio of 100%
 is exactly at the limit.
 
+The numerical tests probe signed and HDR colors across all three output
+gamuts, including both Density limits. They compare the full transform
+and the isolated Output stage with the matching FP64 model. Where signed
+XYZ nearly cancels a CAT16 cone response, the DCTL recomputes that dot
+product with compensated arithmetic.
+
 The report also runs the FP64 model forward and backward in AP1 on the
 same synthetic colors. Its limit is 2 × 10⁻⁸ on `abs(recovered − input) /
-(1 + abs(input))` per channel. See the [fit study](../../libraries/perceptual-grade-lut-fit/README.md#numerical-soundness)
-for the separate checks on all 18 fitted grades.
+(1 + abs(input))` per channel. These checks use a synthetic grade and
+are independent of the photographic weights for [new fits](../../libraries/perceptual-grade-lut-fit/README.md).
 
 The portability tests compile both language editions as C++ and OpenCL.
 Check the actual interface, emoji rendering and GPU compilation in Resolve.

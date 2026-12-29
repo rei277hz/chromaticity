@@ -1,6 +1,7 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "source_tree", "verification_group")
-load("//build_defs:invariant.bzl", "invariant_bundle", "invariant_proof")
+load("//build_defs:invariant.bzl", "invariant_bundle", "invariant_proofs")
 load("//build_defs:python_packages.bzl", "component_library", "extension_tree")
+load("//products/perceptual-grade-blender/proofs:inventory.bzl", "POLICY_REQUIREMENTS")
 
 PREFIX = "src/"
 
@@ -20,7 +21,29 @@ TEMPLATE_BUILD_SOURCES = {
     for path in glob([TEMPLATE_BUILD_PREFIX + "**/*.py"])
 }
 
-KERNEL_RUNTIME_SOURCES = KERNEL_SOURCES | {"a02_spec.py": "//libraries/perceptual-grade-lut-fit:a02_spec_source"}
+python_tool(
+    name = "pack_capacity",
+    srcs = {"pack_capacity.py": "tools/pack_capacity.py"},
+    main_module = "pack_capacity",
+    deps = ["//third_party:numpy"],
+)
+
+generate(
+    name = "pg01_capacity",
+    args = [
+        "--table",
+        "$(location //libraries/perceptual-grade-lut-fit:pg01_capacity[table])",
+    ],
+    outputs = {"source": "pg01_capacity.py"},
+    tool = ":pack_capacity",
+)
+
+MODEL_SOURCES = {
+    "pg01_spec.py": "//libraries/perceptual-grade-lut-fit:pg01_spec_source",
+    "pg01_capacity.py": ":pg01_capacity[source]",
+}
+
+KERNEL_RUNTIME_SOURCES = KERNEL_SOURCES | MODEL_SOURCES
 
 POLICY_PREFIX = PREFIX + "policy/"
 
@@ -69,7 +92,7 @@ HOST_ENTRYPOINTS = {
 
 source_tree(
     name = "sources",
-    srcs = SOURCES | {"kernel/a02_spec.py": "//libraries/perceptual-grade-lut-fit:a02_spec_source"},
+    srcs = SOURCES | {"kernel/" + name: path for name, path in MODEL_SOURCES.items()},
     visibility = ["PUBLIC"],
 )
 
@@ -84,8 +107,8 @@ source_tree(
         "README.md",
         "ARCHITECTURE.md",
         "BUCK",
-        "src/requirements/*.inv",
-        "src/features/**/requirements/*.inv",
+        "proofs/**/*_proof.py",
+        "proofs/inventory.bzl",
         "src/locales/*.json",
     ])},
     visibility = ["PUBLIC"],
@@ -98,7 +121,7 @@ source_tree(
 )
 
 generate(
-    name = "a02_proof",
+    name = "pg01_proof",
     args = [
         "--lean",
         "$(location //tools/verification:lean)",
@@ -227,6 +250,7 @@ python_library(
     name = "scheduler_runtime",
     srcs = {
         "policy/__init__.py": POLICY_PREFIX + "__init__.py",
+        "policy/application.py": POLICY_PREFIX + "application.py",
         "policy/scheduler.py": POLICY_PREFIX + "scheduler.py",
         "runtime/__init__.py": RUNTIME_PREFIX + "__init__.py",
         "runtime/scheduler.py": RUNTIME_PREFIX + "scheduler.py",
@@ -279,435 +303,54 @@ python_library(
     visibility = ["PUBLIC"],
 )
 
-export_file(
-    name = "node_source",
-    src = PREFIX + "features/grade/policy/node.py",
+# Small, host-independent subset used by the release DCTL geometry parity
+# checks.  Keeping the editor geometry here avoids importing Blender runtime
+# modules into the packaging tests.
+python_library(
+    name = "vectorscope_geometry",
+    srcs = {
+        "features/__init__.py": PREFIX + "features/__init__.py",
+        "features/vectorscope/__init__.py": PREFIX + "features/vectorscope/__init__.py",
+        "features/vectorscope/analysis.py": PREFIX + "features/vectorscope/analysis.py",
+        "features/vectorscope/appearance_scope.py": PREFIX + "features/vectorscope/appearance_scope.py",
+        "features/vectorscope/warp_geometry.py": PREFIX + "features/vectorscope/warp_geometry.py",
+        "features/vectorscope/white_target.py": PREFIX + "features/vectorscope/white_target.py",
+    },
+    base_module = "color_tools",
     visibility = ["PUBLIC"],
+    deps = [
+        ":kernel_preparation",
+        "//libraries/color-core:runtime",
+        "//third_party:numpy",
+    ],
 )
 
-export_file(
-    name = "node_requirements",
-    src = "src/features/grade/requirements/node.inv",
-    visibility = ["PUBLIC"],
-)
+POLICY_PROOFS = invariant_proofs(POLICY_REQUIREMENTS)
 
-export_file(
-    name = "render_preflight_source",
-    src = POLICY_PREFIX + "render_preflight.py",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "render_preflight_requirements",
-    src = PREFIX + "requirements/render_preflight.inv",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "bake_source",
-    src = PREFIX + "features/bake/policy/bake.py",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "bake_requirements",
-    src = "src/features/bake/requirements/bake.inv",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_bake",
-    required_mutations = [
-        "skip_current_signature_check",
-        "select_live_for_valid_bake",
-        "allow_invalid_artifact",
-        "drop_live_error_guard",
-        "drop_source_tracking_requirement",
-        "allow_invalid_toggle",
-    ],
-    required_properties = [
-        "request_requires_valid_signature",
-        "queue_is_bounded_and_serial_per_node",
-        "start_requires_queued_phase",
-        "completion_requires_current_signature",
-        "publication_requires_current_signature",
-        "publication_failure_authorizes_rollback",
-        "activation_failure_authorizes_rollback",
-        "input_change_cancels_running_request",
-        "input_change_discards_queued_result",
-        "pause_requests_cooperative_cancellation",
-        "resume_requires_current_retired_request",
-        "invalidated_pause_cannot_resume",
-        "terminal_receipts_are_inert",
-        "valid_artifact_remains_baked",
-        "source_invalidation_requires_tracked_receipt",
-        "toggle_requires_valid_artifact_and_live_kernel",
-        "manual_bypass_selects_live_output",
-        "shared_image_binding_requires_valid_matching_route",
-        "invalid_selected_image_fails_closed",
-        "live_failure_overrides_baked_output",
-    ],
-    required_witnesses = [
-        "request_runs_and_publishes",
-        "failed_request_retires_without_publishing",
-    ],
-    requirements = ":bake_requirements",
-    runtime_source = "features/bake/policy/bake.py",
-    source = ":bake_source",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_render_preflight",
-    required_mutations = [
-        "release_accepts_unpublished_signature",
-        "release_accepts_changed_scene_time",
-    ],
-    required_properties = [
-        "release_requires_correlated_exact_publication",
-        "missing_or_changed_scene_time_fails_closed",
-        "publication_mismatch_fails_closed",
-        "failure_event_fails_closed",
-        "terminal_receipts_are_inert",
-    ],
-    required_witnesses = [
-        "matching_frame_releases_after_exact_publication",
-        "previous_frame_observation_fails_closed",
-    ],
-    requirements = ":render_preflight_requirements",
-    runtime_source = "policy/render_preflight.py",
-    source = ":render_preflight_source",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_node",
-    required_mutations = [
-        "stack_replacement_ignores_runtime_observation",
-        "recovery_ignores_current_signature",
-        "lagging_playback_ignores_authorization",
-        "lagging_playback_accepts_partial_quality",
-    ],
-    required_properties = [
-        "inspection_reconciles_and_clears_on_lost_demand",
-        "full_quality_is_required_for_current_output",
-        "request_without_gesture_retains_last_good_output",
-        "gesture_release_retains_last_good_output",
-        "matching_preview_survives_release",
-        "stale_partial_completion_requires_gesture",
-        "stale_full_result_updates_drag_preview",
-        "lagging_full_playback_receipt_requires_authorization_at_delivery",
-        "late_lower_quality_never_replaces_full_quality",
-        "current_failure_clears_applied_output",
-        "recovery_requires_current_full_installation",
-        "return_to_applied_settings_updates_preparation_demand",
-        "stack_replacement_uses_runtime_observation",
-        "grade_edit_uses_runtime_observation",
-        "kernel_match_does_not_override_preparation_correlation",
-        "preparation_failure_requires_current_preparation_signature",
-        "disposal_clears_node_lifecycle",
-        "disposal_authorizes_cleanup_without_presentation",
-        "disposal_is_idempotent",
-        "disposed_demand_rejects_correlated_late_receipts",
-    ],
-    requirements = ":node_requirements",
-    runtime_source = "features/grade/policy/node.py",
-    source = ":node_source",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "preparation_source",
-    src = POLICY_PREFIX + "preparation.py",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "preparation_requirements",
-    src = PREFIX + "requirements/preparation.inv",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "scheduler_source",
-    src = POLICY_PREFIX + "scheduler.py",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "scheduler_requirements",
-    src = PREFIX + "requirements/scheduler.inv",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_preparation",
-    required_properties = [
-        "idle_request_starts_preparation",
-        "running_request_only_replaces_latest_demand",
-        "preview_receipt_keeps_worker_occupied",
-        "final_receipt_starts_latest_successor",
-        "current_final_receipt_does_not_restart",
-        "obsolete_failure_does_not_publish_error",
-        "unmatched_receipt_is_ignored",
-    ],
-    required_witnesses = [
-        "preview_does_not_consume_latest_queued_request",
-    ],
-    requirements = ":preparation_requirements",
-    runtime_source = "policy/preparation.py",
-    source = ":preparation_source",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_scheduler",
-    required_mutations = [
-        "ignore_class_order",
-        "recovery_admits_bake",
-    ],
-    required_properties = [
-        "frame_reconciliation_precedes_preview_and_yields_to_recovery",
-        "render_precedes_plot",
-        "newest_plot_generation_precedes_older_plot",
-        "consistency_precedes_bake",
-        "foreground_plot_precedes_background_plot",
-        "promoted_consistency_has_plot_rank",
-        "promoted_consistency_does_not_precede_foreground_plot",
-        "higher_priority_plot_can_pause_consistency",
-        "preview_turn_precedes_plot",
-        "plot_cannot_preempt_preview_turn",
-        "render_can_preempt_preview_turn",
-        "ordinary_work_is_fenced_during_recovery",
-        "startup_admits_consistency_but_fences_interactive_work",
-        "render_is_admitted_during_recovery",
-        "retry_delay_is_bounded",
-        "closed_admission_is_terminal",
-        "changed_host_data_fences_admission",
-    ],
-    required_witnesses = ["recovery_can_complete"],
-    requirements = ":scheduler_requirements",
-    runtime_source = "policy/scheduler.py",
-    source = ":scheduler_source",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_helper",
-    required_mutations = [
-        "cancelled_probe_becomes_ready",
-        "poll_after_terminal_cleanup",
-        "cleanup_before_physical_exit",
-    ],
-    required_properties = [
-        "ready_requires_successful_probe",
-        "cancelled_probe_withdraws_startup",
-        "cancel_before_hello_waits_for_exit",
-        "late_probe_success_cannot_revive_cancelled_helper",
-        "stale_job_receipt_is_ignored",
-        "terminal_poll_never_touches_transport",
-        "shutdown_does_not_cleanup_live_process",
-        "exit_authorizes_failure_and_cleanup",
-        "cleanup_failure_retains_owner_and_error",
-        "shutdown_fences_admission",
-        "cancel_request_retains_active_slot",
-        "cancel_acknowledgement_dispatches_successor",
-        "stale_stage_timeout_has_no_effects",
-        "stopping_timeout_requests_termination",
-        "terminating_timeout_requests_kill",
-        "killing_timeout_marks_unretired",
-        "duplicate_exit_does_not_republish",
-        "repeated_shutdown_preserves_stage_deadline",
-        "first_causal_error_is_preserved",
-        "successful_probe_admits_work_with_idle_slot",
-        "cancelled_startup_exit_publishes_cancellation",
-        "startup_exit_publishes_probe_failure",
-    ],
-    requirements = PREFIX + "requirements/helper.inv",
-    runtime_source = "policy/helper.py",
-    source = POLICY_PREFIX + "helper.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_resources",
-    required_mutations = [
-        "removal_skips_cache_eviction",
-        "removal_ignores_live_users",
-    ],
-    required_properties = [
-        "undo_retained_resources_are_not_removed",
-        "undo_retention_prevents_deletion",
-        "deletion_requires_eviction_and_fresh_eligibility",
-        "only_eviction_receipt_reaches_recheck",
-        "live_users_prevent_deletion",
-        "removed_wrappers_never_delete",
-        "failed_eviction_prevents_deletion",
-        "disposal_fences_before_detach",
-        "terminal_receipts_are_inert",
-        "adoption_requires_all_observations",
-    ],
-    required_witnesses = [
-        "shared_survivor_retains_resource",
-        "unused_resource_retires_after_eviction",
-    ],
-    requirements = PREFIX + "requirements/resources.inv",
-    runtime_source = "policy/resources.py",
-    source = POLICY_PREFIX + "resources.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_gesture",
-    required_mutations = [
-        "handoff_switches_current_before_ack",
-        "native_finish_pushes_manual_undo",
-        "stale_observer_is_admitted",
-    ],
-    required_properties = [
-        "reset_keeps_identity_fence",
-        "observer_handoff_commits_only_after_ack",
-        "matching_install_commits_candidate",
-        "failed_handoff_preserves_current_observer",
-        "stale_install_receipt_has_no_effect",
-        "pending_install_is_not_requested_twice",
-        "observer_loss_does_not_reinstall_during_teardown",
-        "stale_observer_input_has_no_effect",
-        "explicit_adapter_input_remains_available",
-        "handoff_requires_the_current_gesture",
-        "new_press_during_install_keeps_its_own_handoff",
-        "matching_install_replays_latest_observation",
-        "movement_below_threshold_does_not_activate",
-        "stale_gesture_cannot_activate_or_finish",
-        "finish_observation_is_deferred_once",
-        "shared_participation_blocks_release",
-        "last_participant_authorizes_release",
-        "unactivated_refresh_requires_change",
-        "missing_target_has_no_output_permission",
-        "native_finish_never_pushes_undo",
-        "adapter_checkpoint_requires_change",
-    ],
-    required_witnesses = [
-        "observer_can_be_installed",
-        "native_gesture_permissions_are_reachable",
-    ],
-    requirements = "src/features/interaction/requirements/gesture.inv",
-    runtime_source = "features/interaction/policy/gesture.py",
-    source = PREFIX + "features/interaction/policy/gesture.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_bank_publication",
-    required_mutations = [
-        "active_bank_can_be_staged",
-        "unauthorized_bank_can_be_staged",
-        "damaged_active_bank_can_be_staged",
-        "repair_can_start_before_close_receipt",
-        "dirty_candidate_can_be_selected",
-        "selector_readback_is_ignored",
-        "failed_delivery_is_accepted",
-        "exhausted_closure_can_retry",
-        "save_packing_includes_user_images",
-    ],
-    required_properties = [
-        "staging_uses_a_valid_inactive_bank",
-        "staging_requires_authorized_admission",
-        "staging_requires_valid_active_receipt",
-        "repair_requires_successful_closed_receipt",
-        "selector_change_requires_clean_staging_receipt",
-        "delivery_requires_selector_readback",
-        "failed_staging_fails_closed_without_changing_selector",
-        "failed_selector_receipt_restores_original_bank",
-        "selector_failure_restores_original_bank_before_fail_closed",
-        "selector_restore_always_fails_closed",
-        "failed_closed_gate_retains_its_retry_effect",
-        "closure_retry_exhaustion_is_indeterminate",
-        "failed_staging_never_selects_or_delivers",
-        "failed_delivery_restores_original_selector",
-        "terminal_outcome_requires_its_receipt",
-        "save_packing_only_repairs_dirty_generated_images",
-        "save_packing_requires_clean_receipt",
-        "terminal_receipts_are_inert",
-    ],
-    required_witnesses = [
-        "inactive_bank_is_staged_then_selected",
-        "dirty_stage_fails_without_selector_change",
-        "unauthorized_begin_fails_without_staging",
-        "damaged_active_bank_is_closed_before_repair",
-        "repair_and_final_closure_have_separate_retries",
-    ],
-    requirements = "src/features/grade/requirements/bank_publication.inv",
-    runtime_source = "features/grade/policy/bank_publication.py",
-    source = PREFIX + "features/grade/policy/bank_publication.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_vectorscope",
-    required_mutations = [
-        "unmatched_receipt_is_admitted",
-        "superseded_capture_overwrites_newer_display",
-        "display_ignores_live_context",
-    ],
-    required_properties = [
-        "unmatched_or_different_source_receipt_is_inert",
-        "current_requires_exact_success",
-        "superseded_success_cannot_overwrite_newer_display",
-        "only_exact_failure_is_visible",
-        "display_current_requires_publication_and_live_source",
-    ],
-    required_witnesses = [
-        "current_display_is_reachable",
-    ],
-    requirements = "src/features/vectorscope/requirements/authority.inv",
-    runtime_source = "features/vectorscope/policy/scope.py",
-    source = PREFIX + "features/vectorscope/policy/scope.py",
-    visibility = ["PUBLIC"],
-)
-
-invariant_proof(
-    name = "proof_vectorscope_scope",
-    required_properties = [
-        "frozen_playback_analysis_is_presented_as_updating",
-        "stopping_playback_withdraws_demand_and_retains_last_display",
-        "derived_request_does_not_enqueue_capture",
-        "stale_derived_result_is_inert",
-        "matching_derived_result_publishes_current",
-        "older_analysis_result_publishes_retained",
-        "different_source_generation_result_is_inert",
-        "older_than_displayed_analysis_result_is_inert",
-        "failed_derived_result_is_visible_and_not_published",
-        "stale_start_receipt_is_inert",
-        "reset_retains_active_capture_for_cancellation",
-        "busy_scheduler_rejects_start",
-        "waiting_scope_does_not_reserve_capture_slot",
-        "current_capture_result_releases_active_slot",
-        "preempted_capture_resumes_pending_demand",
-        "retired_capture_cannot_resume_released_demand",
-        "released_capture_is_not_analyzable",
-        "replacement_source_capture_is_not_analyzable",
-        "duplicate_release_does_not_replay_cancellation",
-        "duplicate_unavailable_does_not_replay_effects",
-    ],
-    requirements = "src/features/vectorscope/requirements/scope.inv",
-    runtime_source = "features/vectorscope/policy/scope.py",
-    source = PREFIX + "features/vectorscope/policy/scope.py",
-    visibility = ["PUBLIC"],
-)
-
-POLICY_PROOFS = [
-    ":proof_bake",
-    ":proof_bank_publication",
-    ":proof_node",
-    ":proof_preparation",
-    ":proof_scheduler",
-    ":proof_helper",
-    ":proof_resources",
-    ":proof_gesture",
-    ":proof_render_preflight",
-    ":proof_vectorscope",
-    ":proof_vectorscope_scope",
+# Existing public aliases for consumers of individual sources.
+[
+    export_file(
+        name = name + suffix,
+        src = path,
+        visibility = ["PUBLIC"],
+    )
+    for name in [
+        "bake",
+        "node",
+        "preparation",
+        "render_preflight",
+        "scheduler",
+    ]
+    for suffix, path in [
+        (
+            "_source",
+            PREFIX + POLICY_REQUIREMENTS[name]["runtime_source"],
+        ),
+        (
+            "_requirements",
+            "proofs/" + name + "_proof.py",
+        ),
+    ]
 ]
 
 verification_group(

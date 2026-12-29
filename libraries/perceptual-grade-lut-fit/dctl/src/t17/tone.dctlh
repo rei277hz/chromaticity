@@ -1,0 +1,86 @@
+
+__DEVICE__ float pg_source_j(float ev, float destination, float nits) {
+    if (ev == 0.0f) return destination;
+    float r = pg_response((nits / PG_REFERENCE) * _exp2f(ev));
+    return 100.0f * _powf(3.05f * r / PG_AW, PG_GAMMA);
+}
+
+__DEVICE__ float3 pg_tone_sources(PGSettings s) {
+    float a = pg_source_j(s.sourceEV.x, PG_SHADOW_J, PG_SHADOW_NITS);
+    float b = pg_source_j(s.sourceEV.y, PG_MID_J, PG_MID_NITS);
+    float c = pg_source_j(s.sourceEV.z, PG_HIGH_J, PG_HIGH_NITS);
+    return make_float3(a, b, c);
+}
+
+__DEVICE__ int pg_tone_inputs_valid(PGSettings s) {
+    // Low Midtones and Midtones must be separated by 0.1 in raw J_A.
+    float3 sources = pg_tone_sources(s);
+    return sources.y >= sources.x + .1f;
+}
+
+// PCHIP derivative at an interior knot, weighted by the input widths.
+__DEVICE__ float pg_tone_derivative(float a, float b, float left, float right) {
+    return 3.0f*(a+b) / ((a+2.0f*b)/left + (2.0f*a+b)/right);
+}
+
+// B15-T17 maps H-K magnitude along the original signed ray.
+__DEVICE__ float pg_tone_curve(float h, float3 sources, PGSettings s, int inverse) {
+    float a = sources.x, b = sources.y, c = sources.z;
+    float src[5] = {0.0f, a, b, 100.0f, c};
+    float dst[5] = {0.0f, PG_SHADOW_J, PG_MID_J, 100.0f, PG_HIGH_J};
+    float width[4], d[4];
+    for (int k = 0; k < 4; ++k) {
+        width[k] = src[k+1]-src[k];
+        d[k] = (dst[k+1]-dst[k]) / width[k];
+    }
+    if (h >= (inverse ? PG_HIGH_J : c))
+        return inverse ? c + (h-PG_HIGH_J)/d[3] : PG_HIGH_J + (h-c)*d[3];
+    float m[5] = {d[0],
+                  pg_tone_derivative(width[0], width[1], d[0], d[1])*_exp2f(s.contrastShadow),
+                  pg_tone_derivative(width[1], width[2], d[1], d[2])*_exp2f(s.contrastMid),
+                  _sqrtf(d[2]*d[3]), d[3]};
+PG_WHITE_SLOPE
+    int i = (h >= (inverse ? PG_SHADOW_J : a)) + (h >= (inverse ? PG_MID_J : b)) + (h >= 100.0f);
+    float dx = width[i], dy = dst[i+1] - dst[i];
+    if (inverse)
+        return src[i] + dx*pg_inverse_rational((h-dst[i])/dy, d[i], m[i], m[i+1]);
+    return dst[i] + dy*pg_rational((h-src[i])/dx, d[i], m[i], m[i+1]);
+}
+
+__DEVICE__ int pg_tone_edited(PGSettings s) {
+PG_WHITE_EDIT
+    return pg_maximum(s.sourceEV) != 0.0f || s.contrastShadow != 0.0f || s.contrastMid != 0.0f;
+}
+
+__DEVICE__ float3 pg_tone(float3 q, PGSettings s, int inverse) {
+    if (!pg_tone_edited(s)) return q;
+    float h = pg_brightness(q);
+    if (h == 0.0f) return q;
+    return pg_ray(q, pg_tone_curve(h, pg_tone_sources(s), s, inverse));
+}
+
+// Below the lifted black, invert delta = c*x + d*x^2 - a*x^3 with
+// x = -J_A/PG_BLACK_ENDPOINT. The central root of the depressed cubic is increasing.
+// Computing x from delta in the last step avoids cancellation near zero.
+__DEVICE__ float pg_undo_negative(float delta, float b, float k) {
+    float a = b*(2.0f+k), d = b*(3.0f+2.0f*k), c = 1.0f-b*k;
+    float m = (3.0f+2.0f*k) / (3.0f*(2.0f+k));
+    float h = c + d*m;
+    float t = (delta - m*(c + m*(d-a*m))) / h;
+    float v = _fminf(1.0f, _fmaxf(-1.0f, 1.5f*_sqrtf(3.0f*a/h)*t));
+    float w = 2.0f * _sinf(_atan2f(v, _sqrtf((1.0f-v)*(1.0f+v))) / 3.0f);
+    float x = m + t/(1.0f-w*w/3.0f);
+    return delta/(c + x*(d-a*x));
+}
+
+__DEVICE__ float pg_black(float j, float lift, int inverse) {
+    if (lift == 0.0f || _fabs(j) >= PG_BLACK_ENDPOINT) return j;
+    float t = j / PG_BLACK_ENDPOINT, b = lift / PG_BLACK_ENDPOINT, k = 2.0f-b;
+    if (!inverse) {
+        if (t < 0.0f) return j + lift*(1.0f+t)*(1.0f+t)*(1.0f-(2.0f+k)*t);
+        return j + lift*(1.0f-t)*(1.0f-t)/(1.0f-b*t);
+    }
+    float distance = (j-lift)/PG_BLACK_ENDPOINT;
+    if (distance < 0.0f) return -PG_BLACK_ENDPOINT*pg_undo_negative(-distance, b, k);
+    return (j-lift) / ((1.0f-b)*(1.0f-b) + b*distance);
+}

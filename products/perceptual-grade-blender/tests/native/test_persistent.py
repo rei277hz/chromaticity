@@ -32,7 +32,7 @@ from color_tools.kernel.grade_parameters import (
     prepare_parameters,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
-from color_tools.kernel.settings import from_a02
+from color_tools.kernel.settings import from_pg01
 from color_tools.template_build.persistent import build_persistent
 from tools.perceptual_grade.reports.native import NativeFixture
 
@@ -57,9 +57,8 @@ def active_settings():
         appearance=AppearanceSettings(
             saturation_contrast=1.15,
             saturation_stops=.15,
-            sqrt_chroma_compression_strength=.75,
-            saturation_knee=.55,
-            compression_slope=.4,
+            shadow_saturation=.75,
+            highlight_saturation=-.4,
         ),
     )
 
@@ -80,10 +79,10 @@ def read_pixels(image):
 
 class PersistentTests(unittest.TestCase):
     def test_native_pixels_against_lut_fit_with_and_without_output(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "a02-fixtures.json").read_text())
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg01-fixtures.json").read_text())
         cases = {case["name"]: case for case in report["cases"]}
         source = cases["mixed"]
-        settings, _ = from_a02(source["controls"])
+        settings, _ = from_pg01(source["controls"])
         grade = prepare(settings)
         # Blender clamps tiny render dimensions. Fill an 8 × 8 tile so
         # each camera ray addresses exactly one source texel.
@@ -100,7 +99,7 @@ class PersistentTests(unittest.TestCase):
                 for name in ("mixed", "output_ap1"):
                     with self.subTest(context=context, case=name):
                         case = cases[name]
-                        current, output = from_a02(case["controls"], limit_to_gamut=case["gamut"] is not None)
+                        current, output = from_pg01(case["controls"])
                         self.assertEqual(current, settings)
                         self.assertEqual(case["xyz"], source["xyz"])
                         for field, socket in OUTPUT_INPUTS.items():
@@ -131,14 +130,17 @@ class PersistentTests(unittest.TestCase):
             tree_pointer = built.tree.as_pointer()
             node_pointers = tuple(node.as_pointer() for node in built.tree.nodes)
             image_pointers = tuple(image.as_pointer() for image in built.images)
-            self.assertEqual(set(built.images), set(built.parameter_images))
+            self.assertEqual(tuple(built.images[:-1]), tuple(built.parameter_images))
+            self.assertEqual(built.images[-1].get("perceptual_grade_nodes_field_role"), "capacity")
+            capacity = read_pixels(built.images[-1])
             reset_render = fixture.render()
 
             settings = active_settings()
             prepared = prepare_update(settings, built.prepared)
             receipt = built.apply(prepared, expected_revision=0)
             active_render = fixture.render()
-            expected = output_rgb(prepared.forward_rgb(fixture.values))
+            expected = output_rgb(prepared.forward_rgb(fixture.values), space=prepared.space)
+            np.testing.assert_array_equal(read_pixels(built.images[-1]), capacity)
             self.assertTrue(np.isfinite(active_render["rgb"][0]).all(),
                             "a black pixel with active Toning targets must stay finite")
             np.testing.assert_allclose(active_render["rgb"], expected[:, :3],

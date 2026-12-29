@@ -13,6 +13,9 @@ import zipfile
 import numpy as np
 
 
+SPACE = "Linear Rec.709"
+
+
 class PixelBuffer:
     def __init__(self, values, shape):
         self.values = np.asarray(values, dtype=np.float32).reshape(shape)
@@ -58,14 +61,21 @@ class Image(dict):
     __hash__ = object.__hash__
 
 
+class Nodes(dict):
+    """Blender collections support lookup by name and iterate over nodes."""
+
+    def __iter__(self):
+        return iter(self.values())
+
+
 class Tree(dict):
-    def __init__(self, tree_type, owner, banks, active=0, generation=1,
+    def __init__(self, templates, tree_type, owner, banks, active=0, generation=1,
                  roles=(), bank_images=None):
         super().__init__()
         self.bl_idname = tree_type
         self["_perceptual_grade_parameter_owner"] = owner
         self["_perceptual_grade_parameter_owner_node_uuid"] = None
-        self["_perceptual_grade_working_space"] = "linear"
+        self[templates.KERNEL_WORKING_SPACE] = SPACE
         self["_perceptual_grade_complete"] = True
         self["_perceptual_grade_parameter_bank_0"] = banks[0]
         self["_perceptual_grade_parameter_bank_1"] = banks[1]
@@ -83,7 +93,15 @@ class Tree(dict):
             1: SimpleNamespace(default_value=0.0, is_linked=False),
             "Switch": SimpleNamespace(default_value=bool(active)),
         }
-        self.nodes = [selector]
+        self.nodes = Nodes(selector=selector)
+        # The immutable Output image is separate from both editable banks.
+        self.capacity = CapacityImage({templates.CAPACITY_SPACE: SPACE})
+        self.capacity.size = templates.capacity_pixels(SPACE).shape[1::-1]
+        record = templates.TemplateStore().record(templates.TemplateVariant("grade", tree_type))
+        for name in record.slots[templates.SLOT_CAPACITY]:
+            reader = Node()
+            reader.image = self.capacity
+            self.nodes[name] = reader
         for bank, _primary in enumerate(banks):
             images = bank_images[bank]
             for role in roles:
@@ -93,7 +111,18 @@ class Tree(dict):
                     "_perceptual_grade_parameter_reader_role": role,
                 })
                 reader.image = images[role]
-                self.nodes.append(reader)
+                self.nodes[bank, role] = reader
+
+
+class CapacityImage(dict):
+    library = None
+    packed_file = object()
+    is_dirty = False
+    is_float = True
+    channels = 4
+    colorspace_settings = SimpleNamespace(name="Non-Color")
+    alpha_mode = "CHANNEL_PACKED"
+    use_half_precision = False
 
 
 class Node(dict):
@@ -115,6 +144,9 @@ class BankedResourceTests(unittest.TestCase):
         )
         cls.grade = importlib.import_module(
             "grade_banked_resources_test.kernel.grade_bindings"
+        )
+        cls.templates = importlib.import_module(
+            "grade_banked_resources_test.kernel.node_templates"
         )
         cls.schema = importlib.import_module(
             "grade_banked_resources_test.kernel.grade_parameters"
@@ -145,10 +177,10 @@ class BankedResourceTests(unittest.TestCase):
         self.banks = (self.first, self.second)
         self.bank_images = (self.first_images, self.second_images)
         self.alternate, self.alternate_images = self._make_bank(31, 2.)
-        self.shader = Tree("ShaderNodeTree", self.owner, self.banks,
+        self.shader = Tree(self.templates, "ShaderNodeTree", self.owner, self.banks,
                            roles=self.parameter_roles,
                            bank_images=self.bank_images)
-        self.compositor = Tree("CompositorNodeTree", self.owner, self.banks,
+        self.compositor = Tree(self.templates, "CompositorNodeTree", self.owner, self.banks,
                                roles=self.parameter_roles,
                                bank_images=self.bank_images)
 
@@ -181,7 +213,7 @@ class BankedResourceTests(unittest.TestCase):
         return primary, images
 
     def test_load_adopts_same_banks_selector_and_generation_for_both_tree_types(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.assertEqual(resource.banks, self.banks)
         self.assertEqual(resource.images, tuple(
             image for bank in self.bank_images for image in bank.values()))
@@ -216,13 +248,13 @@ class BankedResourceTests(unittest.TestCase):
 
     def test_cold_adoption_validates_only_matching_owner_graphs_once(self):
         foreign, _foreign_images = self._make_bank(101, 3.)
-        foreign_tree = Tree("ShaderNodeTree", SimpleNamespace(as_pointer=lambda: 90),
+        foreign_tree = Tree(self.templates, "ShaderNodeTree", SimpleNamespace(as_pointer=lambda: 90),
                             (foreign, self.second), roles=self.parameter_roles,
                             bank_images=(self._make_bank(111, 3.)[1], self.second_images))
         self.cache.bpy.data.node_groups.append(foreign_tree)
         with patch.object(self.module, "parameter_bank_pair_images",
                           wraps=self.schema.parameter_bank_pair_images) as validate:
-            resource = self.cache.resource(self.node, "linear")
+            resource = self.cache.resource(self.node, SPACE)
         self.assertEqual(resource.banks, self.banks)
         self.assertEqual(validate.call_count, 2)
 
@@ -230,7 +262,7 @@ class BankedResourceTests(unittest.TestCase):
         role = self.parameter_roles[-1]
         self.first_images[role].is_dirty = True
         self.second_images[role].packed_file = None
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.assertEqual(resource.banks, self.banks)
         self.assertEqual(set(resource.trees), {"ShaderNodeTree", "CompositorNodeTree"})
 
@@ -242,10 +274,49 @@ class BankedResourceTests(unittest.TestCase):
                 role = reader.get(self.grade.PARAMETER_READER_ROLE)
                 reader.image = self.alternate_images[role]
         with self.assertRaisesRegex(RuntimeError, "disagree"):
-            self.cache.resource(self.node, "linear")
+            self.cache.resource(self.node, SPACE)
+
+    def test_cold_adoption_requires_equal_generations(self):
+        self.compositor[self.grade.PARAMETER_GENERATION] += 1
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, SPACE)
+        self.assertFalse(self.cache._resources)
+
+    def test_cold_adoption_requires_equal_native_selectors(self):
+        self.cache.bpy.data.node_groups[1] = Tree(
+            self.templates, "CompositorNodeTree", self.owner, self.banks, active=1,
+            roles=self.parameter_roles, bank_images=self.bank_images,
+        )
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, SPACE)
+
+    def test_warm_adoption_rechecks_selection_and_ownership_without_graph_scan(self):
+        self.cache.resource(self.node, SPACE)
+        with patch.object(self.module, "parameter_bank_pair_images",
+                          side_effect=AssertionError("unexpected graph scan")):
+            self.assertTrue(self.cache.accepts_kernel(self.node, self.shader, SPACE))
+            for key, value in (
+                (self.grade.PARAMETER_GENERATION, 5),
+                (self.grade.PARAMETER_ACTIVE_BANK, 1),
+                (self.grade.PARAMETER_BANK_BINDINGS[1], self.alternate),
+                (self.module.OWNER, None),
+                (self.module.OWNER_NODE, "foreign"),
+                ("_perceptual_grade_working_space", "other"),
+                ("_perceptual_grade_complete", False),
+            ):
+                with self.subTest(key=key), patch.dict(self.shader, {key: value}):
+                    self.assertFalse(self.cache.accepts_kernel(self.node, self.shader, SPACE))
+
+    def test_coordinated_generation_drift_cannot_replace_cached_receipt(self):
+        resource = self.cache.resource(self.node, SPACE)
+        for tree in (self.shader, self.compositor):
+            tree[self.grade.PARAMETER_GENERATION] = 2
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.cache.resource(self.node, SPACE)
+        self.assertEqual(resource.generation, 1)
 
     def test_fixed_bank_identity_and_generation_advance_only_after_selector_receipt(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         next_generation = self.cache.next_generation(resource)
         self.assertEqual(next_generation, 2)
         self.cache.publish(resource, 1, next_generation)
@@ -258,30 +329,37 @@ class BankedResourceTests(unittest.TestCase):
             )
 
     def test_restore_reverts_selector_receipt_without_replacing_images(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.cache.publish(resource, 1, self.cache.next_generation(resource))
         self.cache.restore(resource, 0, 1)
         self.assertEqual(resource.banks, self.banks)
         self.assertIs(resource.image, self.first)
         self.assertEqual(resource.generation, 1)
 
+    def test_capacity_from_another_space_blocks_adoption_of_that_kernel(self):
+        self.shader.capacity[self.templates.CAPACITY_SPACE] = "ACEScg"
+        resource = self.cache.resource(self.node, SPACE)
+        self.assertEqual(resource.trees, {"CompositorNodeTree": self.compositor})
+        self.assertEqual(resource.banks, self.banks)
+        self.assertFalse(self.cache.accepts_kernel(self.node, self.shader, SPACE))
+
     def test_missing_bank_image_is_not_adopted(self):
         for tree in (self.shader, self.compositor):
             del tree[self.grade.PARAMETER_BANK_BINDINGS[0]]
-        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+        self.assertIsNone(self.cache.resource(self.node, SPACE).banks)
 
     def test_reader_pointing_to_the_wrong_bank_is_not_adopted(self):
         for tree in (self.shader, self.compositor):
             reader = next(item for item in tree.nodes
                           if item.get(self.grade.PARAMETER_READER_BANK) == 0)
             reader.image = self.second
-        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+        self.assertIsNone(self.cache.resource(self.node, SPACE).banks)
 
     def test_mixed_generation_bundle_receipt_is_not_adopted(self):
         role_image = self.first_images[self.parameter_roles[-1]]
         role_image[self.schema.PARAMETER_BUNDLE_SIGNATURE] = "0" * 64
         self.assertFalse(self.schema.parameter_bundle_receipt_matches(self.first))
-        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+        self.assertIsNone(self.cache.resource(self.node, SPACE).banks)
 
     def test_bank_pair_rejects_the_same_parameter_image(self):
         banks = (self.first, self.first)
@@ -294,10 +372,10 @@ class BankedResourceTests(unittest.TestCase):
             for reader in tree.nodes:
                 if reader.get(self.grade.PARAMETER_READER_BANK) == 1:
                     reader.image = self.first
-        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+        self.assertIsNone(self.cache.resource(self.node, SPACE).banks)
 
     def test_retirement_retries_preserve_role_identities_after_primary_removal(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         resource.trees.clear()
         self.quiescent = True
         delayed = self.first_images[self.parameter_roles[-1]]
@@ -316,7 +394,7 @@ class BankedResourceTests(unittest.TestCase):
         self.assertIsNone(resource.banks)
 
     def test_banks_stay_protected_while_any_tracked_kernel_exists(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.assertTrue(all(self.cache.protected(image)
                             for bank in self.bank_images for image in bank.values()))
         self.quiescent = True
@@ -325,7 +403,7 @@ class BankedResourceTests(unittest.TestCase):
         self.assertEqual(removed, [])
 
     def test_orphan_banks_retire_only_when_quiescent_and_without_users(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         resource.trees.clear()
         for image in resource.images:
             image.users = 1
@@ -352,7 +430,7 @@ class BankedResourceTests(unittest.TestCase):
                              for bank in self.bank_images for image in bank.values()))
 
     def test_reclaim_accepts_removed_native_wrappers(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         resource.trees.clear()
         self.quiescent = True
         for image in resource.images:
@@ -365,16 +443,16 @@ class BankedResourceTests(unittest.TestCase):
         self.assertIsNone(resource.banks)
 
     def test_external_primary_removal_does_not_poison_other_image_retirement(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.first.live = False
         self.first.raise_when_removed = True
         self.assertEqual(resource.images, (self.first, *self.second_images.values()))
         self.assertTrue(self.cache.protected(self.second))
         self.assertFalse(self.cache.protected(self.alternate))
-        self.assertIsNone(self.cache.resource(self.node, "linear").banks)
+        self.assertIsNone(self.cache.resource(self.node, SPACE).banks)
 
     def test_clear_requires_quiescence_and_generation_serial_survives_reset(self):
-        resource = self.cache.resource(self.node, "linear")
+        resource = self.cache.resource(self.node, SPACE)
         self.assertEqual(self.cache.next_generation(resource), 2)
         with self.assertRaises(self.module.PublicationDeferred):
             self.cache.clear()
@@ -384,12 +462,12 @@ class BankedResourceTests(unittest.TestCase):
         self.assertEqual(self.cache.next_generation(replacement), 3)
 
     def test_load_fences_resources_and_pins_all_roles_across_repeated_restores(self):
-        original = self.cache.resource(self.node, "linear")
+        original = self.cache.resource(self.node, SPACE)
         self.cache.pending[object()] = object()
         self.cache.invalidate()
         self.assertFalse(self.cache.pending)
         self.assertTrue(all(self.cache.protected(image) for image in original.images))
-        restored = self.cache.resource(self.node, "linear")
+        restored = self.cache.resource(self.node, SPACE)
         self.assertIsNot(original, restored)
         self.assertEqual(original.images, restored.images)
         self.cache.invalidate()
@@ -397,7 +475,7 @@ class BankedResourceTests(unittest.TestCase):
         # An exclusive preflight may retire ordinary banks, but shared image
         # identities from the old lifecycle stay pinned until actual quiescence.
         self.cache.gate.retirement_allowed = lambda: True
-        current = self.cache.resource(self.node, "linear")
+        current = self.cache.resource(self.node, SPACE)
         current.trees.clear()
         removed = []
         self.assertEqual(self.cache.reclaim(current, removed.append), ())
@@ -406,7 +484,7 @@ class BankedResourceTests(unittest.TestCase):
             self.cache.release_lifecycle_images()
         self.quiescent = True
         self.cache.release_lifecycle_images()
-        self.assertIs(current, self.cache.resource(self.node, "linear"))
+        self.assertIs(current, self.cache.resource(self.node, SPACE))
         self.assertTrue(all(self.cache.protected(image) for image in current.images))
 
 

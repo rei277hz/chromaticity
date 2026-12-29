@@ -1,84 +1,118 @@
 import PGDependencies
+
 namespace PerceptualGrade
 noncomputable section
 
--- Channel and reach are normalized by the positive peak. w = 1-threshold.
-def mapped (x w r : ℝ) :=
-  if r = 0 ∨ w = 0 then max x 0 else
-  if w ≤ x then x else if x ≤ -r then 0 else
-  max x 0 + (w*r/(2*(w+r))) * (if x < 0 then 1+x/r else 1-x/w)^2
+-- A forward-only bound on the fixed half-power shoulder. It bounds the
+-- retained excess against the calibrated capacity, not an exact RGB cone.
+def retained (e w : ℝ) :=
+  min e w / (1 + Real.sqrt (min e w / max e w))^2
 
-theorem output_bounds {x w r : ℝ} (hx : x ≤ 1) (hw : w ∈ Set.Icc (0:ℝ) 1)
-    (hr : 0 ≤ r) : mapped x w r ∈ Set.Icc (0:ℝ) 1 := by
-  unfold mapped
-  by_cases h : r = 0 ∨ w = 0
-  · rw [ite_eq_left h]
-    exact ⟨le_max_right _ _, max_le hx zero_le_one⟩
-  rw [ite_eq_right h]
-  have wp := lt_of_le_of_ne hw.1 (Ne.symm (fun e => h (Or.inr e)))
-  have rp := lt_of_le_of_ne hr (Ne.symm (fun e => h (Or.inl e)))
-  by_cases a : w ≤ x
-  · rw [ite_eq_left a]
-    exact ⟨hw.1.trans a, hx⟩
-  rw [ite_eq_right a]
-  by_cases b : x ≤ -r
-  · rw [ite_eq_left b]
-    exact ⟨le_rfl, zero_le_one⟩
-  rw [ite_eq_right b]
-  have join : w*r/(2*(w+r)) ≤ w := by
-    apply (div_le_iff₀ (by positivity)).mpr
-    nlinarith [mul_pos wp rp]
+theorem retained_bounds {e w : ℝ} (he : 0 ≤ e) (hw : 0 ≤ w) :
+    0 ≤ retained e w ∧ retained e w ≤ min e w := by
+  have h := le_min he hw
+  unfold retained
   constructor
-  · exact add_nonneg (le_max_right _ _) (by positivity)
-  apply le_trans _ hw.2
-  by_cases n : x < 0
-  · rw [ite_eq_left n, max_eq_right n.le, zero_add]
-    have u : -1 ≤ x/r := (le_div_iff₀ rp).mpr (by linarith)
-    have v : x/r ≤ 0 := div_nonpos_of_nonpos_of_nonneg n.le hr
-    exact le_trans (mul_le_of_le_one_right (by positivity) (by nlinarith)) join
-  rw [ite_eq_right n, max_eq_left (le_of_not_gt n)]
-  have u : 0 ≤ x/w := div_nonneg (le_of_not_gt n) wp.le
-  have v : x/w ≤ 1 := (div_le_iff₀ wp).mpr (by linarith)
-  have bound := mul_le_mul join (show (1-x/w)^2 ≤ 1-x/w by nlinarith)
-    (sq_nonneg _) hw.1
-  rw [mul_sub, mul_div_cancel₀ _ wp.ne'] at bound
-  linarith
+  · exact div_nonneg h (sq_nonneg _)
+  · apply div_le_self h
+    nlinarith [Real.sqrt_nonneg (min e w / max e w)]
 
-theorem output_peak {w r : ℝ} (hw : w ≤ 1) : mapped 1 w r = 1 := by
-  simp [mapped, hw]
+def shoulder (c start capacity : ℝ) :=
+  start + retained (c - start) (capacity - start)
 
-theorem output_loses_negatives {x : ℝ} (h : x < 0) (w : ℝ) :
-    mapped x w 0 = mapped 0 w 0 := by simp [mapped, max_eq_right h.le]
+theorem shoulder_bounds {c start capacity : ℝ} (hs : 0 ≤ start)
+    (hc : start ≤ c) (hb : start ≤ capacity) :
+    0 ≤ shoulder c start capacity ∧ shoulder c start capacity ≤ min c capacity := by
+  have h := retained_bounds (sub_nonneg.mpr hc) (sub_nonneg.mpr hb)
+  unfold shoulder
+  exact ⟨add_nonneg hs h.1, le_min (by linarith [(le_min_iff.mp h.2).1])
+    (by linarith [(le_min_iff.mp h.2).2])⟩
 
--- The native vector kernel evaluates only the selected half-width.
--- As in Blender, division by zero in this expression returns zero.
-def mappedLane (x w r : ℝ) :=
-  let side := if 0 < x then w else r
-  let t := 1 - min |x| side / side
-  max x 0 + (w*r/(2*(w+r))) * t^2
+theorem strength_bounds {c target s : ℝ} (hs : s ∈ Set.Icc 0 1) (hc : target ≤ c) :
+    target ≤ (1-s)*c+s*target ∧ (1-s)*c+s*target ≤ c := by
+  constructor
+  · linarith [mul_nonneg (sub_nonneg.mpr hs.2) (sub_nonneg.mpr hc)]
+  · linarith [mul_nonneg hs.1 (sub_nonneg.mpr hc)]
 
-theorem output_lane_matches {x w r : ℝ} (hw : 0 ≤ w) (hr : 0 ≤ r) :
-    mappedLane x w r = mapped x w r := by
-  by_cases hard : r = 0 ∨ w = 0
-  · rcases hard with h|h <;> simp [mappedLane, mapped, h]
-  have wp : 0 < w := lt_of_le_of_ne hw (Ne.symm (fun e => hard (Or.inr e)))
-  have rp : 0 < r := lt_of_le_of_ne hr (Ne.symm (fun e => hard (Or.inl e)))
-  rw [mapped, ite_eq_right hard]
-  by_cases hi : w ≤ x
-  · have hx := lt_of_lt_of_le wp hi
-    simp [mappedLane, hi, hx, abs_of_pos hx, wp.ne', max_eq_left hx.le]
-  rw [ite_eq_right hi]
-  by_cases lo : x ≤ -r
-  · have hx : x < 0 := by linarith
-    have ha : r ≤ -x := by linarith
-    simp [mappedLane, lo, not_lt.mpr hx.le, abs_of_neg hx, min_eq_right ha,
-      rp.ne', max_eq_right hx.le]
-  rw [ite_eq_right lo]
-  rcases lt_trichotomy x 0 with hx|hx|hx
-  · have ha : -x ≤ r := by linarith
-    simp [mappedLane, hx, not_lt.mpr hx.le, abs_of_neg hx, min_eq_left ha, neg_div]
-  · simp [mappedLane, hx, min_eq_left hr]
-  · simp [mappedLane, hx, not_lt.mpr hx.le, abs_of_pos hx, min_eq_left (le_of_not_ge hi)]
+-- b and moved are the two capacity lookups, at the incoming and outgoing
+-- lightness. Their ratio can vary with hue, Density and Strength.
+def relativeTarget (c start b : ℝ) :=
+  if c ≤ start then c else shoulder c start b
+
+def relativeBlend (c start b s : ℝ) :=
+  (1-s)*c + s*relativeTarget c start b
+
+def relativeChroma (c start b moved s : ℝ) :=
+  if b = 0 then (1-s)*c else relativeBlend c start b s / b * moved
+
+theorem relative_target_bounds {c start b : ℝ} (hc : 0 ≤ c) (hk : start ∈ Set.Icc 0 b) :
+    0 ≤ relativeTarget c start b ∧ relativeTarget c start b ≤ min c b := by
+  by_cases h : c ≤ start
+  · rw [relativeTarget, ite_eq_left h]
+    exact ⟨hc, le_min le_rfl (h.trans hk.2)⟩
+  · rw [relativeTarget, ite_eq_right h]
+    exact shoulder_bounds hk.1 (lt_of_not_ge h).le hk.2
+
+theorem relative_ratio {c start b moved s : ℝ} (hb : 0 < b) (hm : 0 < moved) :
+    relativeChroma c start b moved s / moved = relativeBlend c start b s / b := by
+  apply (div_eq_iff hm.ne').mpr
+  rw [relativeChroma, ite_eq_right hb.ne']
+
+theorem relative_contraction {c start b moved s : ℝ} (hc : 0 ≤ c) (hk : start ∈ Set.Icc 0 b)
+    (hb : 0 < b) (hm : 0 < moved) (hs : s ∈ Set.Icc 0 1) :
+    relativeChroma c start b moved s / moved ∈ Set.Icc 0 (c/b) := by
+  have h := relative_target_bounds hc hk
+  have r := strength_bounds hs (le_min_iff.mp h.2).1
+  rw [relative_ratio hb hm]
+  exact ⟨div_nonneg (h.1.trans r.1) hb.le, div_le_div_of_nonneg_right r.2 hb.le⟩
+
+-- The two strengths may produce different lightnesses. Normalizing each
+-- by its own capacity makes the response nonincreasing across the slider.
+theorem relative_strength {c start b m₁ m₂ s₁ s₂ : ℝ} (hc : 0 ≤ c) (hk : start ∈ Set.Icc 0 b)
+    (hb : 0 < b) (h₁ : 0 < m₁) (h₂ : 0 < m₂) (hs : s₁ ≤ s₂) :
+    relativeChroma c start b m₂ s₂ / m₂ ≤ relativeChroma c start b m₁ s₁ / m₁ := by
+  rw [relative_ratio hb h₂, relative_ratio hb h₁]
+  apply div_le_div_of_nonneg_right _ hb.le
+  have h := (le_min_iff.mp (relative_target_bounds hc hk).2).1
+  unfold relativeBlend
+  linarith [mul_nonneg (sub_nonneg.mpr hs) (sub_nonneg.mpr h)]
+
+theorem relative_full_bound {c start b moved : ℝ} (hc : 0 ≤ c) (hk : start ∈ Set.Icc 0 b)
+    (hm : 0 ≤ moved) : relativeChroma c start b moved 1 ∈ Set.Icc 0 moved := by
+  rcases (hk.1.trans hk.2).eq_or_lt with hz | hb
+  · rw [relativeChroma, ite_eq_left hz.symm, sub_self, zero_mul]
+    exact ⟨le_rfl, hm⟩
+  have h := relative_target_bounds hc hk
+  have bound : relativeTarget c start b / b ≤ 1 :=
+    (div_le_iff₀ hb).mpr (by simpa using (le_min_iff.mp h.2).2)
+  rw [relativeChroma, ite_eq_right hb.ne', relativeBlend, sub_self, zero_mul, zero_add, one_mul]
+  exact ⟨mul_nonneg (div_nonneg h.1 hb.le) hm, by simpa using mul_le_mul_of_nonneg_right bound hm⟩
+
+-- The cancellation-resistant displacement in the kernel is exactly the
+-- difference of two compact chroma coordinates.
+def relativeDelta (c b u : ℝ) := -((c-u)/(c+b)) * (b/(u+b))
+
+theorem relative_delta_formula {c b u : ℝ} (hc : 0 ≤ c) (hb : 0 < b) (hu : 0 ≤ u) :
+    relativeDelta c b u = u/(u+b) - c/(c+b) := by
+  unfold relativeDelta
+  field_simp
+  ring
+
+theorem relative_density {c b u d₁ d₂ : ℝ} (hb : 0 ≤ b) (hu : u ∈ Set.Icc 0 c) (hd : d₁ ≤ d₂) :
+    0 < (2:ℝ)^(4*d₂*relativeDelta c b u) ∧
+    (2:ℝ)^(4*d₂*relativeDelta c b u) ≤ (2:ℝ)^(4*d₁*relativeDelta c b u) := by
+  have h : relativeDelta c b u ≤ 0 := mul_nonpos_of_nonpos_of_nonneg
+    (neg_nonpos.mpr (div_nonneg (sub_nonneg.mpr hu.2) (add_nonneg (hu.1.trans hu.2) hb)))
+    (div_nonneg hb (add_nonneg hu.1 hb))
+  refine ⟨Real.rpow_pos_of_pos (by norm_num) _, ?_⟩
+  apply Real.rpow_le_rpow_of_exponent_le (by norm_num : (1:ℝ) ≤ 2)
+  exact mul_le_mul_of_nonpos_right (mul_le_mul_of_nonneg_left hd (by norm_num)) h
+
+def clip (x : ℝ) := max x 0
+
+theorem clip_idempotent (x : ℝ) : clip (clip x) = clip x := by simp [clip]
+
+theorem clip_nonnegative (x : ℝ) : 0 ≤ clip x := le_max_right _ _
 
 end
 end PerceptualGrade

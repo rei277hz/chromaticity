@@ -1,5 +1,8 @@
 # Picker Saturation Radius Checklist
 
+This checklist records the original radius-fitting work. The [core README](README.md)
+describes the current coordinates and conformance checks.
+
 - [x] Record the future-proof mapping, D65 center, workload weights, and fit
       objective in this component's documents.
 - [x] Mark the Buck2 radius fitter as current and the legacy Rust fixture as

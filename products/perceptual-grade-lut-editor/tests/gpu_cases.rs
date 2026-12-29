@@ -3,7 +3,7 @@
 #[path = "../src/model.rs"]
 mod model;
 
-include!("../src/a02_cases.rs");
+include!("../src/editor_grade_cases.rs");
 
 fn main() {
     let mut records = Vec::new();

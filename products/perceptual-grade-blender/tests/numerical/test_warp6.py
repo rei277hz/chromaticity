@@ -98,5 +98,8 @@ class Warp6Tests(unittest.TestCase):
                 self.assertTrue(low <= result.field(name)[2] <= high)
             with self.assertRaises(ValueError):
                 replace(base, **{name: (np.nan,) * 6})
-        with self.assertRaises(ValueError):
-            Warp6Settings(neutral_protection=.04)
+        for protection in (.008, 1.5):
+            self.assertTrue(certificate(Warp6Settings(neutral_protection=protection)))
+        for protection in (.007, 1.51):
+            with self.assertRaises(ValueError):
+                Warp6Settings(neutral_protection=protection)

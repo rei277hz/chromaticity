@@ -1,4 +1,4 @@
-import PerceptualGrade.Stages
+import PerceptualGrade.Regional
 import PerceptualGrade.Spline
 
 namespace PerceptualGrade
@@ -53,17 +53,14 @@ structure Grade where
   warp : ℝ → ℝ
   density : ℝ → ℝ
   tone : ℝ → ℝ
-  response : ℝ → ℝ
-  amount : ℝ
+  region : ℝ → ℝ
+  weight : ℝ → ℝ
   lift : ℝ
   fade : ℝ
   tint : ℝ → ℝ × ℝ
   contrast : ℝ
   saturation : ℝ
   pivot : ℝ
-  join : ℝ → ℝ
-  strength : ℝ
-  slope : ℝ
   ev : ℝ → ℝ
   protection : ℝ
 
@@ -80,15 +77,17 @@ structure ValidGrade (g : Grade) : Prop where
   lift : g.lift ∈ Set.Ico 0 1
   contrast : 0 < g.contrast
   saturation : 0 < g.saturation
-  strength : 0 ≤ g.strength
+  region : ∀ t, |g.region t| ≤ 2
+  weight : ∀ t, g.weight t ∈ Set.Icc 0 1
 
 def openStages (g : Grade) : List Stage :=
   [matStage g.enter, exact (chartEnter g.fl g.aw g.gamma), polar g.sourceHue,
    rayStage g.revolution g.warp id (fun h _ => g.density h),
-   rayStage Set.univ id g.tone (fun _ h => follow g.amount (g.response h)),
+   rayStage Set.univ id g.tone (fun _ _ => 1),
+   regionalStage g.region g.weight,
    back (polar g.warpedHue), liftStage g.lift g.fade, toningStage g.aw g.tint,
    polar g.finalHue, satStage g.contrast g.saturation g.pivot,
-   exact (compressPixel g.join g.strength g.slope), exact (latePixel g.ev g.protection),
+   exact (latePixel g.ev g.protection),
    back (polar g.finalHue), exact (chartLeave g.fl g.aw g.gamma), matStage g.leave]
 
 theorem ray_exact {domain : Set ℝ} {angle magnitude : ℝ → ℝ} {gain : ℝ → ℝ → ℝ}
@@ -103,10 +102,11 @@ theorem grade_stages_exact {g : Grade} (h : ValidGrade g) :
     forall_const, and_true]
   exact ⟨matrix_exact h.enter, exact_of_left (chart_left_inverse h.fl h.aw h.gamma),
     polar_exact _, ray_exact h.warp.strict (strictMono_id.strictMonoOn _) (fun hue _ => h.density hue),
-    ray_exact (strictMono_id.strictMonoOn _) h.tone.strict (fun _ _ => by unfold follow; positivity),
+    ray_exact (strictMono_id.strictMonoOn _) h.tone.strict (fun _ _ => zero_lt_one),
+    regional_exact g.region g.weight,
     back_exact (polar_exact _), black_exact h.fade h.lift.1 h.lift.2, toning_exact h.aw _,
     polar_exact _, saturation_exact h.contrast h.saturation _,
-    compression_exact _ h.strength _, exposure_exact _ _, back_exact (polar_exact _),
+    exposure_exact _ _, back_exact (polar_exact _),
     exact_of_left (chart_right_inverse h.fl h.aw h.gamma), matrix_exact h.leave⟩
 
 theorem chain_round_trip {ss : List Stage} (good : ∀ s ∈ ss, reversible s) (x y : Pixel) :

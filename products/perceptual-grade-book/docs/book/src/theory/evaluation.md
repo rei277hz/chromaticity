@@ -1,6 +1,6 @@
 # Evaluation and interpolation
 
-The A02_1000 evaluator in `libraries/perceptual-grade-lut-fit` is the numerical
+The PG 0.1 evaluator in `libraries/perceptual-grade-lut-fit` is the numerical
 reference for both Blender and Resolve. Its `evaluate_xyz`, `evaluate_ap1` and
 `evaluate_rgb` functions use physical controls and return the same linear
 encoding as their input.
@@ -8,25 +8,18 @@ encoding as their input.
 ## From appearance to RGB
 
 Linear comes first. The model opens the signed chart and applies Hue and
-Density, Tone, Black Level, Toning, Saturation, Compression and Warp Exposure.
-After closing and decoding, an optional Output measures each channel's
-deficit relative to the largest channel. Use `gamut="ap1"`, `"rec2020"`
-or `"rec709"` for a forward limiter. Omit it to preserve signed colors.
-Blender uses the scene working space. At Shared Limit 1 the limiter clips
-negatives. Raising Shared Limit lifts weak channels before zero.
-
+Density, Tone, Regional Saturation, Black Level, Toning, Saturation and
+Warp Exposure. Optional [Output](hk-guard.md) uses the destination gamut.
 The [Resolve DCTL](../development/architecture.md#resolve-dctl-product)
-accepts and returns signed, scene-linear XYZ D65 in its default Open Forward
-mode. A02 opens the chart once, applies its nonlinear operations, then
-closes and decodes the result. The limited forward modes add a quadratic
-RGB shoulder in AP1, Rec.2020 or Rec.709 before returning XYZ D65.
+accepts and returns scene-linear XYZ D65. Open Forward and Open Inverse
+skip Output. Forward gamut modes support AP1, Rec.2020 and Rec.709.
 
 Blender Stack entries pass open-range ACEScg RGB to the next entry. Blender
 samples that sequence on a fixed ACEScg grid using CPU or GPU, then applies
 the Stack's Output settings once in the scene working space. The float64
 `evaluate_stack` function composes open grades with a direction per entry.
 An inverse stack reverses the order and flips every direction. A final
-limiter is available only in the forward direction.
+Output is available only in the forward direction.
 
 ## Approximate the complete function
 

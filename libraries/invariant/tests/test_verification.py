@@ -1,5 +1,4 @@
 import copy
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +8,7 @@ import z3
 
 from invariant.verification.checker import Checker, verify, verify_receipt
 from invariant.verification.model import Source, Type, VerificationError
+from invariant.verification.specification import parse_spec
 from invariant.verification.symbolic import Interpreter, Sequence, OPTIONALS, TEXT, equal, integer, boolean, modulo
 
 
@@ -47,18 +47,47 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
 '''
 
 
-REQUIREMENTS = {
-    "version": 1,
-    "state": "State", "event": "Event", "initializers": ["initial"], "step": "step",
-    "invariants": {"retry_bound": "0 <= state.retries <= 1"},
-    "contracts": {"remaining": {"requires": ["0 <= n <= 1"], "ensures": ["0 <= result <= 1"]}},
-    "properties": [
-        {"name": "consume_retry", "variables": {"state": "State"}, "assume": ["state.retries == 0", "state.active"], "lets": {"next": "step(state, Event('crash'))"}, "assert": "next[0].retries == 1 and next[1].launch"},
-        {"name": "two_crashes_stop", "lets": {"started": "step(initial(), Event('start'))[0]", "retried": "step(started, Event('crash'))[0]", "stopped": "step(retried, Event('crash'))"}, "assert": "not stopped[0].active and not stopped[1].launch"},
-    ],
-    "witnesses": [{"name": "retry_possible", "variables": {"state": "State"}, "assume": ["state.retries == 0"], "assert": "state.active and step(state, Event('crash'))[1].launch"}],
-    "mutations": [{"name": "skip_retry", "function": "step", "target": "state.retries + 1", "replacement": "state.retries", "detects": ["property.consume_retry"]}],
-}
+PROOF = '''from invariant_spec import (
+    machine, invariant, contract, requires, ensures, claim, witness, assume, mutation, change,
+)
+from src.machine import State, Event, initial, step, remaining
+
+machine(State, Event, step, initializers=(initial,))
+
+@invariant
+def retry_bound(state: State) -> bool:
+    return 0 <= state.retries <= 1
+
+@contract(remaining)
+def remaining_contract(n: int, result: int) -> None:
+    requires(0 <= n <= 1)
+    ensures(0 <= result <= 1)
+
+@claim
+def consume_retry(state: State) -> None:
+    assume(state.retries == 0)
+    assume(state.active)
+    next = step(state, Event('crash'))
+    assert next[0].retries == 1 and next[1].launch
+
+@claim
+def two_crashes_stop() -> None:
+    started = step(initial(), Event('start'))[0]
+    retried = step(started, Event('crash'))[0]
+    stopped = step(retried, Event('crash'))
+    assert not stopped[0].active and not stopped[1].launch
+
+@witness
+def retry_possible(state: State) -> None:
+    assume(state.retries == 0)
+    assert state.active and step(state, Event('crash'))[1].launch
+
+@mutation(step, detects=(consume_retry,))
+def skip_retry(state: State) -> None:
+    change(state.retries + 1, to=state.retries)
+'''
+
+REQUIREMENTS = parse_spec(PROOF, Source(SOURCE))
 
 
 class VerificationTests(unittest.TestCase):
@@ -67,10 +96,17 @@ class VerificationTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
 
-    def verify(self, source=SOURCE, requirements=None, output=False, timeout_ms=5000):
-        (self.root / "machine.py").write_text(source)
-        (self.root / "requirements.inv").write_text(json.dumps(REQUIREMENTS if requirements is None else requirements))
-        return verify(self.root / "machine.py", self.root / "requirements.inv", self.root / "proof" if output else None, timeout_ms=timeout_ms)
+    def verify(self, source=SOURCE, requirements=None, output=False, timeout_ms=5000, *, proof=PROOF):
+        machine = self.root / "machine.py"
+        specification = self.root / "machine_proof.py"
+        machine.write_text(source)
+        specification.write_text(proof)
+        destination = self.root / "proof" if output else None
+        if requirements is None:
+            return verify(machine, specification, destination, timeout_ms=timeout_ms)
+        # Checker unit tests inject normalized requirements, including malformed models.
+        with patch("invariant.verification.pipeline.parse_spec", return_value=requirements):
+            return verify(machine, specification, destination, timeout_ms=timeout_ms)
 
     def test_handwritten_source_properties_mutation_and_artifacts(self):
         report = self.verify(output=True)
@@ -80,10 +116,15 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue({"preserve.start.retry_bound", "preserve.crash.retry_bound", "preserve.done.retry_bound", "init.initial.retry_bound", "property.two_crashes_stop"} <= names)
         self.assertTrue(list((self.root / "proof" / "obligations").glob("*.smt2")))
         receipt = self.root / "proof" / "receipt.json"
-        self.assertTrue(verify_receipt(self.root / "machine.py", self.root / "requirements.inv", receipt))
-        with (self.root / "machine.py").open("a") as f:
-            f.write("\n# edited\n")
-        self.assertFalse(verify_receipt(self.root / "machine.py", self.root / "requirements.inv", receipt))
+        machine = self.root / "machine.py"
+        specification = self.root / "machine_proof.py"
+        self.assertTrue(verify_receipt(machine, specification, receipt))
+        for path in (machine, specification, receipt.parent / "requirements.json"):
+            with self.subTest(modified=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                self.assertFalse(verify_receipt(machine, specification, receipt))
+                path.write_bytes(original)
 
     def test_bad_initializer_fails_automatically(self):
         report = self.verify(SOURCE.replace("return State(0, False)", "return State(-1, False)"))
@@ -659,16 +700,16 @@ def nested(pair: Pair) -> Pair:
 def pair(value: int) -> tuple[int, int]:
     return value, value + 1
 '''
-        requirements = copy.deepcopy(REQUIREMENTS)
-        requirements['contracts']['pair'] = {
-            'ensures': ['result[0] == value and result[1] == value + 1'],
-        }
-        requirements['mutations'] = [{
-            'name': 'break_second_result', 'function': 'pair',
-            'target': 'value + 1', 'replacement': 'value',
-            'detects': ['contract.pair.0'],
-        }]
-        report = self.verify(source, requirements, output=True)
+        proof = PROOF.split('@mutation')[0].replace('step, remaining', 'step, remaining, pair') + '''
+@contract(pair)
+def pair_contract(value: int, result: tuple[int, int]) -> None:
+    ensures(result[0] == value and result[1] == value + 1)
+
+@mutation(pair, detects=(pair_contract,))
+def break_second_result(value: int) -> None:
+    change(value + 1, to=value)
+'''
+        report = self.verify(source, proof=proof, output=True)
         self.assertTrue(report['ok'], report)
         mutation = report['mutations'][0]
         self.assertTrue(mutation['replay']['ok'])
@@ -705,13 +746,11 @@ def pair(value: int) -> tuple[int, int]:
     def test_missing_build_required_property_rejects_receipt(self):
         self.assertTrue(self.verify(output=True)["ok"])
         source = self.root / "machine.py"
-        requirements_path = self.root / "requirements.inv"
+        requirements_path = self.root / "machine_proof.py"
         output = self.root / "proof"
         report = verify(source, requirements_path, output, required_properties=["consume_retry", "two_crashes_stop"])
         self.assertEqual(report["required_properties"], ["consume_retry", "two_crashes_stop"])
-        requirements = copy.deepcopy(REQUIREMENTS)
-        requirements["properties"] = [claim for claim in requirements["properties"] if claim["name"] != "two_crashes_stop"]
-        requirements_path.write_text(json.dumps(requirements))
+        requirements_path.write_text(PROOF.replace("def two_crashes_stop()", "def renamed()"))
         with self.assertRaisesRegex(VerificationError, "Missing required properties: two_crashes_stop"):
             verify(source, requirements_path, output, required_properties=["consume_retry", "two_crashes_stop"])
         self.assertFalse((output / "receipt.json").exists())
@@ -752,12 +791,12 @@ def at(values: tuple[int | str, ...], index: int) -> int | str:
 
     def test_required_witness_and_mutation_inventory_and_concrete_replay(self):
         self.assertTrue(self.verify(output=True)['ok'])
-        report = verify(self.root / 'machine.py', self.root / 'requirements.inv',
+        report = verify(self.root / 'machine.py', self.root / 'machine_proof.py',
                         required_witnesses=['retry_possible'], required_mutations=['skip_retry'])
         self.assertTrue(report['mutations'][0]['replay']['ok'])
         for argument in ('required_witnesses', 'required_mutations'):
             with self.assertRaisesRegex(VerificationError, 'Missing required'):
-                verify(self.root / 'machine.py', self.root / 'requirements.inv', **{argument: ['missing']})
+                verify(self.root / 'machine.py', self.root / 'machine_proof.py', **{argument: ['missing']})
 
 
     def test_helper_memo_preserves_path_and_type_obligations(self):

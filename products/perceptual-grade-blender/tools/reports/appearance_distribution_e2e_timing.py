@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from .appearance_distribution_e2e_timing_report import validate_profile, write_report
+from .appearance_distribution_e2e_timing_report import summarize_drag, validate_profile, write_report
 from .stack_lut_timing import blender_binary, software_display
 
 
@@ -75,6 +75,7 @@ def _run_scenario(binary, runner, fixture, extension, output, args, name, with_s
         if code or not report.get("completed"):
             raise RuntimeError(f"Blender {name} scenario failed (exit {code})\n" +
                                _failure_details(output, report))
+        report["continuous_drag"] = summarize_drag(report["continuous_drag"])
         (output / f"worker-{name}.json").write_text(
             json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf8",
         )
@@ -109,6 +110,10 @@ def run(args):
              "samples": item["samples"]}
             for item in reports
         ],
+        "continuous_drag": {
+            item["scenario"]["name"]: item["continuous_drag"]
+            for item in reports
+        },
     }
     write_report(output, report)
     print(f"Wrote {output / 'report.json'} and {output / 'report.md'}")

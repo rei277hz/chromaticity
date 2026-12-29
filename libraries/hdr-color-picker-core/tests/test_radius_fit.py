@@ -1,10 +1,10 @@
-"""Keep the current Buck2 fit report aligned with the deployed mapping."""
+"""Keep the historical fit auditable and verify its rescaled runtime constant."""
 from importlib.resources import files
 import json
 import math
 import unittest
 
-from color_tools.hdr_color_picker_core import RADIUS_CUBIC, RADIUS_K
+from color_tools.hdr_color_picker_core import SATURATION_AXIS_SCALE
 
 
 class RadiusFitTests(unittest.TestCase):
@@ -17,8 +17,8 @@ class RadiusFitTests(unittest.TestCase):
         curve = report["curve"]
         self.assertEqual(report["schema"], 2)
         self.assertEqual(curve["family"], "cubic_tangent_compactification")
-        self.assertAlmostEqual(curve["K"], RADIUS_K, delta=1e-10)
-        self.assertAlmostEqual(curve["A"], RADIUS_CUBIC, delta=1e-10)
+        self.assertAlmostEqual(curve["K"] / 75, SATURATION_AXIS_SCALE, delta=1e-12)
+        self.assertAlmostEqual(curve["A"], 0.0, delta=1e-10)
         self.assertGreater(curve["K"], 0.0)
         self.assertGreaterEqual(curve["A"], 0.0)
         self.assertEqual(curve["unit_circle_edge"], "infinite saturation; rejected by decoder")

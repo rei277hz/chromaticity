@@ -41,16 +41,46 @@ This makes equal source and destination whites an exact identity without a toler
 
 ## Shape color while keeping white
 
-Two reference directions begin at 30% of the adapted Rec.709 red and blue displacements from destination white. Spread changes each displacement’s length, Heading rotates it, and Balance supplies its reference luminance gain.
+The vectorscope places its fixed targets at the Cb/Cr coordinates of
+encoded 75% Rec.709 color bars. The red and blue bars each have one
+channel at 0.75 and the others at zero. Decoding either bar to linear
+light changes only its amplitude. Normalizing to \(Y=1\) removes that
+amplitude and gives the corresponding Rec.709 primary.
+
+| Axis | Encoded reference RGB | Unit-Y reference xy |
+|---|---|---|
+| Cyan–Red | (0.75, 0, 0) | (0.640, 0.330) |
+| Yellow–Blue | (0, 0, 0.75) | (0.150, 0.060) |
+
+Let \(F\) map an XYZ vector to \((Y,C_b,C_r)\). Keep the XYZ luminance
+\(Y\). Convert XYZ to linear Rec.709 \((R,G,B)\) and compute
 
 $$
-\mathbf p'_i=\mathbf w_d+
+L=0.2126R+0.7152G+0.0722B,\qquad
+C_b=\frac{B-L}{1.8556},\qquad C_r=\frac{R-L}{1.5748}.
+$$
+
+The rounded coefficients in \(L\) define only the chroma coordinates.
+The D65 white \(W_d\) maps to \((1,0,0)\). For each reference \(V_i\),
+write \(F V_i=(1,\mathbf c_i)\). Spread scales the radius about white.
+Positive Heading rotates counterclockwise with \(C_b\) to the right
+and \(C_r\) up. Balance scales the resulting XYZ vector in stops.
+
+$$
+\mathbf c'_i=
 \left(1+\frac{\mathrm{Spread}_i}{100}\right)
-R_{\mathrm{Heading}_i}(\mathbf p_i-\mathbf w_d),
-\qquad V'_i=2^{b_i}\operatorname{XYZ}(p'_{i,x},\max(.01,p'_{i,y}),Y=1).
+R_{\mathrm{Heading}_i}\mathbf c_i,
+\qquad V'_i=2^{-\mathrm{Balance}_i}F^{-1}(1,\mathbf c'_i).
 $$
 
-Internal \(b_i\) is the negative of the displayed Balance value. Build a basis from white and the two unit-Y reference vectors:
+For each axis the implementation precomputes the quarter-turn vector
+\(Q_i=F^{-1}(0,-C_{r,i},C_{b,i})\). At Heading \(\theta\), the rotated
+XYZ displacement is \((V_i-W_d)\cos\theta+Q_i\sin\theta\). Both terms
+have zero luminance. This lets the kernel construct its matrix directly
+in XYZ, with no per-pixel conversion to Cb/Cr.
+
+White and the two unit-Y reference vectors form the basis for the
+directional correction.
 
 $$
 B=[W_d\ V_r\ V_b],\qquad
@@ -62,9 +92,12 @@ With both Balance controls zero, all three output basis columns retain their inp
 
 ![White-fixed directional basis and CAT16 gains](../assets/figures/linear-basis.svg)
 
-<p class="figure-caption">Left: Balance changes colored-pixel luminance around an unchanged white. The two directional responses coincide at each setting. Right: CAT16 independently adapts the source white to the working white.</p>
+<p class="figure-caption">The left plot runs from the opposite direction through D65 at zero to the unit-Y primary at +1. Both axes have the same Balance response. The right plot shows CAT16 adaptation to the working white.</p>
 
-The current reference requires finite control values but does not impose product UI ranges. \(\mathrm{Spread}=-100\) can collapse a direction and some settings can make the directional matrix singular; the parameter count does not imply every possible \(3\times3\) matrix is reachable. Cone input encoding follows this correction before the appearance-space stages begin.
+At \(\mathrm{Spread}=-100\), one chroma vector collapses to zero.
+Heading can also make the two chroma vectors collinear. Either case
+makes the directional matrix singular. Cone input encoding follows this
+correction before the appearance-space stages begin.
 
 ## Implementation domain
 

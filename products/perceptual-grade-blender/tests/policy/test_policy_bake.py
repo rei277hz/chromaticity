@@ -2,7 +2,8 @@ import unittest
 
 from color_tools.features.bake.policy.bake import (
     Effects, Event, State, bake_toggle_available, binding_policy, can_enqueue,
-    new, output_policy, persist_source_invalidation, step,
+    new, output_policy, persist_source_invalidation, publish_image_validity,
+    restored_source_stale, step,
 )
 
 
@@ -10,11 +11,19 @@ class BakePolicyTests(unittest.TestCase):
     def test_request_start_publish_activate(self):
         state, effects = step(new(), Event("request", "a"))
         self.assertEqual((state.phase, effects.action), ("queued", "enqueue"))
-        state, effects = step(state, Event("start"))
+        state, effects = step(state, Event("advance", current_signature="a"))
+        self.assertEqual((state.phase, effects.action), ("queued", "prepare"))
+        state, effects = step(state, Event("prepared", current_signature="a", successful=True))
+        self.assertEqual((state.phase, effects.action), ("checking", "requeue"))
+        state, effects = step(state, Event("freeze", current_signature="a", kernels_verified=True))
+        self.assertEqual((state.phase, effects.action), ("freezing", "freeze"))
+        state, effects = step(state, Event("frozen", current_signature="a", kernels_verified=True))
+        self.assertEqual((state.phase, effects.action), ("frozen", "retain"))
+        state, effects = step(state, Event("advance", current_signature="a"))
         self.assertEqual((state.phase, effects.action), ("running", "start"))
         state, effects = step(state, Event(
             "completed", current_signature="a", successful=True))
-        self.assertEqual((state.phase, effects.action), ("ready", None))
+        self.assertEqual((state.phase, effects.action), ("ready", "queue_publication"))
         state, effects = step(state, Event("publish", current_signature="a"))
         self.assertEqual((state.phase, effects.action), ("publishing", "publish"))
         state, effects = step(state, Event(
@@ -29,12 +38,48 @@ class BakePolicyTests(unittest.TestCase):
             "activated", current_signature="a", successful=False,
             error="activation failed"))
         self.assertEqual((state.phase, effects.action, effects.error),
-                         ("terminal", "rollback", "activation failed"))
+                         ("restoring", "rollback", "activation failed"))
+        self.assertEqual(step(state, Event("restored", successful=True)),
+                         (State("terminal"), Effects("retire")))
 
-    def test_start_requires_a_queued_request(self):
+    def test_partial_containment_is_retried_without_replaying_pixels(self):
+        state, effects = step(State("restoring"), Event("restored"))
+        self.assertEqual((state, effects), (State("containing"), Effects("contain")))
+        for invalid, complete, blocked in ((False, True, True), (True, False, True),
+                                           (True, True, False)):
+            pending, effects = step(state, Event(
+                "contained", image_invalid=invalid, inventory_complete=complete,
+                readers_blocked=blocked))
+            self.assertEqual((pending.phase, effects.action), ("containment_pending", "retry"))
+            for kind in ("close", "publish", "activated", "restored", "invalidate"):
+                self.assertEqual(step(pending, Event(kind)), (pending, Effects()))
+            self.assertEqual(step(pending, Event("reset")),
+                             (State("terminal"), Effects("discard")))
+            self.assertEqual(step(pending, Event("retry_containment")),
+                             (state, Effects("contain")))
+        self.assertEqual(step(state, Event(
+            "contained", image_invalid=True, inventory_complete=True, readers_blocked=True)),
+            (State("terminal"), Effects("retire")))
+
+    def test_schema_publication_requires_pack_and_metadata(self):
+        self.assertFalse(publish_image_validity(False, True))
+        self.assertFalse(publish_image_validity(True, False))
+        self.assertTrue(publish_image_validity(True, True))
+
+    def test_restored_receipt_requires_known_unchanged_inputs(self):
+        self.assertFalse(restored_source_stale(True, False))
+        self.assertTrue(restored_source_stale(True, True))
+        self.assertTrue(restored_source_stale(None, False))
+        self.assertTrue(restored_source_stale(False, False))
+
+    def test_start_requires_a_current_frozen_request(self):
         for phase in ("idle", "running", "ready", "terminal"):
             state = State(phase, None if phase in ("idle", "terminal") else "a")
-            self.assertEqual(step(state, Event("start")), (state, Effects()))
+            self.assertEqual(step(state, Event("advance", current_signature="a")), (state, Effects()))
+        self.assertEqual(step(State("queued", "a"), Event("advance", current_signature="a")),
+                         (State("queued", "a"), Effects("prepare")))
+        self.assertEqual(step(State("frozen", "a"), Event("advance", current_signature="b")),
+                         (State("terminal"), Effects("discard")))
 
     def test_edit_cancels_running_request(self):
         state = State("running", "a")

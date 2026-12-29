@@ -21,14 +21,15 @@ def ui(locale="en"):
     return controls(source(locale))
 
 
-def run(values, settings=None, *, x=0, y=10, width=1920, height=1080):
+def run(values, settings=None, *, x=0, y=10, width=1920, height=1080, enter_only=False):
+    layout = ui()
     values = np.asarray(values, dtype=np.float32).reshape(-1, 3)
     settings = settings or {}
-    unknown = settings.keys() - {field["name"] for field in ui()}
+    unknown = settings.keys() - {field["name"] for field in layout}
     if unknown:
         raise ValueError(f"Unknown DCTL controls {unknown}")
     fields = []
-    for item in ui():
+    for item in layout:
         value = settings.get(item["name"], item["default"])
         if item["type"] in FLOAT_TYPES:
             fields.append(format(value, ".17g"))
@@ -42,7 +43,10 @@ def run(values, settings=None, *, x=0, y=10, width=1920, height=1080):
     for pixel, px, py in zip(values, xs, ys, strict=True):
         channels = " ".join(format(channel, ".9g") for channel in pixel)
         lines.append(f"{channels} {width} {height} {px} {py}")
-    result = subprocess.run([str(RESOURCES / "oracle")],
+    command = [str(RESOURCES / "oracle")]
+    if enter_only:
+        command.append("--enter")
+    result = subprocess.run(command,
                             input="\n".join(lines) + "\n", text=True,
                             capture_output=True, check=True)
     actual = np.fromstring(result.stdout, dtype=np.float32, sep=" ").reshape(-1, 3)

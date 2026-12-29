@@ -12,6 +12,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -41,6 +42,7 @@ class PreparationRuntimeTests(unittest.TestCase):
         cls.scheduler_module = importlib.import_module("grade_runtime_test.runtime.scheduler")
         cls.timing_module = importlib.import_module("grade_runtime_test.runtime.timing_recording")
         cls.probe_module = importlib.import_module("grade_runtime_test.runtime.compositor_probe")
+        cls.probe = importlib.import_module("grade_runtime_test.policy.compositor_probe")
         cls.polling_module = importlib.import_module(
             "grade_runtime_test.features.grade.preparation_polling"
         )
@@ -207,27 +209,32 @@ class PreparationRuntimeTests(unittest.TestCase):
             "live_isolated", "baked_connected", "baked_isolated", "live_connected",
         ])
 
-        step = self.probe_module.step
-        state = step(self.probe_module.ProbeState(),
-                     self.probe_module.ProbeEvent("start")).state
-        state = step(state, self.probe_module.ProbeEvent("configured")).state
+        self.assertEqual(len(phases), self.probe.PHASE_COUNT)
+        step, event = self.probe.step, self.probe.Event
+        state = self.probe.new()
+        for name in ("start", "links", "selected", "connected", "configured"):
+            state, _ = step(state, event(name))
         self.assertEqual(state.frames_seen, 1)
-        state = step(state, self.probe_module.ProbeEvent("playback_started")).state
+        state, _ = step(state, event("playback_started"))
         self.assertEqual(state.frames_seen, 1)
         for _ in range(self.probe_module.FRAMES_PER_PHASE - 1):
-            transition = step(state, self.probe_module.ProbeEvent("frame"))
-            state = transition.state
+            state, effect = step(state, event("frame"))
+        self.assertEqual(effect.action, "stop_playback")
         self.assertEqual(state.status, "stopping")
-        state = step(state, self.probe_module.ProbeEvent("playback_stopped")).state
-        waiting = step(state, self.probe_module.ProbeEvent("drain", pending_evaluations=1))
-        self.assertEqual(waiting.state.status, "draining")
-        advanced = step(waiting.state, self.probe_module.ProbeEvent("drain"))
-        self.assertEqual(advanced.state.status, "configuring")
-        self.assertEqual(advanced.state.phase_index, 1)
-
-        canceled = step(state, self.probe_module.ProbeEvent("cancel", reason="user"))
-        self.assertEqual(canceled.state.status, "draining")
-        self.assertEqual(canceled.state.reason, "user")
+        state, _ = step(state, event("playback_stopped"))
+        waiting, _ = step(state, event("drain", pending_evaluations=1))
+        self.assertEqual(waiting.status, "draining")
+        advanced, _ = step(waiting, event("drain"))
+        self.assertEqual(advanced.status, "configuring")
+        self.assertEqual(advanced.phase_index, 1)
+        cancelled, _ = step(state, event("cancel", reason="user"))
+        self.assertEqual(cancelled.status, "draining")
+        self.assertEqual(cancelled.reason, "user")
+        restoring, _ = step(cancelled, event("drain"))
+        retry, effect = step(restoring, event("restore_failed"))
+        self.assertEqual((retry.status, effect.action), ("restoring", "restore"))
+        self.assertIsNone(step(retry, event("connected"))[1].action)
+        self.assertEqual(step(retry, event("restored"))[1].action, "finalize")
 
     def register_lut_lane(self, runtime, create_job):
         owner = SimpleNamespace(create_job=create_job, close=lambda: None)
@@ -452,13 +459,41 @@ class PreparationRuntimeTests(unittest.TestCase):
                 operation()
             self.assertIs(raised.exception.__cause__, failure)
 
-        runtime.acknowledge_failure()
+        attempt = runtime.begin_failure_delivery(admitted=True)
+        self.assertTrue(runtime.finish_failure_delivery(
+            attempt, same_generation=True, complete=True, protected=True))
         self.loop_read(runtime, lambda: runtime._fail(ValueError("later error")))
         self.assertIsNone(runtime.pending_failure)
         self.assertFalse(runtime.pending)
         self.assertIs(runtime.failure, failure)
         with self.assertRaises(self.runtime_module.PreparationCoordinatorError):
             runtime.collect()
+
+    def test_failure_delivery_requires_an_exact_complete_protected_pass(self):
+        runtime = self.runtime()
+        self.assertTrue(runtime.admit_preparation())
+        failure = RuntimeError("fatal coordinator failure")
+        runtime._fail(failure)
+        self.assertIsNone(runtime.begin_failure_delivery(admitted=False))
+        for same_generation, complete, protected in (
+                (False, True, True), (True, False, True), (True, True, False)):
+            attempt = runtime.begin_failure_delivery(admitted=True)
+            self.assertIsNotNone(attempt)
+            self.assertIsNone(runtime.begin_failure_delivery(admitted=True))
+            self.assertFalse(runtime.finish_failure_delivery(
+                attempt, same_generation=same_generation, complete=complete, protected=protected))
+            self.assertIs(runtime.pending_failure, failure)
+        previous = runtime.begin_failure_delivery(admitted=True)
+        self.assertFalse(runtime.admit_preparation())
+        current = runtime.begin_failure_delivery(admitted=True)
+        self.assertIsNot(previous, current)
+        for token, expected in ((previous, False), (current, True), (current, False)):
+            self.assertEqual(runtime.finish_failure_delivery(
+                token, same_generation=True, complete=True, protected=True), expected)
+        self.assertFalse(runtime.admit_preparation(protected=True))
+        self.assertIsNone(runtime.pending_failure)
+        self.assertFalse(runtime.admit_preparation())
+        self.assertIs(runtime.pending_failure, failure)
 
     def test_failed_coordinator_keeps_polling_active_host_work_to_retirement(self):
         steps, created = [], []
@@ -509,7 +544,9 @@ class PreparationRuntimeTests(unittest.TestCase):
 
         failure = RuntimeError("coordinator loop failed")
         self.loop_read(runtime, lambda: runtime._fail(failure))
-        runtime.acknowledge_failure()
+        attempt = runtime.begin_failure_delivery(admitted=True)
+        self.assertTrue(runtime.finish_failure_delivery(
+            attempt, same_generation=True, complete=True, protected=True))
         self.assertTrue(runtime.pending)
         self.assertTrue(runtime.pump_main_thread())
         self.assertEqual(job.cancel_calls, 1)
@@ -718,6 +755,242 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertEqual(self.outcomes(latest), ((source, "B", "B", None),))
         self.assertIsNone(latest[0].playback_session)
         self.assertEqual(created, ["A", "B"])
+
+    def test_returning_demand_before_queue_withdrawal_delivery_uses_latest_snapshot(self):
+        created = []
+
+        def create(payload, _progressive):
+            created.append(payload)
+            return PolledJob((("full", payload),))
+
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "old", lane="lut")
+        self.wait_host_work(runtime)
+        with runtime._lock:
+            runtime.request(1, "B", "B", lane="lut")
+            runtime.request(1, "A", "latest", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "latest", None),))
+        self.assertEqual(created, ["latest"])
+
+    def test_returning_demand_during_cancellation_restarts_only_after_retirement(self):
+        calls = []
+
+        class CancelledRefinement(PolledJob):
+            def cancel(self):
+                calls.append("cancel")
+
+            def close(self):
+                calls.append("close")
+
+        def interrupted():
+            yield "preview", "draft"
+            yield None
+            raise CancelledError("cancelled")
+
+        def create(payload, _progressive):
+            calls.append(payload)
+            if len(calls) == 1:
+                return CancelledRefinement(interrupted())
+            return PolledJob((("full", payload),))
+
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.assertEqual(runtime.collect()[0].quality, "preview")
+        runtime.request(1, "B", "B", lane="lut")
+        runtime.pump_main_thread()
+        self.assertEqual(calls, ["A", "cancel"])
+        runtime.request(1, "A", "A", lane="lut")
+        runtime.request(2, "A", "A", lane="lut")
+        runtime.pump_main_thread()
+        self.assertEqual(calls, ["A", "cancel", "close"])
+        self.assertEqual(sorted(self.outcomes(runtime.wait())), [
+            (1, "A", "A", None), (2, "A", "A", None),
+        ])
+        self.assertEqual(calls, ["A", "cancel", "close", "A"])
+
+    def test_completed_result_wins_a_cancellation_race(self):
+        job = PolledJob((None, ("full", "finished")))
+        job.cancel = lambda: None
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, lambda *_: job)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.assertTrue(runtime.request_yield(1))
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "finished", None),))
+
+    def test_malformed_preview_retains_blocked_writer_and_rejects_waiters_once(self):
+        created = []
+        retired = threading.Event()
+
+        class LiveWriter:
+            polls = 0
+            closes = 0
+
+            def advance(self):
+                self.polls += 1
+                raise ValueError("malformed preview")
+
+            def close(self):
+                self.closes += 1
+                if not retired.is_set():
+                    raise RuntimeError("writer still active")
+
+        job = LiveWriter()
+
+        def create(value, _progressive):
+            created.append(value)
+            return job if len(created) == 1 else PolledJob((("full", value),))
+
+        runtime = self.runtime(lambda value: value)
+        self.addCleanup(retired.set)
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        self.wait_settled(runtime, 1)
+        self.assertTrue(runtime.lane_busy("lut"))
+        self.assertTrue(runtime.has_orphaned_host_work())
+        self.assertFalse(runtime.poll_yielded_lane("lut"))
+        self.assertEqual(job.closes, 2)
+
+        # A retry cannot keep the scheduler reservation needed for the
+        # failed source to collect and display its error.
+        scheduler = self.scheduler_module.WorkScheduler(clock=lambda: 0.0)
+        receipts = []
+        self.schedule_lut_source(scheduler, runtime, 1, receipts)
+        self.polling_module.observe_orphaned_work(runtime, scheduler)
+        scheduler.advance()
+        self.assertEqual(receipts, [])
+        scheduler.advance()
+        error, = receipts
+        self.assertIsInstance(error.error, ExceptionGroup)
+        self.assertFalse(runtime.poll_yielded_lane("lut"))
+
+        runtime.request(2, "B", "B", lane="lut")
+        runtime.request(3, "async", "async")
+        rescue = threading.Timer(10, retired.set)
+        self.addCleanup(rescue.cancel)
+        rescue.start()
+        rejected, = runtime.wait((2,))
+        rescue.cancel()
+        self.assertFalse(retired.is_set(), "wait blocked behind a failed close")
+        self.assertIsInstance(rejected.error, RuntimeError)
+        self.assertEqual(self.outcomes(runtime.wait((3,))), ((3, "async", "async", None),))
+        self.assertEqual(created, ["A"])
+        self.assertEqual(job.polls, 1)
+        retired.set()
+        self.assertFalse(runtime.poll_orphaned_host_work())
+        self.assertFalse(runtime.pending)
+        self.assertEqual(runtime.collect(), ())
+        runtime.request(1, "A", "A", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "A", None),))
+        self.assertEqual(created, ["A", "A"])
+
+    def test_shutdown_drops_queue_and_retains_failed_writer_until_backend_retires(self):
+        created = []
+        retired = threading.Event()
+
+        class Backend:
+            def create_job(self, payload, _progressive):
+                created.append(payload)
+                return self
+
+            def advance(self):
+                return "full", "not committed"
+
+            def close(self):
+                if not retired.is_set():
+                    raise RuntimeError("live writer")
+
+        runtime = self.runtime()
+        self.addCleanup(retired.set)
+        runtime.register_polled_lane("lut", Backend())
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.request(2, "B", "B", lane="lut")
+        runtime.pump_main_thread()
+        self.wait_settled(runtime, 1)
+        failed, = runtime.collect((1,))
+        self.assertIsInstance(failed.error, RuntimeError)
+        self.assertIsNone(failed.prepared)
+        self.assertFalse(runtime._prepared)
+        with self.assertRaises(ExceptionGroup):
+            runtime.close()
+        self.assertTrue(runtime.lane_busy("lut"))
+        self.assertEqual(created, ["A"])
+        retired.set()
+        runtime.close()
+        self.assertFalse(runtime.lane_busy("lut"))
+
+    def test_shutdown_fence_prevents_claim_before_async_queue_cleanup(self):
+        runtime = self.runtime()
+        created = []
+
+        def create(value, _progressive):
+            created.append(value)
+            return PolledJob((("full", value),))
+
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        # close() sets the fence before its coordinator coroutine runs.
+        # Force one host pump into that exact window.
+        with runtime._lock:
+            runtime.closed = True
+        self.assertFalse(runtime.pump_main_thread())
+        self.assertEqual(created, [])
+        runtime.close()
+        self.assertFalse(runtime.pending)
+
+    def test_no_host_calls_without_policy_authorization(self):
+        runtime = self.runtime()
+        policy = self.runtime_module.host_policy
+        step = policy.step
+        calls = []
+
+        def create(*_):
+            calls.append("create")
+            return PolledJob((None, ("full", "ready")))
+
+        self.register_lut_lane(runtime, create)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+
+        def deny(state, event):
+            if event.kind == denied:
+                return state, policy.Effects()
+            return step(state, event)
+
+        with patch.object(policy, "step", side_effect=deny):
+            denied = "select"
+            runtime.pump_main_thread()
+            self.assertFalse(calls)
+            denied = "turn"
+            runtime.pump_main_thread()
+            self.assertEqual(calls, ["create"])
+        runtime.pump_main_thread()
+        self.assertIsNotNone(runtime._host_active)
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "ready", None),))
+
+    def test_host_callbacks_cannot_reenter_pumping_or_wait_for_themselves(self):
+        runtime = self.runtime()
+
+        def steps():
+            self.assertFalse(runtime.pump_main_thread())
+            with self.assertRaisesRegex(RuntimeError, "inside a host"):
+                runtime.wait()
+            with self.assertRaisesRegex(RuntimeError, "inside a host"):
+                runtime.close()
+            yield "full", "done"
+
+        self.register_lut_lane(runtime, lambda *_: PolledJob(steps()))
+        runtime.request(1, "A", "A", lane="lut")
+        self.assertEqual(self.outcomes(runtime.wait()), ((1, "A", "done", None),))
 
     def test_scheduler_yield_requests_active_source_cancellation_once(self):
         retire = threading.Event()
@@ -1062,6 +1335,35 @@ class PreparationRuntimeTests(unittest.TestCase):
         self.assertEqual({receipt.signature for receipt in receipts}, {"first", "latest"})
         self.assertFalse(runtime.lane_busy(runtime.default_lane))
         self.assertFalse(runtime.is_running(first))
+
+    def test_serial_withdrawal_restarts_equal_demand_before_receipt(self):
+        runtime = self.runtime()
+        started = []
+
+        async def prepare(value):
+            started.append(value)
+            return value
+
+        runtime.register_async_lane(runtime.default_lane, prepare, serial=True)
+        source = object()
+        execute = runtime._execute
+
+        async def return_demand(snapshot):
+            if snapshot.payload != "original":
+                return await execute(snapshot)
+            # The queued task sees B at admission. A returns before the
+            # coordinator can consume the withdrawal of the original A.
+            runtime.request(source, "B", "superseded")
+            outcome = await execute(snapshot)
+            runtime.request(source, "A", "returning")
+            return outcome
+
+        with patch.object(runtime, "_execute", return_demand):
+            runtime.request(source, "A", "original")
+            receipt, = runtime.wait()
+        self.assertIsNone(receipt.error)
+        self.assertEqual((receipt.signature, receipt.prepared), ("A", "returning"))
+        self.assertEqual(started, ["returning"])
 
     def test_forgotten_host_request_is_removed_before_gpu_job_starts(self):
         created = []

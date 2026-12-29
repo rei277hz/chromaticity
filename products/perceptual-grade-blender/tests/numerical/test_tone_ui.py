@@ -14,8 +14,8 @@ class ToneControlTests(unittest.TestCase):
     def test_input_landmark_limits_are_positive_and_strictly_ordered_at_their_minima(self):
         minimum_values = tuple(low for low, _ in TONE_LIMITS)
         np.testing.assert_allclose(ToneSettings(input_ev=minimum_values).input_nits,
-                                   (.01, .1, 203.6))
-        np.testing.assert_allclose(ToneSettings().input_nits, (203. / 1024., 50.75, 1000.))
+                                   (.00125, .1, 203.6))
+        np.testing.assert_allclose(ToneSettings().input_nits, (203. * 2.**-8.5, 50.75, 1000.))
         for index, (low, _) in enumerate(TONE_LIMITS):
             values = list(minimum_values)
             values[index] = low - .001
@@ -27,8 +27,11 @@ class ToneControlTests(unittest.TestCase):
         ev = tuple(low for low, _ in TONE_LIMITS)
         projected = clamp_tone_anchor(ev, 0, 100.)
         self.assertGreater(projected, ev[0])
-        self.assertLess(float(np.float32(projected)), ev[1] + 8.)
-        adjusted = (projected, *ev[1:])
+        adjusted = (float(np.float32(projected)), *ev[1:])
+        curve = prepare_tone(ToneSettings(input_ev=adjusted))
+        self.assertGreaterEqual(curve.source[2] - curve.source[1], .001)
+        with self.assertRaises(ValueError):
+            ToneSettings(input_ev=(projected + .01, *ev[1:]))
         self.assertEqual(ToneSettings(input_ev=adjusted).input_ev, adjusted)
 
     def test_each_edited_anchor_keeps_a_lightness_gap_without_moving_neighbors(self):

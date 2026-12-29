@@ -1,0 +1,29 @@
+__DEVICE__ float3 pg_enter(float3 xyz) {
+    float3 white = pg_d65_white();
+    ColorMat cat = color_cat();
+    float3 scale = color_mv(cat, white);
+    float3 cones = color_mv(cat, xyz - white * xyz.y) / scale + make_float3(xyz.y, xyz.y, xyz.y);
+    // Retain both neutral grays and small signed cones near cancellation.
+    float least = _fminf(_fabs(cones.x), _fminf(_fabs(cones.y), _fabs(cones.z)));
+    if (least < 0.03125f * pg_maximum(xyz)) cones = pg_signed_cones(xyz, white);
+    float r = pg_response(cones.x), g = pg_response(cones.y), b = pg_response(cones.z);
+    float achromatic = _fmaf(2.0f, r, _fmaf(.05f, b, g));
+    float j = 100.0f * _powf(_fabs(achromatic) / PG_AW, PG_GAMMA);
+    float u = (r - g) + (b - g) / 11.0f;
+    float v = ((r - b) + (g - b)) / 9.0f;
+    float k = pg_opponent_gain(u, v);
+    return make_float3(achromatic < 0.0f ? -j : j, k*u, k*v);
+}
+
+__DEVICE__ float3 pg_leave(float3 q) {
+    float neutral = (PG_AW / 3.05f) * _powf(_fabs(q.x) * .01f, 1.0f / PG_GAMMA);
+    if (q.x < 0.0f) neutral = -neutral;
+    float3 opponent = make_float3(451.0f, -891.0f, -220.0f) * q.y
+                    + make_float3(288.0f, -261.0f, -6300.0f) * q.z;
+    float3 response = make_float3(neutral, neutral, neutral)
+                    + opponent / (1403.0f * pg_opponent_gain(q.y, q.z));
+    float3 cones = make_float3(pg_expand(response.x), pg_expand(response.y), pg_expand(response.z));
+    float3 white = pg_d65_white();
+    float3 deviation = cones - make_float3(cones.y, cones.y, cones.y);
+    return white * cones.y + color_mv(color_icat(), deviation * color_mv(color_cat(), white));
+}

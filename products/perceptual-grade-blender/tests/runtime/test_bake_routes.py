@@ -103,9 +103,9 @@ def settings():
         pg_linear=SimpleNamespace(exposure=0., source_x=.3127, source_y=.329,
                                   cr_balance=0., yb_balance=0., cr_spread=0.,
                                   yb_spread=0., cr_heading=0., yb_heading=0.),
-        pg_tone=SimpleNamespace(input_shadows_ev=0., input_midtones_ev=0.,
-                                input_highlights_ev=0., tone_tangent_stops=0.,
-                                merged_black_level=0., color_follows_contrast=0.,
+        pg_tone=SimpleNamespace(input_low_midtones_ev=0., input_midtones_ev=0.,
+                                input_highlights_ev=0., midtone_contrast=0.,
+                                merged_black_level=0., white_contrast=0.,
                                 shadow_contrast=0.))
 
 
@@ -277,14 +277,14 @@ class BakeRouteTests(unittest.TestCase):
         upstream.pg_grade = self.grade.pg_grade
         link(upstream, "Color", self.grade, "Color")
         original = self.module.describe(self.grade, self.context)
-        self.grade.shared_limit = 1.5
+        self.grade.compression_strength = .5
         target = self.module.describe(self.grade, self.context)
-        self.grade.shared_limit = 1.
-        upstream.shared_limit = 1.5
+        self.grade.compression_strength = 0.
+        upstream.compression_strength = .5
         source = self.module.describe(self.grade, self.context)
         for key in ("request_signature", "receipt_signature"):
             self.assertEqual(len({route[key] for route in (original, target, source)}), 3)
-        upstream.shared_limit = 1.
+        upstream.compression_strength = 0.
         self.assertEqual(original, self.module.describe(self.grade, self.context))
 
     def test_stack_uses_semantic_entries(self):
@@ -297,7 +297,7 @@ class BakeRouteTests(unittest.TestCase):
         self.assertNotEqual(first["request_signature"], cpu["request_signature"])
         self.assertNotEqual(first["receipt_signature"], cpu["receipt_signature"])
         self.grade.pg_stack_backend = "GPU"
-        self.grade.pg_stack_entries[0].grade.pg_tone.tone_tangent_stops = 1
+        self.grade.pg_stack_entries[0].grade.pg_tone.midtone_contrast = 1
         changed = self.module.describe(self.grade, self.context)
         self.assertNotEqual(first["request_signature"], changed["request_signature"])
 
@@ -1103,6 +1103,37 @@ class BakeRouteTests(unittest.TestCase):
         self.assertEqual(before["source_signature"], after["source_signature"])
         self.assertEqual(before["capture_signature"], after["capture_signature"])
 
+    def test_vectorscope_observes_upstream_inspection_and_restoration(self):
+        tree = Tree("Compositor", "CompositorNodeTree")
+        self.scene.compositing_node_group = tree
+        self.scene.view_layers = Collection((ID("View Layer"),))
+        target = self.make_grade(tree)
+        target.inputs["Color"].type = "RGBA"
+        upstream = self.make_grade(tree, "Upstream")
+        upstream.inputs.append(Socket(upstream, "Affected Only", 0.))
+        upstream.pg_bake_image = Image("Saved result")
+        upstream.pg_use_bake = True
+        link(upstream, "Color", target, "Color")
+        context = SimpleNamespace(
+            scene=self.scene, object=None,
+            space_data=SimpleNamespace(id=self.scene, node_tree=tree, path=()),
+        )
+
+        baked = self.scope.describe_vectorscope(target, context)
+        self.assertTrue(baked["images"][0]["baked"])
+        upstream.inputs["Affected Only"].default_value = 1.
+        grades = []
+        inspected = self.scope.describe_vectorscope(target, context, upstream_grades=grades)
+        self.assertEqual(inspected["images"], ())
+        self.assertIs(grades[0], upstream)
+        self.assertNotEqual(inspected["capture_signature"], baked["capture_signature"])
+        upstream.inputs["Affected Only"].default_value = 0.
+        restored = self.scope.describe_vectorscope(target, context)
+        self.assertEqual(restored["capture_signature"], baked["capture_signature"])
+        upstream.pg_use_bake = False
+        ordinary = self.scope.describe_vectorscope(target, context)
+        self.assertNotEqual(inspected["capture_signature"], ordinary["capture_signature"])
+
     def test_vectorscope_stack_inspection_uses_live_stack_output_when_baked(self):
         tree = Tree("Compositor", "CompositorNodeTree")
         self.scene.compositing_node_group = tree
@@ -1115,7 +1146,7 @@ class BakeRouteTests(unittest.TestCase):
         target.pg_stack_entries = [SimpleNamespace(
             grade=target.pg_grade, enabled=True, direction="FORWARD",
         )]
-        target.limit_to_gamut = True
+        target.clip_negative = True
         target.node_tree = Tree("Managed Stack Bake", "CompositorNodeTree")
         source = Node(tree, "CompositorNodeRGB", outputs=(("Image", None),))
         link(source, "Image", target, "Color")
@@ -1138,7 +1169,7 @@ class BakeRouteTests(unittest.TestCase):
         self.assertEqual(inspected["images"], ())
         self.assertEqual(len(inspected_grades), 1)
         self.assertIs(inspected_grades[0], target)
-        target.limit_to_gamut = False
+        target.clip_negative = False
         changed = self.scope.describe_vectorscope(target, context, inspect_output=True)
         self.assertNotEqual(changed["capture_signature"], inspected["capture_signature"])
         self.assertEqual(baked["capture_signature"],

@@ -20,12 +20,22 @@ opt file load or undo: {
     }
   }
 }
-manager -> host: "require current kernels and resolve bake domain;\nfreeze scene and sources"
+manager -> host: "resolve the bake domain and live sources"
 manager -> freshness: "capture metadata, dependency generations,\ngraph settings and evaluator identity"
 freshness -> manager: "current request receipt"
 manager -> policy: "request(signature)"
-policy -> manager: "enqueue; reserve this node"
-manager -> policy: "start when the helper slot is free"
+policy -> manager: "enqueue and reserve this node"
+manager -> policy: "advance(current signature)"
+policy -> manager: "prepare kernels"
+manager -> policy: "prepared(receipt, current signature)"
+policy -> manager: "requeue for inspection"
+manager -> host: "acquire graph admission and verify inputs,\nkernels, selectors and ordinary output"
+manager -> policy: "freeze(current signature, verification)"
+policy -> manager: "freeze"
+manager -> host: "freeze scene and sources under admission,\nthen verify graph and inputs again"
+manager -> policy: "frozen(current signature, verification)"
+policy -> manager: "retain immutable snapshot"
+manager -> policy: "advance(current signature) when the helper slot is free"
 policy -> manager: "start"
 manager -> helper: "submit immutable snapshot with unique artifact directory"
 alt bake route: {
@@ -80,7 +90,14 @@ alt completion: {
     }
     opt publication or activation failed or became stale: {
       policy -> manager: "rollback"
-      manager -> host: "restore image and metadata;\nfail closed if restoration fails"
+      manager -> host: "verify reader ownership and restore Image,\nmetadata and selections"
+      manager -> policy: "restored(receipt)"
+      opt restoration failed: {
+        policy -> manager: "contain"
+        manager -> host: "invalidate Image and protect every reader"
+        manager -> policy: "contained(schema, inventory, reader receipts)"
+        policy -> manager: "retire if verified or retry containment"
+      }
     }
     manager -> manager: "retire files and reservation\nafter the terminal effect"
     manager -> host: "leave the same commit scope"

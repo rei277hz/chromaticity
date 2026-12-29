@@ -1,8 +1,7 @@
 load("//build_defs:artifacts.bzl", "source_tree", "verification_group")
-load("//build_defs:invariant.bzl", "invariant_proof")
+load("//build_defs:invariant.bzl", "invariant_proofs")
 load("//build_defs:python_packages.bzl", "component_library")
-load("//libraries/blender-runtime/requirements:inventory.bzl", "LEAF_REQUIREMENTS")
-load("//libraries/blender-runtime/requirements/coordinators:inventory.bzl", "COORDINATOR_REQUIREMENTS")
+load("//libraries/blender-runtime/proofs:inventory.bzl", "POLICY_REQUIREMENTS")
 
 # Runtime fragments have one package owner and explicit source ownership.
 PREFIX = "src/"
@@ -51,39 +50,12 @@ component_library(
     deps = [":actors", ":execution"],
 )
 
-[
-    invariant_proof(
-        name = "proof_" + name,
-        required_mutations = required["mutations"],
-        required_properties = required["properties"],
-        required_witnesses = required["witnesses"],
-        requirements = "requirements/" + name + ".inv",
-        runtime_source = "blender_runtime/policies/" + name + ".py",
-        source = PREFIX + "policies/" + name + ".py",
-        visibility = ["PUBLIC"],
-    )
-    for name, required in LEAF_REQUIREMENTS.items()
-]
-
-[
-    invariant_proof(
-        name = "proof_" + name + "_coordinator",
-        required_mutations = required["mutations"],
-        required_properties = required["properties"],
-        required_witnesses = required["witnesses"],
-        requirements = "requirements/coordinators/" + name + ".inv",
-        runtime_source = "blender_runtime/coordinators/" + name + ".py",
-        source = PREFIX + "coordinators/" + name + ".py",
-        visibility = ["PUBLIC"],
-    )
-    for name, required in COORDINATOR_REQUIREMENTS.items()
-]
+POLICY_PROOFS = invariant_proofs(POLICY_REQUIREMENTS, runtime_prefix = "blender_runtime/")
 
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],
-    deps = [":proof_" + name for name in LEAF_REQUIREMENTS] +
-           [":proof_" + name + "_coordinator" for name in COORDINATOR_REQUIREMENTS],
+    deps = POLICY_PROOFS,
 )
 
 component_library(

@@ -1,17 +1,15 @@
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
-load("//build_defs:invariant.bzl", "invariant_bundle")
+load("//build_defs:invariant.bzl", "invariant_bundle", "require_proof_files")
 load("//build_defs:python_packages.bzl", "component_library", "extension_tree")
-load("//libraries/blender-runtime/requirements:inventory.bzl", COMMON_PROOFS = "LEAF_PROOFS")
-load("//libraries/blender-runtime/requirements/coordinators:inventory.bzl", HOST_WORKFLOWS = "COORDINATOR_PROOFS")
+load("//products/hdr-color-picker-blender/proofs:inventory.bzl", "SHARED_PROOFS")
+
+# The picker relies entirely on shared proofs.
+require_proof_files({})
 
 invariant_bundle(
     name = "proofs",
     visibility = ["PUBLIC"],
-    deps = [
-        proof
-        for proof in COMMON_PROOFS
-        if not proof.endswith(":proof_edge_effect")
-    ] + HOST_WORKFLOWS,
+    deps = SHARED_PROOFS,
 )
 
 extension_tree(

@@ -16,10 +16,9 @@ SPACES = ("Linear Rec.709", "Linear Rec.2020", "ACEScg")
 
 def complete_prepared(space="Linear Rec.709", *, adjusted=False):
     linear = LinearSettings(exposure=0.5 if adjusted else 0.0)
-    tone = (ToneSettings(input_ev=(1., -.25, .5), tone_tangent_stops=1)
+    tone = (ToneSettings(input_ev=(1., -.25, .5), midtone_contrast=1., white_contrast=-.4)
             if adjusted else ToneSettings())
-    appearance = (AppearanceSettings(sqrt_chroma_compression_strength=.8, saturation_knee=.45,
-                                     compression_slope=-.25) if adjusted else AppearanceSettings())
+    appearance = (AppearanceSettings(shadow_saturation=.8, highlight_saturation=-.25) if adjusted else AppearanceSettings())
     return prepare(Settings(linear=linear, tone=tone, appearance=appearance, space=space))
 
 

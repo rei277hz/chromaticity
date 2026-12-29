@@ -1,4 +1,4 @@
-"""Measure a single Resolve transform against A02 and test both open round trips."""
+"""Compare the generated Resolve transform with its corresponding FP64 model."""
 import argparse
 import json
 import os
@@ -9,10 +9,10 @@ if __name__ == "__main__":
 
 import numpy as np
 
-from tests.support import a02_reference as reference, oracle
+from tests.support import oracle, reference
 
 
-def samples(size):
+def samples(size, reference):
     if size < 2:
         raise ValueError("Use at least two samples per axis")
     axis = np.linspace(0., 1., size)
@@ -24,7 +24,7 @@ def samples(size):
     return np.unique(np.vstack(rows).astype(np.float32), axis=0)
 
 
-def metrics(actual, expected, inputs, comparison):
+def metrics(actual, expected, inputs, comparison, reference):
     error = np.max(abs(actual.astype(np.float64) - expected), axis=-1)
     limit = reference.tolerance(expected)
     ratio = error / limit
@@ -38,8 +38,8 @@ def metrics(actual, expected, inputs, comparison):
                            actual=actual[worst].tolist()))
 
 
-def run(output, size):
-    pixels = samples(size)
+def run(output, size, reference):
+    pixels = samples(size, reference)
     grade = reference.mixed()
     settings = {"open": grade, "inverse": grade | reference.ui(mode=1)}
     for mode, gamut in reference.GAMUTS.items():
@@ -48,12 +48,12 @@ def run(output, size):
     for name, controls in settings.items():
         actual = oracle.run(pixels, controls)
         expected = reference.apply(pixels, controls)
-        results[name] = metrics(actual, expected, pixels, "Float64 A02")
+        results[name] = metrics(actual, expected, pixels, "Float64 " + reference.CODE, reference)
         if name in ("open", "inverse"):
             reverse = settings["inverse" if name == "open" else "open"]
             restored = oracle.run(actual, reverse)
             comparison = "Forward then inverse" if name == "open" else "Inverse then forward"
-            results[name + "_round_trip"] = metrics(restored, pixels, pixels, comparison)
+            results[name + "_round_trip"] = metrics(restored, pixels, pixels, comparison, reference)
 
     errors = reference.open_round_trip_errors(pixels, grade)
     fp64 = dict(space="AP1", maximum_normalized_error=float(errors.max()),
@@ -88,8 +88,7 @@ def run(output, size):
                   f"against a limit of **{fp64['tolerance']:g}**. "
                   f"{fp64['failed_pixels']:,} of {len(pixels):,} pixels exceeded the limit.", "",
                   "The fitter measures `abs(recovered − input) / (1 + abs(input))` per AP1 channel. "
-                  "This separate reference check covers one synthetic grade. "
-                  "The 18 fitted grades have their own validation report."])
+                  "This separate reference check covers one synthetic grade."])
     (output / "summary.md").write_text("\n".join(lines) + "\n")
 
 
@@ -98,4 +97,4 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--size", type=int, default=9)
     args = parser.parse_args()
-    run(args.output_dir, args.size)
+    run(args.output_dir, args.size, reference)

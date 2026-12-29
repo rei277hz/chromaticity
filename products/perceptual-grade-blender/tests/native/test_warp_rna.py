@@ -60,7 +60,7 @@ class WarpRnaTests(unittest.TestCase):
         settings = self.settings
         self.assertFalse(settings.is_property_set(name))
         self.assertEqual(self.host._warp_settings(settings).neutral_protection, .25)
-        for value in (.05, .5, 1.):
+        for value in (.008, .5, 1.5):
             setattr(settings, name, value)
             warp, toning, _ = self.host._nonlinear_settings(settings)
             self.assertEqual(warp.neutral_protection, value)
@@ -71,7 +71,7 @@ class WarpRnaTests(unittest.TestCase):
 
     def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
         expected = {
-            "input_shadows_ev": (.01, 50., 203. / 1024.),
+            "input_low_midtones_ev": (.00125, 50., 203. * 2.**-8.5),
             "input_midtones_ev": (.1, 202.4, 50.75),
             "input_highlights_ev": (203.6, 10000., 1000.),
         }
@@ -82,17 +82,17 @@ class WarpRnaTests(unittest.TestCase):
                 self.assertAlmostEqual(prop.hard_min, bounds[0], places=4)
                 self.assertAlmostEqual(prop.hard_max, bounds[1], places=4)
                 setattr(self.settings, field, bounds[0])
-        for value, nits in zip(self.host._tone_settings(self.settings).input_nits, (.01, .1, 203.6)):
+        for value, nits in zip(self.host._tone_settings(self.settings).input_nits, (.00125, .1, 203.6)):
             self.assertAlmostEqual(value, nits)
 
     def test_exposure_stops_are_independent_at_the_endpoints(self):
-        for index, value in enumerate((-1., 1., -.125)):
+        for index, value in enumerate((-2., 2., -.125)):
             name = f"warp_exposure_stops_{index}"
             prop = self.settings.bl_rna.properties[name]
-            self.assertEqual((prop.hard_min, prop.hard_max), (-1., 1.))
+            self.assertEqual((prop.hard_min, prop.hard_max), (-2., 2.))
             setattr(self.settings, name, value)
         actual = self.host._warp_settings(self.settings)
-        self.assertEqual(actual.exposure_stops, (-1., 1., -.125, 0., 0., 0.))
+        self.assertEqual(actual.exposure_stops, (-2., 2., -.125, 0., 0., 0.))
 
     def test_authored_spread_ranges_at_all_six_anchors(self):
         expected = {

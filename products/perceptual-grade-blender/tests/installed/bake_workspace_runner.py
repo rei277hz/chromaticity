@@ -33,9 +33,7 @@ def wait_ready(node):
         state = nodes._record_for(node)["state"]
         if (state.error is None and nodes.node_policy.output_allowed(state)
                 and state.applied_quality == "full"
-                and nodes._kernel_is_current(
-                    node.node_tree, node.id_data.bl_idname,
-                    state.desired_signature, "full")):
+                and nodes._kernel_is_current(node, state)):
             return
         time.sleep(.01)
     raise TimeoutError("Grade kernel did not become ready")
@@ -78,7 +76,7 @@ def bake_in_space(scene, space, index):
     tree.nodes.clear()
     grade = nodes.create_node(tree)
     grade.pg_grade = nodes._make_grade()
-    grade.limit_to_gamut = False
+    grade.clip_negative = False
     source = tree.nodes.new("ShaderNodeTexImage")
     source.image, expected = source_image(f"Working-space Bake Source {index}")
     tree.links.new(source.outputs["Color"], grade.inputs["Color"])
