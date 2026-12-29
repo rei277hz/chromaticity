@@ -1,0 +1,41 @@
+load("//build_defs:artifacts.bzl", "generate", "python_tool")
+
+python_tool(
+    name = "generator",
+    main_module = "b23_grade",
+    srcs = {"b23_grade.py": "generate.py"},
+    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+)
+
+generate(
+    name = "header",
+    args = ["--dctl", "$(location //products/perceptual-grade-dctl:b23_reference[en])"],
+    outputs = {"header": "grade.h"},
+    tool = ":generator",
+)
+
+cxx_binary(
+    name = "host",
+    srcs = ["host.cpp"],
+    _cxx_toolchain = "toolchains//:clang",
+    compiler_flags = ["-std=c++17", "-O3", "-ffp-contract=off"],
+    header_namespace = "",
+    headers = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "grade.h": ":header[header]",
+        "softness.h": "softness.h",
+    },
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+python_test(
+    name = "tests",
+    srcs = ["test_host.py"],
+    base_module = "b23_grade",
+    env = {"HOST": "$(exe :host)"},
+    deps = [
+        "//products/perceptual-grade-dctl/tests:b22_support",
+        "//third_party:numpy",
+    ],
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)

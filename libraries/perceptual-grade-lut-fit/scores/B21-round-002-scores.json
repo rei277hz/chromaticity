@@ -1,0 +1,485 @@
+{
+  "study_id": "882967585a75b26bd8c5b56c76076a53efef44d1762f360217beefd50727055c",
+  "scores": [
+    {
+      "pair": "001",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "002",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "003",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "004",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "005",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "006",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "007",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "008",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "009",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "010",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "011",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "012",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "013",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "014",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "015",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "016",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "017",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "018",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "019",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "020",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "021",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "022",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "023",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "024",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "025",
+      "choice": "B",
+      "notes": "B is better, although both A and B show dark pixels in where should be highlights."
+    },
+    {
+      "pair": "026",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "027",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "028",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "029",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "030",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "031",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "032",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "033",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "034",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "035",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "036",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "037",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "038",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "039",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "040",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "041",
+      "choice": "B",
+      "notes": "B is slightly better, although both A and B look 'plastically green'"
+    },
+    {
+      "pair": "042",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "043",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "044",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "045",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "046",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "047",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "048",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "049",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "050",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "051",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "052",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "053",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "054",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "055",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "056",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "057",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "058",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "059",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "060",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "061",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "062",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "063",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "064",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "065",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "066",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "067",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "068",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "069",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "070",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "071",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "072",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "073",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "074",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "075",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "076",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "077",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "078",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "079",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "080",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "081",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "082",
+      "choice": "B",
+      "notes": "B better, same dark pixel issue"
+    },
+    {
+      "pair": "083",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "084",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "085",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "086",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "087",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "088",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "089",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "090",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "091",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "092",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "093",
+      "choice": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "094",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "095",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "096",
+      "choice": "Same",
+      "notes": ""
+    }
+  ]
+}

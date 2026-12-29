@@ -1,0 +1,112 @@
+load("//build_defs:artifacts.bzl", "generate", "python_tool")
+
+python_tool(
+    name = "generator",
+    main_module = "b19_grade",
+    srcs = {"b19_grade.py": "generate.py"},
+    deps = ["//products/perceptual-grade-dctl/tests:dctl_parser"],
+)
+
+HOSTS = [
+    (18, "", "b18_dctl"),
+    (17, "-b17", "t17_dctl"),
+    (16, "-b16", "b16_dctl"),
+]
+
+[
+    generate(
+        name = "header" + suffix,
+        args = ["--dctl", "$(location //products/perceptual-grade-dctl:" + dctl + "[en])"],
+        outputs = {"header": "grade.h"},
+        tool = ":generator",
+    )
+    for _, suffix, dctl in HOSTS
+]
+
+[
+    cxx_binary(
+        name = "host" + suffix,
+        srcs = ["host.cpp"],
+        _cxx_toolchain = "toolchains//:clang",
+        compiler_flags = ["-std=c++17", "-O3", "-ffp-contract=off", "-DPG_HOST_VARIANT=" + str(variant)],
+        header_namespace = "",
+        headers = {
+            "float3.h": "//tools/dctl-testing:float3_shim",
+            "grade.h": ":header" + suffix + "[header]",
+            "ray.h": "ray.h",
+            "ray_samples.h": ":geometry[samples]",
+        },
+        visibility = ["//libraries/perceptual-grade-lut-fit:"],
+    )
+    for variant, suffix, _ in HOSTS
+]
+
+python_test(
+    name = "tests",
+    srcs = ["test_host.py"],
+    base_module = "b19_grade",
+    env = {"HOST": "$(exe :host)"},
+    deps = [
+        "//products/perceptual-grade-dctl/tests:b18_support",
+        "//third_party:numpy",
+    ],
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+python_test(
+    name = "variant-tests",
+    srcs = ["test_variants.py"],
+    base_module = "b19_grade",
+    env = {
+        "HOST_B16": "$(exe :host-b16)",
+        "HOST_B17": "$(exe :host-b17)",
+        "HOST_B18": "$(exe :host)",
+    },
+    deps = [
+        "//libraries/color-core:runtime",
+        "//third_party:numpy",
+    ],
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+cxx_binary(
+    name = "geometry_tool",
+    srcs = ["geometry.cpp"],
+    _cxx_toolchain = "toolchains//:clang",
+    compiler_flags = ["-std=c++17", "-O3", "-ffp-contract=off", "-DPG_HOST_VARIANT=18"],
+    header_namespace = "",
+    headers = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "grade.h": ":header[header]",
+        "ray.h": "ray.h",
+    },
+)
+
+generate(
+    name = "geometry",
+    outputs = {"report": "geometry.json", "samples": "ray_samples.h"},
+    tool = ":geometry_tool",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
+
+# Standalone diagnostics can be rerun without invalidating the frame renders.
+cxx_binary(
+    name = "ray_audit_tool",
+    srcs = ["ray_audit.cpp"],
+    _cxx_toolchain = "toolchains//:clang",
+    compiler_flags = ["-std=c++17", "-O3", "-ffp-contract=off", "-DPG_HOST_VARIANT=18"],
+    header_namespace = "",
+    headers = {
+        "float3.h": "//tools/dctl-testing:float3_shim",
+        "grade.h": ":header[header]",
+        "ray.h": "ray.h",
+        "ray_samples.h": ":geometry[samples]",
+    },
+)
+
+generate(
+    name = "ray-audit",
+    outputs = {"report": "audit.json"},
+    tool = ":ray_audit_tool",
+    visibility = ["//libraries/perceptual-grade-lut-fit:"],
+)
