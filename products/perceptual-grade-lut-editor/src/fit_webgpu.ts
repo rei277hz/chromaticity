@@ -7,7 +7,7 @@
  * partial sums in Float64 and checks that every lattice vertex contributed.
  */
 
-import grade from "./a02.wgsl?raw";
+import grade from "./editor_grade.wgsl?raw";
 
 const CANDIDATE_STRIDE = 139;
 const WORKGROUP = 64;

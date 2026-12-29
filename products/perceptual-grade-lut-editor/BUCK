@@ -17,11 +17,10 @@ _RUST_DEPS = [
 
 python_tool(
     name = "editor_generator",
-    srcs = {"a02_editor.py": "tools/a02_editor.py"},
-    main_module = "a02_editor",
+    srcs = {"editor_constants.py": "tools/editor_constants.py"},
+    main_module = "editor_constants",
     deps = [
-        "//libraries/perceptual-grade-lut-fit:a02_linear",
-        "//libraries/perceptual-grade-lut-fit:a02_spec",
+        "//libraries/perceptual-grade-lut-fit:editor_contract",
     ],
 )
 
@@ -31,16 +30,16 @@ export_file(
 )
 
 generate(
-    name = "a02",
+    name = "editor_grade",
     args = ["--shader", "$(location :grade_shader)"],
-    outputs = {"rs": "a02.rs", "ts": "a02.ts", "wgsl": "a02.wgsl"},
+    outputs = {"rs": "editor_grade.rs", "ts": "editor_grade.ts", "wgsl": "editor_grade.wgsl"},
     tool = ":editor_generator",
 )
 
 rust_library(
     name = "lib",
     srcs = _RUST_SOURCES,
-    mapped_srcs = {":a02[rs]": "src/a02.rs"},
+    mapped_srcs = {":editor_grade[rs]": "src/editor_grade.rs"},
     crate = _CRATE,
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -54,15 +53,15 @@ rust_library(
 
 # Generate public reference cases for tests only, outside the WASM and site graphs.
 generate(
-    name = "a02_cases",
-    args = ["--fixtures", "$(location //libraries/perceptual-grade-lut-fit:a02_fixtures[json])"],
-    outputs = {"rs": "a02_cases.rs"},
+    name = "editor_grade_cases",
+    args = ["--fixtures", "$(location //libraries/perceptual-grade-lut-fit:editor_fixtures[json])"],
+    outputs = {"rs": "editor_grade_cases.rs"},
     tool = ":editor_generator",
 )
 
 _TEST_SOURCES = {
-    ":a02[rs]": "src/a02.rs",
-    ":a02_cases[rs]": "src/a02_cases.rs",
+    ":editor_grade[rs]": "src/editor_grade.rs",
+    ":editor_grade_cases[rs]": "src/editor_grade_cases.rs",
 }
 
 rust_test(
@@ -114,8 +113,8 @@ source_tree(
         "tsconfig.json",
         "vite.config.ts",
     ])} | {
-        "src/a02.ts": ":a02[ts]",
-        "src/a02.wgsl": ":a02[wgsl]",
+        "src/editor_grade.ts": ":editor_grade[ts]",
+        "src/editor_grade.wgsl": ":editor_grade[wgsl]",
         "src/wasm/grade_pkg": ":wasm",
     },
 )
@@ -196,7 +195,7 @@ python_test(
     base_module = "perceptual_grade_lut_editor_browser",
     env = {
         "PG_LUT_EDITOR_GPU_CASES": "$(location :gpu_cases)",
-        "PG_LUT_EDITOR_GPU_SHADER": "$(location :a02[wgsl])",
+        "PG_LUT_EDITOR_GPU_SHADER": "$(location :editor_grade[wgsl])",
     } if name == "browser_gpu" else {},
     resources = {
         "site.zip": ":site",

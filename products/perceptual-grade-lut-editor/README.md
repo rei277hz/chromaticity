@@ -12,7 +12,7 @@ On **Grade**, select a stage and edit its sliders. The Linear, Warp, Tone, Black
 - Resolve `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE` flags are retained in repaired exports and shown in Setup. Their numerical conversion is not applied by the editor.
 - Changing working resolution resamples the composed input LUT, updates the viewport, and clears the fit score while retaining Grade settings. Changing output resolution leaves fitting and the viewport unchanged. A 1D-only input defaults to 33³ for both working and output grids.
 - Rec.709/Cineon input and Rec.709/Gamma 2.4 output are the initial selections. Set them to match the file's actual encoding. Sony S-Gamut3 and Sony S-Gamut3.Cine are separate gamut options. ACES AP1 and ACEScct are available as ordinary codec choices.
-- Grade uses **A02_1000 Open Forward** from [the fitting library](../../libraries/perceptual-grade-lut-fit/README.md). Its 62 controls operate on scene-linear XYZ D65 with white at 203 nits. The stage order is Linear, Warp hue and density, H–K Tone and Color Follows Contrast, Black Level, Toning, Saturation, Compression, then Warp Exposure. The editor leaves the result open, with no Output gamut compression or ACES display transform.
+- Grade uses **LUT Editor Open Forward** from [the fitting library](../../libraries/perceptual-grade-lut-fit/README.md). Its 62 controls operate on scene-linear XYZ D65 with white at 203 nits. The stage order is Linear, Warp hue and density, H–K Tone and Color Follows Contrast, Black Level, Toning, Saturation, Compression, then Warp Exposure. The editor leaves the result open, with no Output gamut compression or ACES display transform.
 - Shadows, Midtones and Highlights input EV are offsets relative to their respective Tone destinations at 203/1024, 50.75 and 1,000 nits. Each starts at zero. A +1 EV offset maps twice the source luminance to the same destination. The diagram shows positions relative to white. Tone Tangent covers ±4 stops and Warp Exposure covers ±1 EV per hue. Midpoint hue moves by a percentage of half the gap between the two destination hues.
 - Black Level uses the signed curve with a rational positive branch and fades out at the Midtones landmark. Toning uses five a/b pairs, a smooth fade from black and linear highlight continuation. The compression slope range depends on the decoded saturation knee.
 - Editor fitting gives each working-grid vertex equal weight. The fitting study uses image weights, so the two optimizers can produce different settings. DCTL and Blender clipboard handoff are deferred.
@@ -34,7 +34,7 @@ Build the deployable archive with the repository's remote Buck2 toolchain. Extra
 buck2 build --remote-only //products/perceptual-grade-lut-editor:site --show-output
 ```
 
-Buck generates Rust controls and constants, TypeScript diagram landmarks and WebGPU viewing constants from the shared A02 specification. The site contains the compiled Rust/WASM grade and the WebGPU shader. Python, JAX, fitting datasets and reference fixtures stay outside the site.
+Buck generates Rust controls and constants, TypeScript diagram landmarks and WebGPU viewing constants from the shared LUT Editor specification. The site contains the compiled Rust/WASM grade and the WebGPU shader. Python, JAX, fitting datasets and reference fixtures stay outside the site.
 
 The build stages the pinned Node, Vite, TypeScript, and wasm-bindgen tooling from the existing Buck download rules. It does not need npm or network access on the worker.
 

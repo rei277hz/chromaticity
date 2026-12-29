@@ -1,10 +1,10 @@
-"""Compile the fitter's A02_1000 contract for the browser without shipping Python."""
+"""Compile the fitter's LUT Editor contract for the browser without shipping Python."""
 import argparse
 import json
 import math
 from pathlib import Path
 
-from color_tools.perceptual_grade_lut_fit import a02_linear as linear, a02_spec as spec
+from color_tools.perceptual_grade_lut_fit.editor_contract import FIXTURE_MODEL, linear, spec
 
 
 # The editor's slider pages and packed Warp rows have a fixed local order.
@@ -22,7 +22,7 @@ def sliders():
         "saturation_knee", "compression_slope",
     ]
     if len(names) != 62 or set(names) != controls.keys():
-        raise ValueError("A02 control IDs changed. Update the editor's open grade layout.")
+        raise ValueError("LUT Editor control IDs changed. Update the editor's open grade layout.")
     return [controls[name] for name in names]
 
 
@@ -78,8 +78,8 @@ def fixtures(data):
     def triples(points):
         return json.dumps([list(map(float, row)) for row in points], allow_nan=False)
 
-    if data["model"] != "A02-1000":
-        raise ValueError("Expected A02_1000 conformance data")
+    if data["model"] != FIXTURE_MODEL:
+        raise ValueError("Expected LUT Editor conformance data")
     cases = []
     ordered = sliders()
     for case in data["cases"]:
@@ -110,12 +110,12 @@ def main():
     out = args.output_dir
     out.mkdir(exist_ok=True, parents=True)
     if args.fixtures:
-        (out / "a02_cases.rs").write_text(fixtures(json.loads(args.fixtures.read_text())))
+        (out / "editor_grade_cases.rs").write_text(fixtures(json.loads(args.fixtures.read_text())))
         return
-    (out / "a02.rs").write_text(rust())
-    (out / "a02.wgsl").write_text(shader(args.shader.read_text()))
+    (out / "editor_grade.rs").write_text(rust())
+    (out / "editor_grade.wgsl").write_text(shader(args.shader.read_text()))
     levels = {k: math.log2(v / spec.REFERENCE) for k, v in spec.DESTINATIONS.items()}
-    (out / "a02.ts").write_text(
+    (out / "editor_grade.ts").write_text(
         f"export const TONE_EV = {json.dumps(levels)};\n"
         f"export const ANCHORS = {json.dumps(spec.HUES)};\n"
     )

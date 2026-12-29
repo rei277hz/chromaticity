@@ -77,7 +77,7 @@ function blackCube() {
 
 // Replay the scorer's WGSL apply() directly to catch an incorrect stage even
 // when the optimizer picks reset or aggregate losses happen to agree.
-async function checkA02Shader(page) {
+async function checkGradeShader(page) {
   const cases = JSON.parse(await readFile(argument("--cases"), "utf8"));
   const shader = await readFile(argument("--shader"), "utf8");
   const candidates = [], samples = [], references = [];
@@ -512,7 +512,7 @@ try {
     };
   });
   await page.goto(siteUrl, { waitUntil: "networkidle" });
-  if (webgpuMode) await checkA02Shader(page);
+  if (webgpuMode) await checkGradeShader(page);
   assert.equal(await page.locator("h1").textContent(), "LUT editor");
   assert.equal(await page.locator("#controls-heading").textContent(), "Grade");
   await currentRender(page);

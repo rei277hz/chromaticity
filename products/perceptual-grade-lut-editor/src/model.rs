@@ -1,4 +1,4 @@
-//! A02_1000 Open Forward in scene-linear XYZ D65.
+//! LUT Editor Open Forward in scene-linear XYZ D65.
 //! Linear, hue and density Warp, H–K Tone and Follow, Black Level, Toning,
 //! Saturation, Compression, and late Warp Exposure.
 pub(crate) const CONTROL_COUNT: usize = 62;
@@ -6,7 +6,7 @@ pub(crate) const GPU_STRIDE: usize = 139;
 type Triple = [f64; 3];
 type Matrix = [Triple; 3];
 
-include!("a02.rs");
+include!("editor_grade.rs");
 const BRADFORD: Matrix = [
     [0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296],
 ];
@@ -554,10 +554,10 @@ impl PreparedGrade {
 mod tests {
     use super::*;
 
-    include!("a02_cases.rs");
+    include!("editor_grade_cases.rs");
 
     #[test]
-    fn a02_open_forward_matches_live_fp64_reference() {
+    fn editor_grade_open_forward_matches_live_fp64_reference() {
         for &(name, ref settings, inputs, outputs) in CASES {
             let grade = PreparedGrade::new(settings).expect(name);
             for (&input, &expected) in inputs.iter().zip(outputs) {
