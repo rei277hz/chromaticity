@@ -14,12 +14,16 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const root = resolve(process.env.B20_REVIEW);
-const keyPath = resolve(root, 'reveal/key.json');
+const keyPath = resolve(process.env.B27_KEY || resolve(root, 'reveal/key.json'));
 const key = JSON.parse(await readFile(keyPath, 'utf8'));
-const manifest = JSON.parse(await readFile(resolve(root, 'reveal/manifest.json'), 'utf8'));
+const manifestPath = process.env.B27_MANIFEST || resolve(root, 'reveal/manifest.json');
+const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 const b21 = manifest.study === 'B21';
 const b23 = manifest.study === 'B23';
-const numbered = b21 || b23;
+const b27 = manifest.study === 'B27';
+const combined = b27 && manifest.round === 2;
+const hasTie = b23 || b27;
+const numbered = b21 || hasTie;
 assert.equal(key.study_id, manifest.study_id);
 const ids = key.pairs.map(pair => pair.pair);
 const fullIds = Array.from({length: numbered ? ids.length : 384}, (_, i) => String(i + 1).padStart(3, '0'));
@@ -28,8 +32,10 @@ const blockSize = short || numbered ? 16 : 32;
 const label = numbered ? manifest.label : short ? 'B20-short' : 'B20';
 if (b21) assert.match(label, /^B21-round-[0-9]{3}$/);
 if (b23) assert.match(label, /^B23-round-00[12]$/);
+if (b27) assert.equal(label, combined ? 'B27-round-002' : 'B27-round-001');
 const viewerURL = pathToFileURL(resolve(root, 'index.html')).href;
-const renditionURL = (id, side) => new URL('pairs/' + id + '-' + side + '.jpg', viewerURL).href;
+const hdr = id => combined && Number(id) > manifest.sdr_pairs;
+const renditionURL = (id, side) => new URL('pairs/' + id + '-' + side + (hdr(id) ? '.png' : '.jpg'), viewerURL).href;
 const downloadName = label + '-scores';
 const header = numbered ? 'pair,choice,notes,study_id' : 'pair,choice,notes';
 const suffix = numbered ? ',' + key.study_id : '';
@@ -49,7 +55,7 @@ try {
   page.on('pageerror', error => errors.push(error));
   page.on('request', request => {
     const url = request.url();
-    if (/^https?:|\/reveal\//.test(url) || (/\.jpg$/.test(url) && !imageURLs.has(url))) {
+    if (/^https?:|\/reveal\//.test(url) || (/\.(jpg|png)$/.test(url) && !imageURLs.has(url))) {
       errors.push(Error('Unexpected request ' + url));
     }
   });
@@ -62,6 +68,18 @@ try {
     assert.equal(await el('B').isVisible(), mode !== 'A');
     assert.equal(await page.locator('#views [aria-pressed=true]').getAttribute('data-view'), mode);
   };
+  async function checkViewButtons(viewer, minWidth) {
+    const pane = await viewer.locator('#stage .pane:visible').last().boundingBox();
+    const buttons = viewer.locator('#views button');
+    assert.equal(await buttons.count(), 3);
+    const end = await buttons.last().boundingBox();
+    const gap = end.y - (pane.y + pane.height);
+    assert(gap >= 0 && gap <= 24, 'View buttons should sit just below the panes');
+    assert(Math.abs(end.x + end.width - pane.x - pane.width) <= 1, 'Align controls to the right pane edge');
+    assert(await buttons.evaluateAll((items, width) => items.every(button =>
+      button.getBoundingClientRect().width >= width && getComputedStyle(button).touchAction === 'manipulation'),
+      minWidth));
+  }
   async function opened(pair) {
     await page.waitForFunction(({id, urls}) => document.querySelector('#jump').value === id &&
       !document.querySelector('#rating').disabled && document.querySelector('#loading').hidden &&
@@ -71,6 +89,13 @@ try {
       }), {id:pair, urls:{A:renditionURL(pair, 'A'), B:renditionURL(pair, 'B')}});
     await visible(key.pairs.find(p => p.pair === pair).first);
     assert.equal(await el('fit').getAttribute('aria-pressed'), 'true');
+    if (combined) {
+      assert.equal(await el('range').innerText(), hdr(pair) ? 'HDR · PQ' : 'SDR');
+      const high = await page.evaluate(() => matchMedia('(dynamic-range: high)').matches);
+      assert.equal(await el('warning').isVisible(), hdr(pair) && !high);
+      assert(await page.locator('#A img').evaluate(img => !CSS.supports('dynamic-range-limit', 'no-limit') ||
+        getComputedStyle(img).getPropertyValue('dynamic-range-limit') === 'no-limit'));
+    }
   }
   async function jump(pair) {
     await el('jump').selectOption(pair);
@@ -109,8 +134,9 @@ try {
   const blind = await page.locator('body').innerText() + await el('guide').textContent();
   assert(!/B16|B17|B18|B22|AgX|Khronos|ACES|OpenDRT|Power|Pivot|Tail|\.exr|strength|knee|density|softness/i.test(blind));
   assert(!blind.includes(key.study_id));
-  assert.equal(await page.locator('[data-choice=Tie]').count(), b23 ? 1 : 0);
-  if (b23) assert.match(blind, /Same = looks identical · Tie = visible difference, no preference/);
+  if (b27) assert(!/relative chroma|absolute chroma/i.test(blind));
+  assert.equal(await page.locator('[data-choice=Tie]').count(), hasTie ? 1 : 0);
+  if (hasTie) assert.match(blind, /Same = looks identical · Tie = visible difference, no preference/);
 
   // View keys must never score. Switching single views keeps the same image coordinates.
   await press('1');
@@ -134,6 +160,7 @@ try {
   assert.deepEqual(await position('B'), after);
   await press('3');
   await visible('both');
+  await checkViewButtons(page, 110);
   assert.deepEqual(await position('A'), await position('B'));
   await press('f');
   assert.equal(await el('fit').getAttribute('aria-pressed'), 'true');
@@ -157,7 +184,7 @@ try {
   await el('notes').fill(note);
   await press('Escape');
   await press('t');
-  if (b23) {
+  if (hasTie) {
     if (ids.length > 1) await opened(ids[1]);
     await scored(1);
     assert.deepEqual(JSON.parse(await download('json')).scores[0], {pair:ids[0], choice:'Tie', notes:note});
@@ -168,7 +195,7 @@ try {
   await scored(0);
   if (numbered && ids.length < 11) {
     // A final round can have only one eligible pair. Score it in place.
-    const labels = b23 ? ['Tie', 'Same', 'A', 'B', 'Neither'] : ['A', 'B', 'Same', 'Neither'];
+    const labels = hasTie ? ['Tie', 'Same', 'A', 'B', 'Neither'] : ['A', 'B', 'Same', 'Neither'];
     const expected = ids.map((pair, i) => ({pair, choice:labels[i % labels.length], notes:i ? '' : note}));
     for (const [i, row] of expected.entries()) {
       assert(await el('reveal').isHidden());
@@ -289,6 +316,37 @@ try {
         pair, choice: pair === ids[2] ? '' : 'B', notes: 'note ' + pair
       })));
     }
+    if (combined) {
+      // Carry forward only the original SDR cases and resume at the first blank HDR case.
+      const count = manifest.sdr_pairs;
+      const original = [header, ...ids.slice(0, count).map(id =>
+        id + ',A,original,' + manifest.original_study_id)].join('\r\n');
+      await rejectCSV(original.replace(manifest.original_study_id, key.study_id));
+      await rejectCSV(original.replace(ids[1] + ',A,', ids[0] + ',A,'));
+      page.once('dialog', dialog => dialog.accept());
+      await upload('import', asCSV(original));
+      await opened(ids[count]);
+      await scored(count);
+      await press('ArrowLeft');
+      await opened(ids[count - 1]);
+      assert.equal(await el('notes').inputValue(), 'original');
+      await press('ArrowRight');
+      await opened(ids[count]);
+      await press('3');
+      await visible('both');
+      await press('z');
+      assert.deepEqual(await position('A'), await position('B'));
+      await press('b');
+      await opened(ids[count + 1]);
+      page.once('dialog', dialog => dialog.accept());
+      await upload('import', asCSV(original));
+      await page.waitForFunction(() => document.querySelector('#undo').disabled);
+      await opened(ids[count + 1]);
+      await scored(count + 1);
+      const restored = JSON.parse(await download('json'));
+      assert.equal(restored.study_id, key.study_id);
+      assert.equal(restored.scores[count].choice, 'B');
+    }
     page.once('dialog', dialog => dialog.accept());
     await upload('import', resolve(root, 'scores.csv'));
     await opened(ids[0]);
@@ -307,12 +365,12 @@ try {
     // Exercise the end of a long session without replaying every navigation event.
     const [penultimate, last] = ids.slice(-2);
     const partial = csv.replace(/^(\d{3}),,/gm, (row, id) =>
-      id === penultimate || id === last ? row : id + (b23 ? ',Tie,' : ',Same,'));
+      id === penultimate || id === last ? row : id + (hasTie ? ',Tie,' : ',Same,'));
     page.once('dialog', dialog => dialog.accept());
     await upload('import', asCSV(partial));
     await opened(penultimate);
     await scored(ids.length - 2);
-    if (b23) assert.equal(JSON.parse(await download('json')).scores[4].choice, 'Tie');
+    if (hasTie) assert.equal(JSON.parse(await download('json')).scores[4].choice, 'Tie');
     await press('ArrowRight');
     await opened(last);
     await press('ArrowRight');
@@ -358,6 +416,13 @@ try {
     for (const [index, pair] of key.pairs.entries()) {
       for (const side of ['A', 'B']) {
         const item = pair[side], text = cells[index][side];
+        if (b27) {
+          assert(text.startsWith(item.law === 'relative' ? 'Relative chroma' : 'Absolute chroma'));
+          for (const field of ['Strength', 'Knee', 'Density']) {
+            assert(text.includes(field + ' ' + item[field.toLowerCase()]));
+          }
+          continue;
+        }
         if (b23) {
           assert(text.startsWith(item.softness === .75 ? 'B22 · Shape 0' : 'B23'));
           for (const field of ['Softness', 'Strength', 'Knee', 'Density']) {
@@ -384,6 +449,21 @@ try {
   await press('Escape');
   await page.setViewportSize({width: 390, height: 820});
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const phone = await browser.newPage({offline: true, isMobile: true, hasTouch: true,
+    viewport: {width: 390, height: 820}});
+  phone.on('pageerror', error => errors.push(error));
+  await phone.goto(viewerURL);
+  await phone.waitForSelector('#rating:enabled');
+  for (const mode of ['A', 'B', 'both']) {
+    const button = phone.locator('#views [data-view=' + mode + ']');
+    await button.tap();
+    await button.tap();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    assert.equal(await phone.locator('#jump').inputValue(), ids[0]);
+    assert.equal(await phone.locator('#bar').evaluate(bar => bar.value), 0);
+    assert(await phone.evaluate(() => visualViewport.scale === 1 && document.documentElement.scrollWidth <= 390));
+  }
+  await checkViewButtons(phone, 95);
   if (errors.length) throw errors[0];
 } finally {
   await browser.close();

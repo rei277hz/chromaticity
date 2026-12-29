@@ -95,11 +95,11 @@ def numeric_figures(author):
     adaptation = ref.evaluate_stage("linear", np.eye(3), dict(source_x=.38, source_y=.35)).T
     cone = color.CAT16 @ adaptation @ np.linalg.inv(color.CAT16)
     gains = author.table("linear-cone-gains", x=np.arange(1, 4), y=np.diag(cone))
-    body = [GROUP_BEGIN, panel(r"xlabel={Position around white},ylabel={Relative $Y$},"
+    body = [GROUP_BEGIN, panel(r"xlabel={Axis position (D65 at 0)},ylabel={Relative $Y$},"
                              r"title={Balance response}," + LEGEND_BELOW)]
     for index, label in enumerate(("Cyan--Red", "Yellow--Blue")):
         body.extend((line(basis, f"default{index}", label + " / default", COLORS[index]),
-                     line(basis, f"balanced{index}", label + " / UI $+0.4$", COLORS[index] + ",dashed")))
+                     line(basis, f"balanced{index}", label + " / $+0.4$ stops", COLORS[index] + ",dashed")))
     body.extend((panel(r"ylabel={CAT16 gain},title={$(0.38,0.35)\to D65$},"
                        r"xtick={1,2,3},xticklabels={Cone 1,Cone 2,Cone 3},ymin=0,ybar,bar width=9pt"),
                  line(gains, options="bookblue,fill=bookblue"),

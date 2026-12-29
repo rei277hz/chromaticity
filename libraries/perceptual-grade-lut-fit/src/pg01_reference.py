@@ -121,7 +121,7 @@ def _mode(inverse, gamut, clip_negative):
 
 
 def _linear(theta, inverse):
-    matrix = np.asarray(linear.linear_matrix(theta[:9]))
+    matrix = np.asarray(linear.linear_matrix(theta[:9], DESIGN.linear_axes))
     if not inverse:
         return matrix
     if np.linalg.matrix_rank(matrix) < 3:

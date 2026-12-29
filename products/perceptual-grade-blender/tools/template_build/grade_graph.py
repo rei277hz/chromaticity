@@ -4,7 +4,6 @@ import math
 
 from ..kernel import pg01_spec as spec
 from ..kernel.prepare import _REGION_KNEE, _REGION_OFFSET, _REGION_PEAK, _REGION_SLOPE
-from ..kernel.settings import SATURATION_AXIS_SCALE
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -278,7 +277,7 @@ class ParameterGraph(Graph):
     def saturate(self, state, *, inverse=False):
         return self._radial(state, self._saturation_gain(state.J_A, state.chroma, inverse))
 
-    def _regional_control(self, h):
+    def _regional_stops(self, h):
         """Fade the active slider over the two sides of its integrated smoothstep."""
         x = self.minimum(self.mul(.01, h), _REGION_PEAK)
         delta = self.sub(x, 1.)
@@ -298,41 +297,13 @@ class ParameterGraph(Graph):
         fade = self.select(outer, self.sub(1., area), area)
         _, low_control, high_control, _ = self._parameter_lanes(WARP_APPEARANCE_SLOT)
         control = self.select(shadow, low_control, high_control)
-        return control, self.mul(fade, control)
-
-    def _regional_gain(self, saturation, control, faded, inverse):
-        """Solve the inverse in positive odds, keeping the gain finite at both rims."""
-        a, b = self.madd(-.5, control, 1.), self.madd(.5, control, 1.)
-        af, bf = self.add(a, faded), self.sub(b, faded)
-        u = v = saturation
-        if inverse:
-            complement = self.sub(1., v)
-            left, right = self.mul(a, v), self.mul(b, complement)
-            k = self.sub(self.mul(af, complement), self.mul(bf, v))
-            root = self.sqrt(self.madd(self.mul(4., left), right, self._square(k)))
-            negative = self.lt(k, 0.)
-            numerator = self.select(negative, self.sub(root, k), self.mul(2., left))
-            other = self.select(negative, self.mul(2., right), self.add(root, k))
-            u = self.div(numerator, self.add(numerator, other))
-        complement = self.sub(1., u)
-        denom = self.madd(a, complement, self.mul(b, u))
-        scale = self.madd(af, complement, self.mul(b, u))
-        rest = self.madd(a, complement, self.mul(bf, u))
-        if not inverse:
-            v = self.div(self.mul(u, scale), denom)
-        product = self.mul(self.mul(denom, rest), self.add(1., v))
-        gain = self.mul(scale, self.sqrt(self.div(self.add(1., u), product)))
-        return self.div(1., gain) if inverse else gain
+        return self.mul(fade, control)
 
     def regional(self, state, *, inverse=False):
-        """Edit globally adjusted saturation, then restore H–K brightness."""
+        """Apply raw saturation stops at fixed H–K brightness."""
         h, ja, chroma = state.magnitude, state.J_A, state.chroma
-        control, faded = self._regional_control(h)
-        initial = self._saturation_gain(ja, chroma, False)
-        adjusted = self.mul(chroma, initial)
-        sat = self.div(adjusted, self.hypot(adjusted, self.mul(SATURATION_AXIS_SCALE, ja)))
-        gain = self.mul(initial, self._regional_gain(sat, control, faded, inverse))
-        gain = self.mul(gain, self._saturation_gain(ja, self.mul(chroma, gain), True))
+        faded = self._regional_stops(h)
+        gain = self.power(2., self.mul(-1., faded) if inverse else faded)
         active = self.mul(self.abs(self.sign(faded)), self.mul(self.abs(self.sign(ja)), self.lt(0., chroma)))
         ray = self._ray_gain(ja, self.mul(chroma, gain), h)
         radial = self.select(active, self.mul(gain, ray), 1.)

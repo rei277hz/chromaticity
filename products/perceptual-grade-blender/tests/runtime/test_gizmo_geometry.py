@@ -123,6 +123,15 @@ class GizmoGeometryTests(unittest.TestCase):
                         display._PALETTE["C"], 2 * box["scale"],
                     )
 
+    def test_density_rail_uses_asymmetric_range_and_preserves_precise_edits(self):
+        g = self.output_geometry
+        field = "compression_density"
+        self.assertAlmostEqual(g.position(field, 0.), .375)
+        for box in self.output_boxes():
+            rect = box["output_sliders"][field]
+            for fraction, expected in ((-1., -.6), (-.3745, -.5992), (0., 0.), (.123, .1968), (1., 1.)):
+                self.assertAlmostEqual(g.drag_value(rect, field, 0., fraction * rect[2]), expected)
+
     def test_exact_tone_at_all_drag_targets_and_fixed_white(self):
         for ev in ((0., 0., 0.), (-1., .5, -1.), (2., -.25, 1.)):
             tone = self.settings.ToneSettings(input_ev=ev, shadow_contrast=.8)
@@ -251,7 +260,7 @@ class GizmoGeometryTests(unittest.TestCase):
         samples = np.broadcast_to(g._SAMPLES[:, None, :], (len(g._SAMPLES), len(levels), 3))
         ray = self.kernel.warp6.ray(samples, levels[None, :])
         for shadow, highlight, contrast, stops in (
-                (1.6, -1.6, 1., 0.), (-1.6, 1.6, .1, .625), (.75, -.6, 4., -1.5)):
+                (2., -2., 1., 0.), (-2., 2., .1, .625), (.75, -.6, 4., -1.5)):
             appearance = self.settings.AppearanceSettings(contrast, stops, shadow, highlight)
             grade = self.kernel.prepare(self.kernel.Settings(appearance=appearance))
             chart = grade.forward_chart(ray)
@@ -268,24 +277,25 @@ class GizmoGeometryTests(unittest.TestCase):
         g = self.distribution_geometry
         for rect, scale in self.distribution_plots():
             x, y, width, height = rect
-            for stops in (-3., -.35, 0., .7, 3.):
-                appearance = self.settings.AppearanceSettings(1.75, stops, .4, -.3)
+            for contrast, stops in ((4., -3.), (.1, -.35), (1., 0.), (1.75, .7), (4., 3.)):
+                appearance = self.settings.AppearanceSettings(contrast, stops, .4, -.3)
                 handles = g.regional_handles(rect, appearance)
                 for mode, point in handles.items():
                     self.assertEqual(g.control_at(rect, appearance, tuple(map(round, point)), scale), mode)
                     value = getattr(appearance, mode)
-                    drag = partial(g.drag_values, mode, (value,), rect=rect, saturation_stops=stops)
+                    drag = partial(g.drag_values, mode, (value,), rect=rect,
+                                   saturation_stops=stops, saturation_contrast=contrast)
                     self.assertEqual(drag(0., height), (value,))
                     other = next(name for name in handles if name != mode)
-                    for target in (-1.6, -.5, 0., .75, 1.6):
+                    for target in (-2., -.5, 0., .75, 2.):
                         moved = g.regional_handles(rect, replace(appearance, **{mode: target}))
                         self.assertEqual(moved[other], handles[other])
                         self.assertEqual(moved[mode][1], point[1])
                         delta = moved[mode][0] - point[0]
                         self.assertGreater(delta * (target - value), 0.)
                         self.assertAlmostEqual(drag(delta, height)[0], target)
-                    self.assertEqual(drag(-width, 0.), (-1.6,))
-                    self.assertEqual(drag(width, 0.), (1.6,))
+                    self.assertEqual(drag(-width, 0.), (-2.,))
+                    self.assertEqual(drag(width, 0.), (2.,))
                 for u in (.15, .5, .95):
                     self.assertEqual(g.control_at(rect, appearance, (x + width * u, y + height * .5), scale),
                                      "saturation_stops")
@@ -295,10 +305,10 @@ class GizmoGeometryTests(unittest.TestCase):
 
     def test_distribution_contrast_samples_match_the_global_grade(self):
         g = self.distribution_geometry
-        positions = np.array((.25, .45, .75))
+        positions = np.array((.25, .5, .75))
         samples = np.zeros((3, 3))
         samples[:, 0] = 50.
-        samples[:, 1] = 50. * self.settings.SATURATION_AXIS_SCALE * positions / np.sqrt(1. - positions**2)
+        samples[:, 1] = 50. * self.kernel.pg01_spec.SATURATION_PIVOT * np.array((.5, 1., 2.))
         for contrast, stops in ((.1, -2.), (.1, 2.), (1., 0.), (1., -1.),
                                 (1.75, .375), (4., -2.), (4., 2.)):
             appearance = self.settings.AppearanceSettings(saturation_contrast=contrast, saturation_stops=stops)
@@ -306,7 +316,7 @@ class GizmoGeometryTests(unittest.TestCase):
             moved = grade.forward_chart(samples)
             xy = self.appearance_scope.saturation_coordinates(moved[:, 0], moved[:, 1:])
             expected = np.linalg.norm(xy, axis=1)
-            regional = replace(appearance, shadow_saturation=-1.6, highlight_saturation=1.6)
+            regional = replace(appearance, shadow_saturation=-2., highlight_saturation=2.)
             for rect, scale in self.distribution_plots():
                 with self.subTest(rect=rect, contrast=contrast, stops=stops):
                     x, y, width, height = rect
@@ -368,6 +378,26 @@ class GizmoGeometryTests(unittest.TestCase):
                             contrast, = drag((1.25,), dx, 15.)
                             self.assertAlmostEqual(contrast, target)
                             self.assertAlmostEqual(drag((contrast,), -dx, 0.)[0], 1.25)
+
+    def test_saturation_axis_labels_show_raw_values_and_regional_readouts_show_stops(self):
+        display = self.display
+        settings = self.kernel.Settings()
+        p = self.kernel.pg01_spec.SATURATION_PIVOT
+        for rect, scale in self.distribution_plots():
+            box = self.geometry.layout("TONE", 1200 * scale, 900 * scale, scale)
+            box["appearance"] = rect
+            with (patch.dict(sys.modules, gpu=Mock()),
+                  patch.multiple(display, _fill=Mock(), _lines=Mock(), _text=Mock(),
+                                 _contrast_caps=Mock(), _draw_regional_contours=Mock()),
+                  patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                display._draw_appearance(box, None, "grade", settings.tone, settings.appearance, None)
+                labels = [call.args[0] for call in display._text.call_args_list
+                          if call.args[2] == rect[1] - 13 * scale]
+                expected = ["0", f"{p / 2:.4g}", f"{p:.4g}", f"{2 * p:.4g}", "∞"]
+                self.assertEqual(labels, expected[::2] if rect[2] < 124 * scale else expected)
+                for name in self.distribution_geometry.REGIONAL_HANDLES:
+                    readout = display._tone_readout(name, settings.linear, settings.tone, settings.appearance)
+                    self.assertIn("+0.000 stops", readout)
 
     def test_tone_draws_the_active_control_and_no_sliders(self):
         display = self.display
@@ -490,14 +520,32 @@ class GizmoGeometryTests(unittest.TestCase):
                 center = x + radius + radius * cx, y + radius + radius * cy
                 selected.circle.assert_any_call(center, 5., display._PALETTE["C"], 2.)
 
-    def test_linear_guides_use_half_opacity_orange_and_neutral_skin_line(self):
-        rect = self.geometry.layout("LINEAR", 1200, 900)["scope"]
-        center = (rect[0] + rect[2] * .5, rect[1] + rect[3] * .5)
-        targets = self.geometry.scope_targets(rect)
-        colors = self.display._PALETTE
-        lines, circles, labels = Mock(), Mock(), Mock()
-        with patch.multiple(self.display, _lines=lines, _circle=circles, _text=labels):
-            self.display._guides(rect, 1.)
+    def test_linear_page_draws_six_fixed_75_percent_targets_and_four_live_handles(self):
+        display = self.display
+        box = self.geometry.layout("LINEAR", 1200, 900)
+        rect = box["scope"]
+        x, y, side, _ = rect
+        radius = side * .5
+        center = (x + radius, y + radius)
+        bars = {"R": (.75, 0., 0.), "Y": (.75, .75, 0.), "G": (0., .75, 0.),
+                "C": (0., .75, .75), "B": (0., 0., .75), "M": (.75, 0., .75)}
+        targets = {}
+        for label, (r, g, b) in bars.items():
+            luma = .2126 * r + .7152 * g + .0722 * b
+            offset = np.array(((b - luma) / 1.8556, (r - luma) / 1.5748))
+            targets[label] = np.asarray(center) + offset * (radius / self.geometry.CHROMA_LIMIT)
+
+        def render(linear):
+            lines, circles, labels = Mock(), Mock(), Mock()
+            with patch.multiple(display, _fill=Mock(), _lines=lines, _circle=circles,
+                                _text=labels, _exposure_slider=Mock()):
+                display._draw_linear(box, None, "grade", linear)
+            return lines, circles, labels
+
+        neutral = self.settings.LinearSettings()
+        lines, circles, labels = render(neutral)
+        moved_lines, moved_circles, moved_labels = render(replace(neutral, spread=(40., -30.)))
+        colors = display._PALETTE
 
         orange_half = (*colors["orange"][:3], .5)
         rings = [call.args for call in circles.call_args_list
@@ -506,21 +554,38 @@ class GizmoGeometryTests(unittest.TestCase):
         self.assertEqual(rings[0][2], orange_half)
         self.assertEqual(rings[0][3], 1.)
 
+        def target_strokes(draw):
+            return {call.kwargs["cache"][-1]: (tuple(call.args[0]), *call.args[1:])
+                    for call in draw.call_args_list
+                    if call.kwargs.get("cache", (None,))[0] == "target"}
+
+        strokes = target_strokes(lines)
+        self.assertEqual(strokes, target_strokes(moved_lines))
+        self.assertEqual(set(strokes), set(targets))
+        self.assertEqual(labels.call_args_list, moved_labels.call_args_list)
         for label, point in targets.items():
             with self.subTest(target=label):
-                target = next(
-                    call.args for call in lines.call_args_list
-                    if call.kwargs.get("cache") == ("target", rect, 1., label)
-                )
-                self.assertEqual(target[1], orange_half)
+                vertices, color, _ = strokes[label]
+                self.assertEqual(color, orange_half)
+                np.testing.assert_allclose(np.min(vertices, axis=0), point - 7., atol=1e-6, rtol=0.)
+                np.testing.assert_allclose(np.max(vertices, axis=0), point + 7., atol=1e-6, rtol=0.)
                 text_call = next(call.args for call in labels.call_args_list
                                  if call.args[0] == label)
                 self.assertEqual(text_call[4], orange_half)
                 self.assertFalse(any(
-                    tuple(call.args[0]) == (center, point)
+                    call.args[0] == (center, tuple(point))
                     for call in lines.call_args_list
                     if isinstance(call.args[0], tuple)
                 ), f"Unexpected center-to-{label} target segment")
+
+        self.assertEqual(circles.call_count, 5)
+        self.assertEqual(moved_circles.call_count, 5)
+        for label in ("R", "C", "B", "Y"):
+            with self.subTest(handle=label):
+                initial = next(call.args[0] for call in circles.call_args_list if call.args[2] == colors[label])
+                moved = next(call.args[0] for call in moved_circles.call_args_list if call.args[2] == colors[label])
+                np.testing.assert_allclose(initial, targets[label], atol=1e-6, rtol=0.)
+                self.assertGreater(math.dist(initial, moved), 1.)
 
         skin = next(call.args for call in lines.call_args_list
                     if call.args[1] == (*colors["reference"][:3], .32))

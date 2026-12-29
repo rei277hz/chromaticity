@@ -1,5 +1,6 @@
 // CPU adapter for Jed Smith's unmodified OpenDRT v1.1.0 release (GPLv3).
 #include <stdio.h>
+#include <string.h>
 #include "float3.h"
 
 struct float2 { float x, y; };
@@ -23,9 +24,16 @@ inline float _exp10f(float x) { return powf(10.0f, x); }
 #define DEFINE_UI_PARAMS(name, label, type, value, ...) static type name = value;
 #include "OpenDRT.dctl"
 
-int main() {
+int main(int argc, char** argv) {
     in_gamut = 2;  // ACEScg
     in_oetf = 0;   // linear
+    if (argc == 2 && strcmp(argv[1], "--hdr") == 0) {
+        tn_Lp = 1000.0f;
+        display_encoding_preset = 6;  // Rec.2100 PQ, P3-limited Rec.2020
+    } else if (argc != 1) {
+        fprintf(stderr, "Usage: %s [--hdr]\n", argv[0]);
+        return 2;
+    }
     static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && sizeof(float3) == 12);
     float3 pixels[1024];
     while (size_t bytes = fread(pixels, 1, sizeof(pixels), stdin)) {

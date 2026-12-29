@@ -7,7 +7,8 @@ import numpy as np
 
 from ...color_core.linear import rgb_to_xyz
 from ...color_core.modcam16 import encode_cones, signed_hk
-from ...kernel.prepare import prepare_linear, saturation_position
+from ...kernel.pg01_spec import SATURATION_PIVOT
+from ...kernel.prepare import prepare_linear
 from .analysis import normalize_histogram, splat_components
 
 
@@ -83,6 +84,29 @@ def lightness_position(j, peak_j):
     value = np.asarray(j, dtype=np.float64) / LIGHTNESS_KNEE
     highlight = _smooth_positive(value - 1.) - _BLACK_OFFSET
     return low_slope * value + slope_change * highlight
+
+
+def saturation_position(saturation):
+    """Project raw C/|J_A| onto the Appearance axis and Warp radius for display."""
+    s = np.asarray(saturation, dtype=np.float64)
+    # With x = min(s/p, p/s), each end is half of
+    # 1 - (1-x)/hypot(1-x, sqrt(1.5*x)). Rationalize near zero.
+    x = np.minimum(s, SATURATION_PIVOT) / np.maximum(s, SATURATION_PIVOT)
+    gap = 1. - x
+    length = np.sqrt(gap * gap + 1.5 * x)
+    distance = .75 * x / (length * (length + gap))
+    return np.where(s == SATURATION_PIVOT, .5, np.where(s < SATURATION_PIVOT, distance, 1. - distance))
+
+
+def saturation_value(position):
+    """Recover raw saturation from a pointer on either plot, including the rim."""
+    u = np.clip(np.asarray(position, dtype=np.float64), 0., 1.)
+    # Solve for sqrt(min(s/p, p/s)) on the nearer half. Use the reciprocal
+    # root to avoid subtracting nearly equal terms at the center of the disk.
+    with np.errstate(divide="ignore"):
+        t = np.sqrt(1.5) * np.abs(2. * u - 1.) / (2. * np.sqrt(u * (1. - u)))
+        ratio = (2. / (np.hypot(t, 2.) + t))**2
+        return np.where(u < .5, SATURATION_PIVOT * ratio, SATURATION_PIVOT / ratio)
 
 
 def saturation_coordinates(ja, ab):

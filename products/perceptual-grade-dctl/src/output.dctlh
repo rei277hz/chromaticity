@@ -9,25 +9,21 @@ __DEVICE__ float3 pg_output_chart(float3 q, PGSettings s) {
     if (b == 0.0f)
         return make_float3(q.x, (1.0f-strength)*q.y, (1.0f-strength)*q.z);
 
-    // The same log-lightness path locates the boundary and carries the
-    // compressed color. Apply the shoulder in absolute chroma just once.
-    float p = chroma/(chroma+b);
-    float jb = height, cb = b;
-    if (s.density != 0.0f) {
-        jb = height*_exp2f(4.0f*s.density*(.5f-p));
-        cb = pg_gamut_capacity(gamut, hue, jb);
-    }
+    // Apply the shoulder relative to the incoming capacity at every Density.
     float knee = s.shoulder.knee;
-    float start = knee*cb;
+    float start = knee*b;
     if (chroma <= start) return q;
-    float retained = pg_half_power_excess(chroma-start, (1.0f-knee)*cb);
-    float compressed = (1.0f-strength)*chroma + strength*_fminf(cb, start+retained);
+    float retained = pg_half_power_excess(chroma-start, (1.0f-knee)*b);
+    float compressed = (1.0f-strength)*chroma + strength*_fminf(b, start+retained);
     if (compressed >= chroma) return q;
-    if (s.density != 0.0f && cb > 0.0f) {
-        float t = pg_ray_position(gamut, hue, jb, cb, s.density, p, chroma, compressed);
-        q.x *= _exp2f(4.0f*s.density*(t-p));
-    }
     float gain = compressed/chroma;
+    if (s.density != 0.0f) {
+        // Stable difference of compressed/(compressed+b) and chroma/(chroma+b).
+        float delta = -((chroma-compressed)/(chroma+b))*(b/(compressed+b));
+        q.x *= _exp2f(4.0f*s.density*delta);
+        // Keep the compressed fraction of the capacity at the new lightness.
+        gain *= pg_gamut_capacity(gamut, hue, _fabs(q.x))/b;
+    }
     return make_float3(q.x, q.y*gain, q.z*gain);
 }
 

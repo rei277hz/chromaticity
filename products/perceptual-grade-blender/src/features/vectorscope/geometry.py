@@ -18,7 +18,8 @@ from .analysis import CHROMA_LIMIT, color_bar_targets
 
 _TARGETS = {label: (cb, cr) for label, cb, cr in color_bar_targets()}
 HANDLE_AXES = {"R": "cr", "C": "cr", "B": "yb", "Y": "yb"}
-BALANCE_SIGNS = {"R": 1., "C": -1., "B": 1., "Y": -1.}
+# Each rail rises toward a brighter endpoint. Positive Balance darkens red or blue.
+BALANCE_SIGNS = {"R": -1., "C": 1., "B": -1., "Y": 1.}
 EXPOSURE_RANGE = LIMITS["exposure"]
 BALANCE_RANGE = (-2., 2.)
 DEFAULT_LINEAR_SIZE = 300.
@@ -350,7 +351,7 @@ def handle_positions(rect, linear, scale=1.0):
 def handle_balance(linear, label):
     """Return the user-facing balance value shown at one color endpoint."""
     axis = HANDLE_AXES[label]
-    value = -linear.balance[int(axis == "yb")]
+    value = linear.balance[int(axis == "yb")]
     return value * BALANCE_SIGNS[label]
 
 

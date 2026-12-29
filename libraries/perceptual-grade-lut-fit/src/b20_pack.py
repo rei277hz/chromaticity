@@ -112,7 +112,7 @@ def package(output, static, renders, grade, opendrt):
 
 
 def write_review(output, static, manifest, pairs, *, short=False, label="B20"):
-    numbered = re.fullmatch(r"(B21|B23)-round-[0-9]{3}", label)
+    numbered = re.fullmatch(r"(B21|B23|B27)-round-[0-9]{3}", label)
     if label != "B20" and (not numbered or short):
         raise ValueError("Unknown review format")
     if short:
@@ -144,7 +144,17 @@ def write_review(output, static, manifest, pairs, *, short=False, label="B20"):
             "The viewer checks this identifier before restoring your choices and notes."
         )
     # Keep the older rounds' meaning of Same and their original score files.
-    separate_tie = numbered and numbered[1] == "B23"
+    separate_tie = numbered and numbered[1] in ("B23", "B27")
+    separate_key = numbered and numbered[1] == "B27"
+    combined = label == "B27-round-002"
+    if combined:
+        import_note = (
+            "Import a CSV from this round to resume, or import your B27-round-001 CSV to restore "
+            "only the first 45 pairs. Keep the `study_id` column unchanged on every row."
+        )
+        if (not re.fullmatch("[0-9a-f]{64}", manifest["original_study_id"]) or
+                manifest["sdr_pairs"] != 45 or not 45 < len(pairs) <= 96):
+            raise ValueError("Expected the original B27 SDR round followed by up to 51 HDR pairs")
     values = {
         "STUDY_ID": study_id,
         "STARTS": "".join(p["first"] for p in pairs),
@@ -155,6 +165,21 @@ def write_review(output, static, manifest, pairs, *, short=False, label="B20"):
         "BLOCKS": str((len(pairs) + block - 1) // block),
         "FULL_COUNT": str(384 if short else len(pairs)),
         "CSV_HEADER": csv_header,
+        "SDR_COUNT": str(manifest["sdr_pairs"]) if combined else str(len(pairs)),
+        "SDR_ID": manifest["original_study_id"] if combined else "",
+        "SCREEN": ("Use an HDR-capable display and a browser that supports PQ PNGs. "
+                   "Enable HDR and turn off adaptive brightness and night mode. "
+                   "If the browser cannot show HDR, save your progress before pair 046."
+                   if combined else "Use a color-managed SDR screen with adaptive brightness and night mode off."),
+        "VIEWING": ("Pairs 001–045 are color-managed SDR JPEGs. The remaining pairs are 16-bit "
+                    "Rec.2100-PQ PNGs mastered for 1,000 nits. Use an HDR display and a browser "
+                    "with HDR PNG support. Turn off night mode and adaptive brightness. "
+                    "The browser's HDR status is advisory. If HDR is unavailable, export your "
+                    "CSV before pair 046 and resume on an HDR display." if combined else
+                    "Use a color-managed SDR display, disable night mode and adaptive brightness, "
+                    "and keep your lighting consistent. The JPEGs carry an sRGB profile and need no extra gamma adjustment."),
+        "FILES": ("`-A` and `-B` files with the corresponding `.jpg` or `.png` extension" if combined else
+                  "`-A.jpg` and `-B.jpg` files"),
         "IMPORT_NOTE": import_note,
         "COLUMNS": "5" if separate_tie else "4",
         "CHOICE_HINT": ("Same = looks identical · Tie = visible difference, no preference"
@@ -162,6 +187,15 @@ def write_review(output, static, manifest, pairs, *, short=False, label="B20"):
         "SAME_GUIDE": ("if the images look identical, <b>T</b> if you see a difference but have no preference"
                        if separate_tie else "for no meaningful preference"),
         "TIE_LABEL": "Tie, " if separate_tie else "",
+        "KEY_NOTICE": ("The answer key is distributed separately." if separate_key else
+                       "Keep the `reveal/` folder closed until you finish all rounds of the study."),
+        "KEY_GUIDE": ("The answer key is supplied separately after scoring." if separate_key else
+                      "Wait until all rounds are complete before using Reveal results to load <b>reveal/key.json</b>."),
+        "FINISH": ("Return the JSON file for analysis. If you receive the separate answer key, "
+                   "click **Reveal results** and select `key.json`." if separate_key else
+                   "If more rounds are planned, return the JSON and leave the key unopened.\n\n"
+                   "After the final round, click **Reveal results** and select `reveal/key.json` from this directory "
+                   "to match each choice with its settings. The manifest records the rendering details."),
     }
     for name in ("index.html", "README.md"):
         text = (static / name).read_text(encoding="utf-8")
@@ -170,7 +204,10 @@ def write_review(output, static, manifest, pairs, *, short=False, label="B20"):
         # Select the controls and reveal code as a unit, preserving the archived viewers.
         text = re.sub(r"__B23_BEGIN__\n(.*?)__B23_ELSE__\n(.*?)__B23_END__\n",
                       r"\1" if separate_tie else r"\2", text, flags=re.S)
-        if "__B20_" in text or "__B23_" in text:
+        text = re.sub(r"__B27_BEGIN__\n(.*?)__B27_ELSE__\n(.*?)__B27_END__\n",
+                      r"\1" if separate_key else r"\2", text, flags=re.S)
+        text = re.sub(r"__HDR_BEGIN__\n(.*?)__HDR_END__\n", r"\1" if combined else "", text, flags=re.S)
+        if "__B20_" in text or "__B23_" in text or "__B27_" in text or "__HDR_" in text:
             raise ValueError(f"Unresolved template variable in {name}")
         (output / name).write_text(text, encoding="utf-8")
     rows = "".join(p["pair"] + ",," + csv_suffix + "\n" for p in pairs)

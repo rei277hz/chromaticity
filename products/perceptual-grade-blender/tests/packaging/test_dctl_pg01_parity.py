@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from color_tools.kernel import Settings, ToneSettings, Warp6Settings, prepare
+from color_tools.kernel import AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings, prepare
 from tests.support import dctl, oracle
 
 
@@ -60,7 +60,7 @@ class StandardDCTLParityTests(unittest.TestCase):
         self.assertEqual(reference["failed_pixels"], 0)
         self.assertLessEqual(reference["maximum_normalized_error"], reference["tolerance"])
 
-    def test_tone_and_warp_pixels_match_blender(self):
+    def test_open_grade_pixels_match_blender(self):
         tone = ToneSettings(input_ev=(-1., 1., .5), midtone_contrast=1.5, white_contrast=-1., shadow_contrast=.5)
         warp = Warp6Settings(
             radial_hue_offset=(20., 0., 0., 0., 0., 0.),
@@ -70,7 +70,12 @@ class StandardDCTLParityTests(unittest.TestCase):
         )
         axis = np.array([0., .001, .04, .18, 1., 5.])
         rgb = np.stack(np.meshgrid(axis, axis, axis), axis=-1).reshape(-1, 3)
-        for settings in (Settings(tone=tone), Settings(warp=warp), Settings(tone=tone, warp=warp)):
+        appearance = AppearanceSettings(shadow_saturation=-2., highlight_saturation=2.,
+                                        saturation_contrast=1.3, saturation_stops=-.4)
+        linear = LinearSettings(balance=(.4, -.2), spread=(-35., 125.), heading=(18., -9.))
+        for settings in (Settings(linear=linear), Settings(tone=tone), Settings(warp=warp),
+                         Settings(tone=tone, warp=warp),
+                         Settings(appearance=appearance), Settings(tone=tone, appearance=appearance)):
             grade = prepare(settings)
             controls = {"ui_" + key: value for key, value in settings.pg01_controls().items()}
             xyz = (rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)

@@ -1,14 +1,17 @@
-"""Public PG 0.1 contract and its agreement with the accepted Layout 28."""
+"""Public PG 0.1 controls, raw saturation and the historical Layout 28 landmarks."""
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import unittest
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import (
-    ap1_guard, b22_spec, b26_frozen, b26_white_model, chart, linear, pg01_fixtures as probes,
-    pg01_model as model, pg01_reference as ref, pg01_spec as spec,
+    ap1_guard, b02_color, b22_fit, b22_spec, b26_frozen, b26_white_model, chart, linear, pg01_fixtures as probes,
+    pg01_linear, pg01_model as model, pg01_reference as ref, pg01_spec as spec,
 )
 
 
@@ -26,10 +29,17 @@ class ReferenceTests(unittest.TestCase):
         study = b26_white_model.Design.read(dict(base.fields(), locations=locations, white_contrast=True))
         d = ref.DESIGN
         self.assertEqual(d.key, "PG 0.1")
-        self.assertEqual(d.fields(), study.fields())
+        # The archived optimizer has a compressed coordinate in slot 10.
+        # The new raw pivot lives outside its unit-box layout.
+        fields = d.fields()
+        self.assertEqual(fields.pop("saturation_pivot"), spec.SATURATION_PIVOT)
+        self.assertEqual(fields.pop("linear_law"), "linear-rec709-cbcr")
+        fields["locations"][10] = study.locations[10]
+        self.assertEqual(fields, study.fields())
         self.assertEqual(d.order, "XTFBNSE")
-        for name in ("DENSITY_MIN", "DENSITY_MAX", "KNEE_MAX", "RAY_STEPS"):
-            self.assertEqual(getattr(spec, name), getattr(b22_spec, name))
+        self.assertEqual(spec.KNEE_MAX, b22_spec.KNEE_MAX)
+        self.assertEqual((spec.DENSITY_MIN, spec.DENSITY_MAX), (-.6, 1.))
+        self.assertAlmostEqual(d.origin[model.DENSITY], .375)
         for mode, count in (("xyz", 61), ("aces", 64)):
             mask = d.mask(mode)
             self.assertEqual(mask.sum(), count)
@@ -52,20 +62,169 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(set(actual), set(edited))
             np.testing.assert_allclose([actual[k] for k in edited], list(edited.values()), rtol=0., atol=1.e-10)
 
+    def test_raw_saturation_contrast_and_global_stops(self):
+        ja = np.array([40., -40., 40., -40.])
+        pivot = spec.SATURATION_PIVOT * np.abs(ja)
+        chroma = np.array([0., .5, 1., 2.]) * pivot
+        points = np.column_stack((ja, chroma, np.zeros_like(ja)))
+        edits = dict(saturation_contrast=2., saturation_stops=1.)
+        moved = ref.evaluate_stage("saturation", points, edits)
+        np.testing.assert_array_equal(moved[:, 0], ja)
+        np.testing.assert_allclose(moved[:, 1] / pivot, [0., 2. / 3., 2., 6.], atol=1.e-12)
+        np.testing.assert_allclose(ref.evaluate_stage("saturation", moved, edits, inverse=True),
+                                   points, atol=1.e-12)
+
+    def test_regional_stops_have_full_travel_on_both_controls(self):
+        d = ref.DESIGN
+        indices = list(d.regional_indices)
+        for stops in (-2., 0., 2.):
+            unit = d.origin.copy()
+            unit[indices] = .5 + stops / 4.
+            for mode in ("xyz", "aces"):
+                theta = model.decode(unit, d.mask(mode), d)
+                np.testing.assert_allclose(np.asarray(theta)[indices], stops, atol=1.e-12)
+        for key in ("shadow_saturation", "highlight_saturation"):
+            self.assertEqual(spec.LIMITS[key], (-2., 2.))
+            for value in (-2.001, 2.001):
+                with self.assertRaises(ValueError):
+                    ref.parameters({key: value})
+
+    def test_regional_stops_preserve_hue_brightness_and_signed_rays(self):
+        low, left, center, right, high = spec.SATURATION
+        h = np.asarray(b02_color.height(jnp.asarray(spec.SATURATION), spec.REGIONAL_PEAK))
+        j = np.sqrt(h**2 - spec.HK * .1)
+        positive = np.column_stack((j, np.full_like(j, .06), np.full_like(j, -.08)))
+        points = np.concatenate((positive, -positive))
+        edits = dict(shadow_saturation=2., highlight_saturation=-2.)
+        moved = ref.evaluate_stage("regional_saturation", points, edits)
+        # Global Contrast and Saturation only act in the later global stage.
+        together = edits | dict(saturation_contrast=3., saturation_stops=-1.25)
+        np.testing.assert_array_equal(moved, ref.evaluate_stage("regional_saturation", points, together))
+        expected = np.array([2., 2. * (center - left) / (center - low), 0.,
+                             -2. * (right - center) / (high - center), -2.])
+        raw = moved[:, 1:] / np.abs(moved[:, :1])
+        before = points[:, 1:] / np.abs(points[:, :1])
+        np.testing.assert_allclose(raw, before * np.exp2(np.tile(expected, 2))[:, None], rtol=1.e-11)
+        np.testing.assert_array_equal(np.sign(moved[:, 0]), np.sign(points[:, 0]))
+        energy = moved[:, 0]**2 + spec.HK * np.hypot(moved[:, 1], moved[:, 2])
+        np.testing.assert_allclose(energy, np.tile(h**2, 2), rtol=1.e-12)
+        recovered = ref.evaluate_stage("regional_saturation", moved, edits, inverse=True)
+        np.testing.assert_allclose(recovered, points, atol=1.e-11)
+        special = np.array([[0., 0., 0.], [0., 1., 3.], [2., 0., 0.], [-350., 0., 0.]])
+        for inverse in (False, True):
+            np.testing.assert_array_equal(ref.evaluate_stage("regional_saturation", special, edits,
+                                                             inverse=inverse), special)
+
+    def test_dynamic_raw_pivot_and_inactive_legacy_coordinate(self):
+        d = ref.DESIGN
+        theta = ref.parameters(dict(saturation_contrast=1.7, shadow_saturation=.3, highlight_saturation=-.6))
+        scene = self.xyz[:3] @ linear.XYZ_D65_TO_AP1.T
+        other = replace(d, locations=(*d.locations[:10], .8))
+        for mode in ("xyz", "aces"):
+            def prediction(pivot):
+                return model.predict_at_pivot(theta, scene, mode=mode, design=d, pivot=pivot)[0]
+
+            result, slope = jax.jvp(prediction, (spec.SATURATION_PIVOT,), (1.,))
+            np.testing.assert_allclose(result, model.predict(theta, scene, mode=mode, design=other)[0],
+                                       rtol=1.e-11, atol=1.e-12)
+            self.assertTrue(np.isfinite(slope).all())
+            self.assertGreater(np.linalg.norm(slope), 0.)
+            np.testing.assert_allclose(prediction(1.25), model.predict(
+                theta, scene, mode=mode, design=model.design(pivot=1.25))[0], atol=1.e-12)
+        for pivot in (0., -1., np.inf, np.nan):
+            with self.assertRaises(ValueError):
+                model.design(pivot=pivot)
+
+    def test_rec709_bar_balance_and_archived_linear_bases(self):
+        np.testing.assert_allclose(pg01_linear.references(), [[.64, .33], [.15, .06]], rtol=0., atol=1.e-14)
+        np.testing.assert_allclose(linear.DEFAULT_AXES[0], [[.41089, .3293], [.26389, .2483]], atol=1.e-12)
+        study = model.pivot_study_design(pivot=.36)
+        np.testing.assert_allclose(study.linear_axes[0], [[.394525, .32925], [.272025, .26175]], atol=1.e-12)
+        level = ((.75 + .099) / 1.099)**(1. / .45)
+        xyz = level * np.array([[1., 1., 1.], [1., 0., 0.], [0., 0., 1.]]) @ linear.REC709_TO_XYZ_D65.T
+        edits = dict(cr_balance=1., yb_balance=-1.)
+        expected = xyz * np.array([1., .5, 2.])[:, None]
+        np.testing.assert_allclose(ref.evaluate_stage("linear", xyz, edits), expected, atol=1.e-12)
+        np.testing.assert_allclose(ref.evaluate_xyz(xyz, edits), expected, atol=1.e-10)
+        np.testing.assert_allclose(ref.evaluate_xyz(expected, edits, inverse=True), xyz, atol=1.e-10)
+
+    def test_linear_controls_scale_and_rotate_at_fixed_luminance(self):
+        rgb = np.array([[1., 0., 0.], [0., 0., 1.], [1., 1., 1.], [-.3, 1.8, -.2]])
+        xyz = rgb @ linear.REC709_TO_XYZ_D65.T
+        # Project independently using the Rec.709 signal coefficients on linear RGB.
+        def chroma(values):
+            luma = values @ [.2126, .7152, .0722]
+            return (values[:, 2] - luma) / 1.8556 + 1j * (values[:, 0] - luma) / 1.5748
+
+        for spread in (-100., -25., 0., 18.6, 50., 150.):
+            controls = dict(cr_spread=-35., cr_heading=-30., yb_spread=spread, yb_heading=90.)
+            result = ref.evaluate_stage("linear", xyz, controls)
+            np.testing.assert_allclose(result[:, 1], xyz[:, 1], atol=1.e-12)
+            np.testing.assert_allclose(result[2], xyz[2], atol=1.e-12)
+            actual = chroma(result[:2] @ np.linalg.inv(linear.REC709_TO_XYZ_D65).T)
+            expected = chroma(rgb[:2]) * [.65 * np.exp(-1j * np.pi / 6.), 1j * (1. + spread / 100.)]
+            np.testing.assert_allclose(actual, expected, atol=1.e-12)
+            if spread == -100.:
+                with self.assertRaisesRegex(ValueError, "Singular"):
+                    ref.evaluate_stage("linear", result, controls, inverse=True)
+            else:
+                restored = ref.evaluate_stage("linear", result, controls, inverse=True)
+                np.testing.assert_allclose(restored, xyz, atol=1.e-12)
+
+    def test_linear_solver_has_nine_independent_directions_at_reset(self):
+        jac = jax.jacfwd(linear.linear_matrix)(jnp.asarray(linear.DEFAULTS), ref.DESIGN.linear_axes)
+        self.assertEqual(np.linalg.matrix_rank(np.asarray(jac).reshape(9, 9)), 9)
+
+    def test_provenance_and_replay(self):
+        d = ref.DESIGN
+        stamp = b22_fit.provenance(d, dict(mode="aces"), slider=True)
+        self.assertEqual(stamp["format_version"], 5)
+        self.assertEqual(stamp["saturation_pivot"], spec.SATURATION_PIVOT)
+        self.assertEqual(stamp["regional_law"], "raw-saturation-stops")
+        self.assertEqual(stamp["regional_stops"], [-2., 2.])
+        self.assertNotIn("axis_reference_displacement", stamp)
+        self.assertEqual(stamp["linear_references"], "rec709-red-blue")
+        self.assertEqual(stamp["chroma_luma"], [.2126, .7152, .0722])
+        prior = b22_fit.provenance(model.pivot_study_design(pivot=.36), dict(mode="aces"))
+        self.assertEqual(prior["format_version"], 4)
+        self.assertEqual(prior["axis_reference_displacement"], .25)
+        self.assertNotIn("linear_law", prior["design"])
+        self.assertEqual(stamp["output_law"], "relative-chroma")
+        self.assertEqual(stamp["density_range"], [-.6, 1.])
+        self.assertEqual(stamp["cone_sha256"],
+                         "e209e737e972821935acf49e16262495e88ddd0f5e8c74f61b55d7799bdaa496")
+        self.assertNotIn("ray_steps", stamp)
+        fit = dict(provenance=stamp, fit=dict(unit=d.origin.tolist()))
+        np.testing.assert_allclose(b22_fit.winner(d, "aces", fit, stamp), d.reset, atol=1.e-10)
+        old = dict(stamp, density_range=[-1., 1.])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            b22_fit.winner(d, "aces", dict(fit, provenance=old), stamp)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            b22_fit.winner(d, "aces", dict(fit, provenance=prior), stamp)
+        for field in ("linear_references", "chroma_luma", "output_law", "cone_sha256", "density_range",
+                      "saturation_pivot", "regional_law", "regional_stops"):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                b22_fit.winner(d, "aces", dict(fit, provenance=dict(stamp, **{field: None})), stamp)
+
     def test_replay_nine_recorded_control_vectors(self):
         record = json.loads(Path(os.environ["LAYOUT28"]).read_text())
         self.assertEqual(record["index"], 28)
         self.assertEqual(record["view"], model.VIEW)
-        for name, value in ref.DESIGN.fields().items():
-            if name in ("locations", "saturation", "regional_peak"):
-                np.testing.assert_allclose(value, record["design"][name], atol=1.e-11, rtol=0.)
+        for name, value in record["design"].items():
+            if name == "locations":
+                np.testing.assert_allclose(value[:10], ref.DESIGN.locations[:10], atol=1.e-11, rtol=0.)
+            elif name in ("saturation", "regional_peak"):
+                np.testing.assert_allclose(value, ref.DESIGN.fields()[name], atol=1.e-11, rtol=0.)
             else:
-                self.assertEqual(value, record["design"][name])
+                self.assertEqual(value, ref.DESIGN.fields()[name])
         self.assertEqual(len(record["grades"]), 9)
+        # Decode archived values using their original Density and regional ranges.
+        # The regional numbers are historical displacements, not PG stop equivalents.
+        original = b26_white_model.Design.read(record["design"])
         for row in record["grades"]:
             with self.subTest(grade=row["grade"]):
                 mask = ref.DESIGN.mask(row["mode"])
-                theta = model.decode(np.asarray(row["unit"]), mask, ref.DESIGN)
+                theta = model.decode(np.asarray(row["unit"]), mask, original)
                 physical = row["controls"]["grade"] | (row["controls"]["output"] or {})
                 actual = ref.slider_values(theta)
                 np.testing.assert_allclose([actual[k] for k in physical], list(physical.values()),

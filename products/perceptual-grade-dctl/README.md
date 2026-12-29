@@ -40,9 +40,22 @@ Open Inverse reverses the order and undoes each operation.
 
 **Global Exposure** is in stops. **Source White x/y** sets the white that
 CAT16 adapts to D65. Infeasible chromaticities project to the nearest
-admissible white. Balance, Spread and Heading act on the Cyan–Red and
-Yellow–Blue axes of the Linear matrix. A spread of −100% collapses an
-axis and prevents inversion.
+admissible white.
+
+The Cyan–Red and Yellow–Blue axes use the Rec.709 **75% red and blue
+bars** as references. Decoding each bar to linear RGB changes its
+intensity. Normalizing to unit luminance gives the corresponding primary.
+Each axis leaves D65 and the other bar fixed.
+
+- **Balance** at +1 stop halves the reference bar's luminance.
+- **Spread** changes the bar's distance from neutral by a percentage.
+- **Heading** rotates the bar in degrees, positive counterclockwise.
+
+Spread and Heading preserve XYZ luminance and act in the linear Rec.709
+Cb/Cr plane. A vectorscope that measures encoded video can show different
+angles and distances after an edit. A spread of −100% collapses an axis.
+The grade loses its inverse if either axis collapses or the two axes
+become collinear.
 
 ### Tone and Black Level
 
@@ -72,17 +85,20 @@ to zero at ±55 J_A. The minimum slope is 0.1.
 
 ### Toning and Appearance
 
-**Shadow Saturation** and **Highlight Saturation** adjust saturation
-independently at fixed hue and H–K brightness. They act before Black
-Level and Toning.
+**Shadow Saturation · stops** and **Highlight Saturation · stops** each
+adjust raw modCAM16 saturation `C / |J_A|` by up to ±2 stops. Where the
+effect is strongest, +1 doubles this ratio and −1 halves it. The number
+of stops fades smoothly to zero toward the midtones. Both controls
+preserve hue and H–K brightness and leave neutrals and zero `J_A`
+unchanged. They act before Black Level, Toning and global saturation.
 
 Toning adds an a/b pair at Shadows (−9.5 EV), Low Midtones (−4.25 EV),
 Midtones (−1 EV), White (203 nits) and Highlights (1,000 nits). The EV
 positions are relative to reference white. Toning fades to neutral at
 black and extends the last interval above Highlights.
 
-**Saturation Contrast** pivots at compressed saturation 0.45. Raising
-it above 1 increases saturation above the pivot and decreases it below.
+**Saturation Contrast** uses the fixed raw pivot `C / |J_A| = 0.36`. Raising
+contrast above 1 increases saturation above the pivot and decreases it below.
 **Saturation** then scales chroma in stops.
 
 ### Warp
@@ -117,16 +133,13 @@ results before any downstream clipping.
 
 | Output slider | Default | Range and effect |
 |---|---:|---|
-| Compression Strength | 0 | 0 to 1. Blend from the input chroma to the compressed chroma. Zero bypasses compression. |
-| Compression Knee | 0.65 | 0 to 0.99999. Start compression at this fraction of the gamut boundary along the density ray. |
-| Compression Density | 0 | −0.613 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
+| Compression Strength | 0 | 0 to 1. Blend between the input and compressed relative chroma. Zero bypasses compression. |
+| Compression Knee | 0.65 | 0 to 0.99999. Start compression at this fraction of the incoming gamut capacity. |
+| Compression Density | 0 | −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 
-Output uses the same compression curve for both signs of `J_A`. It estimates
-the selected gamut's chroma capacity at the current hue and `|J_A|`,
-without a peak ceiling. Density determines where the path crosses that
-boundary and how the magnitude of lightness changes along it. The sign
-of `J_A` is preserved. At zero Density only one capacity lookup is needed.
-For other values the DCTL interpolates along a 64-interval grid.
+**Relative Chroma** is the fraction of the selected gamut's estimated
+chroma capacity at the current hue and `|J_A|`. Output uses the same
+curve for both signs of `J_A` without a peak ceiling.
 
 The fixed shoulder leaves chroma below Knee unchanged. Above Knee,
 measure excess chroma in units of the
@@ -135,6 +148,19 @@ remaining span to the boundary. Full Strength maps this value `x` to
 or 73.75% of total boundary chroma at the default Knee. Partial Strength
 can leave colors outside the gamut. The boundary is approximate even at
 full Strength.
+
+With Density and Knee held fixed, raising Strength cannot increase
+relative or absolute chroma before clipping in the current capacity
+table model. The −0.6 limit keeps brightening from offsetting the
+chroma reduction. Float32 rounding can affect very small changes.
+
+Moving Density itself changes the magnitude of `J_A` while preserving its
+sign, the knee and the compressed relative chroma. Lowering Density can
+therefore increase absolute chroma. The DCTL looks up capacity once at the input
+lightness. When Density moves a compressed color, a second lookup at the
+new lightness converts its relative chroma back to absolute chroma.
+At zero capacity, Strength scales chroma toward zero and leaves lightness
+unchanged.
 
 **Clip Negative** applies a hard RGB floor after compression, including
 when Strength is zero. It defaults to off. Inspect strongly saturated
@@ -170,7 +196,7 @@ buck2 test --remote-only //products/perceptual-grade-dctl/tests:{interface,numer
 ```
 
 The `:dctl[en]` and `:dctl[zh_HANS]` subtargets each contain one standalone
-file. Buck2 supplies the dependencies for generating the cone table.
+file. Buck2 validates and embeds the shared frozen capacity table.
 The installed files require no JAX or private grades. Numerical tests
 and the quality report compare the compiled float32 transform with
 live FP64 JAX evaluations of the fitter’s PG 0.1 model on synthetic colors.

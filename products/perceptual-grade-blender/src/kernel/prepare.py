@@ -6,7 +6,7 @@ import numpy as np
 
 from ..color_core import linear as color_linear
 from . import pg01_spec as spec
-from .settings import D65, SATURATION_AXIS_SCALE, SPACES
+from .settings import D65, SPACES
 from .settings import (LinearSettings, ToneSettings, Settings,
                        ToningSettings, AppearanceSettings,
                        Warp6Settings)
@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 GAMMA = spec.GAMMA
 CAT16 = np.asarray(color_linear.CAT16, dtype=np.float64)
 WHITE_XYZ = np.asarray(color_linear.xyz(D65), dtype=np.float64)
+# Columns of the fixed unit-Y basis are white, Rec.709 red and Rec.709 blue.
+# Only the two colored columns can change under a directional edit.
+_AXES, _QUARTER_TURNS = readonly(spec.linear_axes(color_linear)).transpose(1, 0, 2)
+_DIRECTIONS = readonly(_AXES - WHITE_XYZ)
+_AXIS_ROWS = readonly(np.linalg.inv(np.column_stack((WHITE_XYZ, _AXES.T)))[1:])
 
 
 def _finite(value, shape, description):
@@ -106,18 +111,12 @@ def linear_matrix(settings=LinearSettings()):
     directional = np.eye(3)
     try:
         if np.any(balance != 0) or np.any(spread != 0) or np.any(heading != 0):
-            anchors = np.asarray(D65)+.3*(np.array(((.64, .33), (.15, .06)))-D65)
-            targets = []
-            for anchor, gain, dilation, angle in zip(anchors, balance, spread, heading):
-                radians = math.radians(float(angle % 360))
-                c, s = math.cos(radians), math.sin(radians)
-                direction = np.array(((c, -s), (s, c))) @ (anchor-D65)
-                point = np.asarray(D65)+(1+dilation/100)*direction
-                point[1] = max(.01, point[1])
-                targets.append(np.asarray(color_linear.xyz(point))*2.**(-float(gain)))
-            basis = np.column_stack((WHITE_XYZ, *(color_linear.xyz(p) for p in anchors)))
-            target = np.column_stack((WHITE_XYZ, *targets))
-            directional += (target-basis) @ np.linalg.inv(basis)
+            # Rotate and scale linear Cb/Cr at fixed Y. Balance then scales the whole ray.
+            angle = np.deg2rad(heading[:, None])
+            direction = np.cos(angle) * _DIRECTIONS + np.sin(angle) * _QUARTER_TURNS
+            targets = WHITE_XYZ + (1. + spread[:, None] / 100.) * direction
+            targets *= np.exp2(-balance[:, None])
+            directional += (targets - _AXES).T @ _AXIS_ROWS
         result = 2.**exposure*(directional @ cat)
     except (OverflowError, FloatingPointError) as exc:
         raise ValueError('Linear controls exceed the practical float32 domain') from exc
@@ -194,23 +193,6 @@ def nits_to_j(nits, reference=203.):
     return ((p/(27.13+p))/white)**GAMMA
 
 
-def saturation_position(s):
-    """Compress raw C/|J_A| into picker coordinates, including infinity."""
-    saturation = np.clip(np.asarray(s, dtype=np.float64), 0., np.finfo(np.float64).max)
-    return saturation / np.hypot(SATURATION_AXIS_SCALE, saturation)
-
-
-def saturation_value(position):
-    """Expand picker coordinates to raw C/|J_A|, including the unit rim."""
-    position = np.clip(np.asarray(position, dtype=np.float64), 0., 1.)
-    denominator = np.sqrt((1. - position) * (1. + position))
-    return np.divide(SATURATION_AXIS_SCALE * position, denominator,
-                     out=np.full_like(position, np.inf), where=denominator > 0.)
-
-
-SATURATION_PIVOT = float(saturation_value(spec.PIVOT))
-
-
 def _opponent_gain(ab):
     return (1204. / spec.AW) * eccentricity(np.arctan2(ab[..., 1], ab[..., 0]))
 
@@ -221,7 +203,7 @@ def raw_opponents(ab):
 
 
 def _saturate(points, settings, inverse):
-    """Contrast below and above the fixed compressed saturation pivot."""
+    """Contrast at a fixed raw C/|J_A| pivot, followed by saturation in stops."""
     if settings.saturation_contrast == 1. and settings.saturation_stops == 0.:
         return points
     gain = 2.**settings.saturation_stops
@@ -230,7 +212,7 @@ def _saturate(points, settings, inverse):
     if inverse:
         gain, contrast = 1./gain, 1./contrast
         c = c * gain
-    pivot = np.abs(points[..., 0]) * SATURATION_PIVOT
+    pivot = np.abs(points[..., 0]) * spec.SATURATION_PIVOT
     ratio = np.minimum(c, pivot) / np.where(c > 0., np.maximum(c, pivot), 1.)
     blend = contrast*(1.-ratio) + ratio
     result = points.copy()
@@ -247,7 +229,7 @@ _REGION_SLOPE = (1. - .8 * _REGION_PEAK) / (_REGION_LIMIT - _REGION_PEAK * _REGI
 
 
 def regional_position(h):
-    """Map raw unsigned H–K brightness to the PG 0.1 saturation axis."""
+    """Map unsigned H–K brightness to the regional lightness coordinate."""
     t = np.minimum(h, spec.REGIONAL_PEAK) / 100.
     shoulder = .5 * (t - 1. + np.hypot(t - 1., .15)) - _REGION_OFFSET
     return .8 * t + _REGION_SLOPE * (shoulder - t * _REGION_KNEE)
@@ -266,49 +248,23 @@ def regional_fade(position):
     return np.where(origin == center, area, 1. - area)
 
 
-def _regional_map(position, saturation, settings, inverse):
-    """Map compressed saturation and factor its raw gain at both rims."""
-    control = np.where(position < spec.SATURATION[2],
-                       settings.shadow_saturation, settings.highlight_saturation)
-    a, b = 1. - .5 * control, 1. + .5 * control
-    f = regional_fade(position) * control
-    u = v = saturation
-    if inverse:
-        # Solve for the positive odds u / (1-u) without cancellation.
-        left, right = a * v, b * (1. - v)
-        k = (a + f) * (1. - v) - (b - f) * v
-        root = np.sqrt(k*k + 4. * left * right)
-        numerator = np.where(k >= 0., 2. * left, root - k)
-        u = numerator / (numerator + np.where(k >= 0., root + k, 2. * right))
-    denom = a * (1. - u) + b * u
-    scale = (a + f) * (1. - u) + b * u
-    rest = a * (1. - u) + (b - f) * u
-    if not inverse:
-        v = u * scale / denom
-    gain = scale * np.sqrt((1. + u) / (denom * rest * (1. + v)))
-    value, gain = (u, 1. / gain) if inverse else (v, gain)
-    return np.where(f == 0., saturation, value), np.where(f == 0., 1., gain)
-
-
-def regional_response(position, saturation, settings, *, inverse=False):
-    """Compressed saturation after a regional edit, in globally adjusted coordinates."""
-    return _regional_map(np.asarray(position), np.asarray(saturation), settings, inverse)[0]
+def regional_gain(position, settings, *, inverse=False):
+    """Gain of raw C/|J_A| at the post-Tone H–K lightness coordinate."""
+    position = np.asarray(position)
+    stops = np.where(position < spec.SATURATION[2], settings.shadow_saturation, settings.highlight_saturation)
+    return np.exp2(regional_fade(position) * (-stops if inverse else stops))
 
 
 def _regional(points, settings, *, inverse=False):
-    """Conjugate the regional edit by global saturation at constant H–K magnitude."""
+    """Adjust raw saturation on the constant-brightness ray before Black Level."""
     if settings.shadow_saturation == settings.highlight_saturation == 0.:
         return points
     h = brightness(points)
-    adjusted = _saturate(points, settings, False)
-    chroma = np.hypot(adjusted[..., 1], adjusted[..., 2])
-    radius = np.hypot(chroma, SATURATION_AXIS_SCALE * points[..., 0])
-    sat = np.divide(chroma, radius, out=np.zeros_like(chroma), where=radius > 0.)
-    _, gain = _regional_map(regional_position(h), sat, settings, inverse)
-    active = (points[..., 0] != 0.) & (chroma > 0.) & (gain != 1.)
-    moved = adjusted.copy()
+    gain = regional_gain(regional_position(h), settings, inverse=inverse)
+    active = (points[..., 0] != 0.) & np.any(points[..., 1:] != 0., axis=-1) & (gain != 1.)
+    moved = points.copy()
     moved[..., 1:] *= gain[..., None]
-    return np.where(active[..., None], ray(_saturate(moved, settings, True), h), points)
+    return np.where(active[..., None], ray(moved, h), points)
 
 
 def black_level(j, lift, *, inverse=False):

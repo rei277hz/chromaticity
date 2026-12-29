@@ -22,6 +22,20 @@ class GradeParityTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 from_pg01(pg01_spec.DEFAULTS | {'cr_balance': value})
 
+    def test_density_slider_contract(self):
+        name = 'compression_density'
+        slider = next(c for c in pg01_spec.controls() if c['name'] == name)
+        self.assertEqual((slider['min'], slider['default'], slider['max'], slider['step']),
+                         (-.6, 0., 1., .001))
+        for value in (-.6, -.599, 0., .001, 1.):
+            with self.subTest(value=value):
+                grade, output = from_pg01(pg01_spec.DEFAULTS | {name: value})
+                self.assertEqual(output, OutputSettings(compression_density=value))
+                self.assertEqual(grade.pg01_controls(output)[name], value)
+        for value in (float(np.float32(-.6)), -.601, 1.001, np.nan, True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                from_pg01(pg01_spec.DEFAULTS | {name: value})
+
     def test_live_pg01_fixtures(self):
         report = json.loads((files('tests.perceptual_grade_blender') / 'pg01-fixtures.json').read_text())
         self.assertEqual(report['model'], 'PG 0.1')

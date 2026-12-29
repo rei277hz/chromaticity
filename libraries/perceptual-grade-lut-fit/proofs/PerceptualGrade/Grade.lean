@@ -55,7 +55,6 @@ structure Grade where
   tone : ℝ → ℝ
   region : ℝ → ℝ
   weight : ℝ → ℝ
-  scale : ℝ
   lift : ℝ
   fade : ℝ
   tint : ℝ → ℝ × ℝ
@@ -78,15 +77,14 @@ structure ValidGrade (g : Grade) : Prop where
   lift : g.lift ∈ Set.Ico 0 1
   contrast : 0 < g.contrast
   saturation : 0 < g.saturation
-  scale : 0 < g.scale
-  region : ∀ t, |g.region t| < 2
+  region : ∀ t, |g.region t| ≤ 2
   weight : ∀ t, g.weight t ∈ Set.Icc 0 1
 
 def openStages (g : Grade) : List Stage :=
   [matStage g.enter, exact (chartEnter g.fl g.aw g.gamma), polar g.sourceHue,
    rayStage g.revolution g.warp id (fun h _ => g.density h),
    rayStage Set.univ id g.tone (fun _ _ => 1),
-   regionalStage g.contrast g.saturation g.pivot g.scale g.region g.weight,
+   regionalStage g.region g.weight,
    back (polar g.warpedHue), liftStage g.lift g.fade, toningStage g.aw g.tint,
    polar g.finalHue, satStage g.contrast g.saturation g.pivot,
    exact (latePixel g.ev g.protection),
@@ -105,7 +103,7 @@ theorem grade_stages_exact {g : Grade} (h : ValidGrade g) :
   exact ⟨matrix_exact h.enter, exact_of_left (chart_left_inverse h.fl h.aw h.gamma),
     polar_exact _, ray_exact h.warp.strict (strictMono_id.strictMonoOn _) (fun hue _ => h.density hue),
     ray_exact (strictMono_id.strictMonoOn _) h.tone.strict (fun _ _ => zero_lt_one),
-    regional_exact h.contrast h.saturation _ h.scale h.region h.weight,
+    regional_exact g.region g.weight,
     back_exact (polar_exact _), black_exact h.fade h.lift.1 h.lift.2, toning_exact h.aw _,
     polar_exact _, saturation_exact h.contrast h.saturation _,
     exposure_exact _ _, back_exact (polar_exact _),

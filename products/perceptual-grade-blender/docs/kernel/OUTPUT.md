@@ -5,28 +5,42 @@ after the open Grade. A Stack node runs it once after the composed LUT,
 including an empty Stack. A disconnected Grade datablock leaves Output
 available. Strength defaults to zero and Clip Negative defaults to off.
 
-## Chroma compression
+## Relative Chroma
 
 Encode signed scene RGB in the open appearance chart. For chroma `c`, hue
 `h` and absolute lightness `j = |J_A|`, look up capacity `b = B(h,j)` in
 the scene gamut. The table describes a nonnegative RGB cone with no peak.
 Its rows follow the three primary hue ridges as lightness varies.
 
-Let `p = c/(c+b)` and `d = 4 × Density`. The shared path crosses the gamut
-boundary at lightness `jb = j × 2^(d × (0.5−p))`, with chroma `cb = B(h,jb)`.
-The knee starts at `s = Knee × cb`. Neutrals and colors at or below `s`
-pass through untouched. Above the knee, write `e = c−s` and `w = cb−s`.
+The shoulder starts at `s = Knee × b`. Neutrals and colors at or below
+`s` pass through untouched, regardless of Density. Above the knee, write
+`e = c−s` and `w = b−s`. Evaluate the shoulder at the input lightness.
 
     retained = min(e,w) / (1 + sqrt(min(e,w) / max(e,w)))²
-    out = (1−Strength) × c + Strength × min(cb, s + retained)
+    u = (1−Strength) × c + Strength × min(b, s + retained)
 
-The full-strength curve approaches capacity asymptotically. For nonzero
-Density, interpolate the position of `out/(out+cb)` in the 64 cells on
-the occupied half of the ray. The endpoints are exact. Each interior
-sample at `t` uses `a = t × B(h, jb × 2^(d × (t−0.5)))` and returns
-`a/(a+(1−t)×cb)`. Scale signed lightness by `2^(d × (t−p))` and both
-opponent axes by `out/c`. At zero capacity scale chroma by `1−Strength`.
-This table interpolation is exclusive to forward Output.
+At full Strength, `u` approaches capacity asymptotically. The ratio `u/b`
+sets the output chroma as a fraction of the capacity at the new lightness.
+For example, with input chroma at the boundary, Knee 0.5 and full Strength,
+the output uses 62.5% of the available capacity at every Density setting.
+
+Density ranges from −0.6 to +1. At fixed Density, increasing Strength
+cannot increase absolute chroma in the three calibrated tables. Density
+scales signed lightness according to the
+change in compact chroma `u/(u+b) − c/(c+b)`. Evaluate the difference as a
+product to avoid cancellation, then look up capacity at the new lightness.
+
+    delta = ((u−c)/(c+b)) × (b/(u+b))
+    J′ = J_A × 2^(4 × Density × delta)
+    gain = (u/c) × (B(h, |J′|)/b)
+
+Multiply both opponent axes by `gain`, preserving hue. Positive Density
+reduces the magnitude of lightness. Negative Density increases it. Zero
+Density keeps the input lightness and uses `u/c` directly. When capacity
+is zero, keep signed lightness and scale chroma by `1−Strength`. The two
+capacity evaluations use direct table indexing and interpolation. There is
+no search along a path. Moving Density itself toward negative values can
+increase absolute chroma as the color brightens.
 
 After decoding, **Clip Negative** independently clamps negative channels.
 Partial strength, signed lightness and approximate table interpolation can

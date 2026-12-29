@@ -23,27 +23,27 @@
     ],
     "cr_balance": [
       "Cyan-Red Balance",
-      "Balance exposure in stops. Positive values darken the red side and brighten the cyan side."
+      "+1 stop halves the luminance of the Rec.709 75% red bar. The blue bar and D65 stay fixed."
     ],
     "yb_balance": [
       "Yellow-Blue Balance",
-      "Balance exposure in stops. Positive values darken the blue side and brighten the yellow side."
+      "+1 stop halves the luminance of the Rec.709 75% blue bar. The red bar and D65 stay fixed."
     ],
     "cr_spread": [
       "Cyan-Red Spread",
-      "Change the Cyan-Red axis length in percent. At −100 the axis collapses and the grade has no inverse."
+      "Change the red bar’s distance from neutral in linear Rec.709 Cb/Cr by a percentage. At −100 the axis collapses and the grade has no inverse."
     ],
     "yb_spread": [
       "Yellow-Blue Spread",
-      "Change the Yellow-Blue axis length in percent. At −100 the axis collapses and the grade has no inverse."
+      "Change the blue bar’s distance from neutral in linear Rec.709 Cb/Cr by a percentage. At −100 the axis collapses and the grade has no inverse."
     ],
     "cr_heading": [
       "Cyan-Red Heading",
-      "Rotate the Cyan-Red axis counterclockwise in CIE xy, in degrees."
+      "Rotate the red bar in linear Rec.709 Cb/Cr by degrees. Positive angles turn counterclockwise at fixed luminance."
     ],
     "yb_heading": [
       "Yellow-Blue Heading",
-      "Rotate the Yellow-Blue axis counterclockwise in CIE xy, in degrees."
+      "Rotate the blue bar in linear Rec.709 Cb/Cr by degrees. Positive angles turn counterclockwise at fixed luminance."
     ],
     "input_midtones_ev": [
       "Input Midtones EV",
@@ -72,7 +72,7 @@
     "toning_tip": "Shift the {axis} opponent coordinate at {nits} nits while preserving J_A. Toning fades smoothly near black and extends linearly beyond its Highlights anchor.",
     "saturation_contrast": [
       "Saturation Contrast",
-      "Values above 1 reduce chroma below the compressed saturation pivot of {value:.4g} and increase chroma above it."
+      "The pivot is raw saturation C/|J_A| = {value:.4g}. Values above 1 lower saturation below the pivot and raise it above the pivot."
     ],
     "saturation_stops": [
       "Saturation",
@@ -123,20 +123,20 @@
       "Adjust the slope at reference white without moving it from 203 nits. +1 doubles the slope and −1 halves it."
     ],
     "shadow_saturation": [
-      "Shadow Saturation",
-      "Adjust saturation in darker tones while preserving hue and H–K brightness. The effect fades toward the midtones."
+      "Shadow Saturation · stops",
+      "Adjust raw saturation C/|J_A| by up to ±2 stops in the shadows at fixed hue and H–K brightness. The effect fades toward the midtones."
     ],
     "highlight_saturation": [
-      "Highlight Saturation",
-      "Adjust saturation in brighter tones while preserving hue and H–K brightness. The effect fades toward the midtones."
+      "Highlight Saturation · stops",
+      "Adjust raw saturation C/|J_A| by up to ±2 stops in the highlights at fixed hue and H–K brightness. The effect fades toward the midtones."
     ],
     "compression_knee": [
       "Compression Knee",
-      "Start compression at this fraction of the gamut boundary along the Density path. Higher values protect more colors."
+      "Start compression at this fraction of the estimated gamut capacity at the incoming hue and lightness. Higher values protect more colors."
     ],
     "compression_density": [
       "Compression Density",
-      "Adjust the lightness path used to find the gamut boundary and compress colors. Positive values darken compressed colors, negative values brighten them and zero preserves lightness."
+      "For positive lightness, lower Density to brighten compressed colors or raise it to darken them. Zero preserves lightness. Brightening can increase absolute chroma while keeping the same fraction of gamut capacity."
     ],
     "clip_negative": [
       "Clip Negative",
@@ -148,7 +148,7 @@
     ],
     "compression_strength": [
       "Compression Strength",
-      "Blend toward the compressed chroma. Zero bypasses compression. Partial strength can leave colors outside the selected gamut. Clip Negative works independently."
+      "Raise Strength to reduce chroma at fixed Density and Knee. Zero bypasses compression. Partial strength can leave colors outside the selected gamut. Clip Negative works independently."
     ]
   },
   "zh_HANS": {
@@ -175,27 +175,27 @@
     ],
     "cr_balance": [
       "青–红轴色重",
-      "以档为单位平衡曝光。正值使红色一侧变暗、青色一侧变亮。"
+      "+1 档使 Rec.709 75% 红色色条的亮度减半，蓝色色条和 D65 白点保持不变。"
     ],
     "yb_balance": [
       "黄–蓝轴色重",
-      "以档为单位平衡曝光。正值使蓝色一侧变暗、黄色一侧变亮。"
+      "+1 档使 Rec.709 75% 蓝色色条的亮度减半，红色色条和 D65 白点保持不变。"
     ],
     "cr_spread": [
       "青–红轴展度",
-      "按百分比改变青–红轴的长度。设为 −100 时该轴收拢到白点，调色不可逆。"
+      "在线性 Rec.709 Cb/Cr 平面内，按百分比改变红色色条到中性点的距离。设为 −100 时该轴收拢到中性点，调色不可逆。"
     ],
     "yb_spread": [
       "黄–蓝轴展度",
-      "按百分比改变黄–蓝轴的长度。设为 −100 时该轴收拢到白点，调色不可逆。"
+      "在线性 Rec.709 Cb/Cr 平面内，按百分比改变蓝色色条到中性点的距离。设为 −100 时该轴收拢到中性点，调色不可逆。"
     ],
     "cr_heading": [
       "青–红轴朝向",
-      "以度为单位，在 CIE xy 平面内逆时针旋转青–红轴。"
+      "在线性 Rec.709 Cb/Cr 平面内旋转红色色条，亮度保持不变。角度以度为单位，正值表示逆时针旋转。"
     ],
     "yb_heading": [
       "黄–蓝轴朝向",
-      "以度为单位，在 CIE xy 平面内逆时针旋转黄–蓝轴。"
+      "在线性 Rec.709 Cb/Cr 平面内旋转蓝色色条，亮度保持不变。角度以度为单位，正值表示逆时针旋转。"
     ],
     "input_midtones_ev": [
       "中间调输入 EV",
@@ -224,7 +224,7 @@
     "toning_tip": "在 {nits} 尼特处偏移对立色坐标 {axis}，保持 J_A 不变。偏移在黑位附近平滑消退，超过调色的高光锚点后线性延伸。",
     "saturation_contrast": [
       "饱和度对比度",
-      "值大于 1 时，降低压缩饱和度枢轴 {value:.4g} 以下的彩度，并提高枢轴以上的彩度。"
+      "枢轴设在原始饱和度 C/|J_A| = {value:.4g}。值大于 1 时，降低枢轴以下的饱和度，提高枢轴以上的饱和度。"
     ],
     "saturation_stops": [
       "饱和度",
@@ -275,20 +275,20 @@
       "调整影调曲线在参考白处的斜率，参考白固定为 203 尼特。+1 使斜率翻倍，−1 使斜率减半。"
     ],
     "shadow_saturation": [
-      "阴影饱和度",
-      "调整暗部饱和度，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "阴影饱和度 · 档",
+      "在 ±2 档范围内调整阴影的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
     ],
     "highlight_saturation": [
-      "高光饱和度",
-      "调整亮部饱和度，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "高光饱和度 · 档",
+      "在 ±2 档范围内调整高光的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
     ],
     "compression_knee": [
       "压缩膝点",
-      "沿密度路径确定色域边界。彩度达到该边界的这一比例时开始压缩。值越高，保留原样的颜色越多。"
+      "根据输入色相和明度估算所选色域的彩度上限。彩度达到该上限的这一比例时开始压缩。值越高，保留原样的颜色越多。"
     ],
     "compression_density": [
       "压缩密度",
-      "调整确定色域边界和压缩颜色时使用的明度路径。正值使受压缩的颜色变暗，负值使其变亮，设为 0 时保持明度不变。"
+      "对于明度为正的受压缩颜色，降低密度使其变亮，提高密度使其变暗，设为 0 时保持明度不变。提亮时绝对彩度可能会增加，但彩度占色域彩度上限的比例保持不变。"
     ],
     "clip_negative": [
       "裁切负值",
@@ -300,7 +300,7 @@
     ],
     "compression_strength": [
       "压缩强度",
-      "调整向压缩后彩度混合的比例。设为 0 时不压缩。部分压缩时颜色仍可能超出所选色域。裁切负值可独立启用。"
+      "保持密度和膝点不变时，提高强度可降低彩度。设为 0 时不压缩。部分压缩时颜色仍可能超出所选色域。裁切负值可独立启用。"
     ]
   }
 }

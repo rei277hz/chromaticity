@@ -62,51 +62,33 @@ def _capacity(table, hue, height):
     return r / (left + (x - i) * (right - left))
 
 
-def _ray_position(table, hue, jb, cb, slope, p, chroma, out):
-    """Interpolate the fixed 64-cell forward ray table on its occupied half."""
-    target = out / (out + cb)
-    start = np.where(out > cb, .5, 0.)
-    end = np.where(out > cb, p, np.minimum(.5, p))
-    width = (end - start) / spec.RAY_STEPS
-    left, right = start, np.where(end == p, chroma / (chroma + cb), .5)
-    index = np.zeros_like(p)
-    for stride in (32, 16, 8, 4, 2, 1):
-        t = start + (index + stride) * width
-        a = t * _capacity(table, hue, jb * np.exp2(slope * (t - .5)))
-        sample = a / (a + (1. - t) * cb)
-        below = sample < target
-        index = np.where(below, index + stride, index)
-        left, right = np.where(below, sample, left), np.where(below, right, sample)
-    fraction = np.divide(target - left, right - left, out=np.ones_like(p), where=right > left)
-    return np.clip(start + (index + fraction) * width, start, end)
-
-
-def _compress(rgb, settings, space):
+def _compress_chart(q, settings, space):
+    """Map chart points in place and return the mask that needs RGB decoding."""
     table = TABLE[GAMUTS.index(space)].astype(np.float64)
-    chart = _chart(space)
-    q = chart._encode(rgb)
     ja, a, b = q.T
     hue, c = np.degrees(np.arctan2(b, a)), np.hypot(a, b)
     base = _capacity(table, hue, abs(ja))
-    p = np.divide(c, c + base, out=np.zeros_like(c), where=c > 0.)
-    slope = 4. * settings.compression_density
-    jb = abs(ja) * np.exp2(slope * (.5 - p))
-    cb = _capacity(table, hue, jb) if slope else base
-    start = settings.compression_knee * cb
-    excess, width = np.maximum(0., c - start), (1. - settings.compression_knee) * cb
+    start = settings.compression_knee * base
+    excess, width = np.maximum(0., c - start), (1. - settings.compression_knee) * base
     small, large = np.minimum(excess, width), np.maximum(excess, width)
     root = np.sqrt(np.divide(small, large, out=np.zeros_like(c), where=large > 0.))
-    target = np.minimum(cb, start + small / (1. + root)**2)
+    target = np.minimum(base, start + small / (1. + root)**2)
     strength = settings.compression_strength
     out = (1. - strength) * c + strength * target
     active = (c > start) & (out < c)
-    if slope:
-        moved = active & (cb > 0.)
-        t = _ray_position(table, hue[moved], jb[moved], cb[moved], slope,
-                          p[moved], c[moved], out[moved])
-        q[moved, 0] *= np.exp2(slope * (t - p[moved]))
-    q[active, 1:] *= (out[active] / c[active])[:, None]
-    rgb[active] = chart._decode(q[active])
+    if not active.any():
+        return active
+    # At zero capacity the shoulder gives out/c = 1 - strength and J stays fixed.
+    gain = np.divide(out, c, out=np.ones_like(c), where=active)
+    if settings.compression_density:
+        moved = active & (base > 0.)
+        x, y, limit = c[moved], out[moved], base[moved]
+        # Stable difference y/(y+limit) - x/(x+limit).
+        delta = ((y - x) / (x + limit)) * (limit / (y + limit))
+        q[moved, 0] *= np.exp2(4. * settings.compression_density * delta)
+        gain[moved] *= _capacity(table, hue[moved], abs(q[moved, 0])) / limit
+    q[active, 1:] *= gain[active, None]
+    return active
 
 
 def output_rgb(rgba, settings=OutputSettings(), space="Linear Rec.709"):
@@ -121,7 +103,11 @@ def output_rgb(rgba, settings=OutputSettings(), space="Linear Rec.709"):
     result = opened.copy()
     rgb = result.reshape(-1, 4)[:, :3]
     if settings.compression_strength:
-        _compress(rgb, settings, space)
+        chart = _chart(space)
+        q = chart._encode(rgb)
+        active = _compress_chart(q, settings, space)
+        if active.any():
+            rgb[active] = chart._decode(q[active])
     if settings.clip_negative:
         np.maximum(rgb, 0., out=rgb)
     return result

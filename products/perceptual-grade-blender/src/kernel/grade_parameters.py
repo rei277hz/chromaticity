@@ -11,13 +11,13 @@ from typing import Optional
 import numpy as np
 
 from . import pg01_spec as spec
-from .prepare import SATURATION_PIVOT, PreparedGrade, raw_opponents
+from .prepare import PreparedGrade, raw_opponents
 from .warp6 import sectors
 from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 27
+PARAMETER_SCHEMA = 28
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"
@@ -281,7 +281,7 @@ def prepare_parameters(prepared: PreparedGrade) -> PreparedParameters:
             appearance = prepared.appearance
             pixels[0, APPEARANCE_SCALARS_SLOT] = (
                 appearance.saturation_contrast, 2.**appearance.saturation_stops,
-                SATURATION_PIVOT, 1.,
+                spec.SATURATION_PIVOT, 1.,
             )
             pixels[0, WARP_APPEARANCE_SLOT] = (
                 prepared.warp.neutral_protection, appearance.shadow_saturation, appearance.highlight_saturation, 1.,

@@ -188,7 +188,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 29
+_KERNEL_SCHEMA = 33
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -866,7 +866,7 @@ def _linear_settings(settings):
         exposure=settings.exposure,
         source_xy=(_rna_bounded_float(settings.source_x, (D65[0],)),
                    _rna_bounded_float(settings.source_y, (D65[1],))),
-        balance=(-settings.cr_balance, -settings.yb_balance),
+        balance=(settings.cr_balance, settings.yb_balance),
         spread=(settings.cr_spread, settings.yb_spread),
         heading=(settings.cr_heading, settings.yb_heading),
     )
@@ -1144,8 +1144,7 @@ def _snapshot_values(settings):
     warp, toning, appearance = settings.warp, settings.toning, settings.appearance
     return tuple(float(value).hex() for value in (
         linear.exposure, *linear.source_xy,
-        -linear.balance[0], -linear.balance[1],
-        *linear.spread, *linear.heading,
+        *linear.balance, *linear.spread, *linear.heading,
         *tone.input_ev, *(getattr(tone, name) for name in TONE_SHAPE_LIMITS),
         *(value for field in FIELD_RANGES for value in warp.field(field)),
         warp.neutral_protection,

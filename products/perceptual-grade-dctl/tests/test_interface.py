@@ -26,6 +26,17 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertNotIn("#include", source)
             self.assertNotIn("compression_shape", source)
             self.assertNotIn("shoulder.shape", source)
+            self.assertNotIn("pg_ray_position", source)
+            self.assertNotIn("PG_RAY_STEPS", source)
+            self.assertNotIn("PG_SAT_AXIS", source)
+            self.assertNotIn("PG_AXIS_REFERENCE_DISPLACEMENT", source)
+            self.assertIn("Rec.709 75%", source)
+            self.assertIn("Rec.709 Cb/Cr", source)
+            self.assertNotIn("pg_decode_saturation", source)
+            self.assertIn("PG_SATURATION_PIVOT", source)
+            output = source.split("float3 pg_output_chart(", 1)[1].split("float3 pg_output_clip(", 1)[0]
+            self.assertEqual(output.count("pg_gamut_capacity("), 2)
+            self.assertNotRegex(output, r"\b(for|while)\s*\(")
             self.assertEqual(body(source), body(oracle.source()))
             self.assertEqual(entry(source), entry(oracle.source()))
             self.assertEqual(entry(source).count("pg_grade("), 1)
@@ -46,8 +57,13 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             for nits in (*spec.DESTINATIONS.values(), *spec.TONING_NITS):
                 self.assertIn(f"{nits:.6g} " + ("nits" if locale == "en" else "尼特"), source)
             self.assertIn(f"{spec.BLACK_ENDPOINT:.6g} J_A", source)
-            self.assertIn(f"{spec.PIVOT:.4g}", source)
+            self.assertIn(f"C/|J_A| = {spec.SATURATION_PIVOT:.4g}", source)
+            for key in ("ui_shadow_saturation", "ui_highlight_saturation"):
+                slider = next(r for r in rows if r["name"] == key)
+                self.assertEqual((slider["min"], slider["max"]), (-2., 2.))
+                self.assertIn("stops" if locale == "en" else "档", slider["label"])
             self.assertEqual([r["name"] for r in rows], names)
+            self.assertEqual((rows[-3]["min"], rows[-3]["max"]), (-.6, 1.))
             self.assertEqual(re.findall(r"\bui_\w+", entry(oracle.source(locale))), names)
             self.assertEqual(Counter(r["type"] for r in rows), {
                 "DCTLUI_COMBO_BOX": 1, "DCTLUI_SLIDER_FLOAT": 64,

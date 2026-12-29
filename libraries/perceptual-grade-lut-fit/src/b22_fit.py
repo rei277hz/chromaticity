@@ -10,8 +10,8 @@ if __name__ == "__main__":
 
 import numpy as np
 
-from . import alt_dataset, alt_order_run as run, b10_fit, b13_fit, b22_model, b22_spec
-from . import b22_weights, chart_fit, chart_weights, linear, optimizer, pg01_model, xyz
+from . import alt_dataset, alt_order_run as run, b10_fit, b22_model, b22_spec
+from . import b22_weights, chart_fit, chart_weights, linear, optimizer, pg01_matrix, pg01_model, pg01_solver, xyz
 
 
 PILOT_STEPS = 12
@@ -63,13 +63,20 @@ def pilot_starts(d, mode):
     return [d.origin.copy(), second]
 
 
-def solve(d, mode, rows, workers, steps):
+def _direct(d, slider):
+    return type(d) is pg01_model.Design and d.linear_law == pg01_model.LINEAR_LAW and not slider
+
+
+def solve(d, mode, rows, workers, steps, *, slider=False):
     """Calibrate Grade travel on training loss from this grade and objective only."""
+    if _direct(d, slider):
+        return pg01_solver.solve(d, mode, rows, workers, steps, pilot_starts(d, mode), PILOT_STEPS, TRAVEL_WEIGHT)
+
     def search(initial, iterations, weight, denominator):
         jobs = [(d, i, unit) for i, unit in enumerate(initial)]
         return b10_fit.solve(
             d, mode, {mode: (rows, denominator)}, workers, (len(jobs), iterations), weight,
-            lambda *_: jobs, backend_factory=evaluator(d).Backend, reserve_factory=b13_fit.grade_reserve,
+            lambda *_: jobs, backend_factory=evaluator(d).Backend, reserve_factory=b10_fit.grade_reserve,
         )[mode]
 
     pilot = search(pilot_starts(d, mode), PILOT_STEPS, 0., 1.)
@@ -81,14 +88,29 @@ def solve(d, mode, rows, workers, steps):
     return dict(pilot_steps=PILOT_STEPS, pilot=pilot, fit_steps=steps, fit=fit)
 
 
-def provenance(d, info):
+def provenance(d, info, *, slider=False):
     model = evaluator(d)
     limits = b22_spec if model is b22_model else model
     stamp = dict(format_version=1, code=d.key, design=d.fields(), inputs=info,
                  density_range=[limits.DENSITY_MIN, limits.DENSITY_MAX],
-                 ray_steps=limits.RAY_STEPS, knee_max=limits.KNEE_MAX)
+                 knee_max=limits.KNEE_MAX)
     if model is pg01_model:
+        if d.linear_law == "xy-quarter":
+            # Preserve the exact record schema used to choose the raw saturation pivot.
+            del stamp["design"]["linear_law"]
+            stamp.update(format_version=4, axis_reference_displacement=.25)
+        else:
+            stamp.update(format_version=5, linear_references="rec709-red-blue",
+                         chroma_luma=list(model.spec.REC709_LUMA))
+            if _direct(d, slider):
+                stamp.update(format_version=6, solver=pg01_solver.SOLVER,
+                             linear_units="independent-polygon", linear_travel_penalty=False)
+        stamp.update(saturation_pivot=d.saturation_pivot, regional_law=model.REGIONAL_LAW,
+                     regional_stops=list(model.spec.LIMITS["shadow_saturation"]),
+                     output_law=model.OUTPUT_LAW, cone_sha256=model.calibration_sha256())
         stamp["view"] = model.VIEW if info["mode"] == "aces" else None
+    else:
+        stamp["ray_steps"] = limits.RAY_STEPS
     return stamp
 
 
@@ -99,6 +121,16 @@ def winner(d, mode, fit, expected):
     if (unit.shape != d.origin.shape or not np.all((0. <= unit) & (unit <= 1.))
             or not d.certified(d.warp_values(unit))):
         raise ValueError("Invalid fitted controls")
+    if expected["format_version"] == 6:
+        theta = pg01_solver.physical(unit, d.mask(mode), d)
+        transform = np.asarray(linear.linear_matrix(theta[:9], d.linear_axes))
+        if not pg01_matrix.safe(transform):
+            raise ValueError("Unsafe Linear inverse")
+        selected = fit["linear"]["selected"]
+        if (not np.allclose(transform, selected["matrix"], rtol=1.e-8, atol=1.e-10)
+                or not np.array_equal(unit[9:], selected["nonlinear"])):
+            raise ValueError("Fitted controls do not replay the selected matrix or Grade")
+        return theta
     return evaluator(d).decode(unit, d.mask(mode), d)
 
 
@@ -122,7 +154,7 @@ def main():
     for key in ("chart", "grade", "profile"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--mode", choices=chart_fit.MODES, required=True)
-    parser.add_argument("--model", choices=("b22", "b24", "pg01"), default="pg01")
+    parser.add_argument("--model", choices=("b22", "b24", "pg01", "pg01-xy", "pg01-slider"), default="pg01")
     parser.add_argument("--objective", choices=run.OBJECTIVES, default="photo")
     parser.add_argument("--lane", type=int, default=0)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -141,17 +173,25 @@ def main():
         from . import b24_model as model
     elif args.model == "b22":
         model = b22_model
-    d = model.design()
+    d = model.pivot_study_design(pivot=.36) if args.model == "pg01-xy" else model.design()
     source, target, mass, info = inputs(args.chart, args.grade, args.profile, args.mode, args.objective, 256)
-    stamp = provenance(d, info)
+    slider = args.model == "pg01-slider"
+    stamp = provenance(d, info, slider=slider)
     if args.command == "fit":
         if args.steps < 1:
             parser.error("Expected a positive iteration budget")
         rows = chart_fit.training_inputs(source, target, mass, args.mode)
-        result = solve(d, args.mode, rows, workers, args.steps)
+        result = solve(d, args.mode, rows, workers, args.steps, slider=slider)
         result.update(provenance=stamp, training_pixels=len(rows[0]))
         theta = winner(d, args.mode, result, stamp)
         result["controls"] = model.controls(d, theta, args.mode)
+        if stamp["format_version"] == 6:
+            from . import pg01_reference
+            sliders = result["controls"]
+            exported = pg01_reference.parameters(sliders["grade"] | (sliders["output"] or {}))
+            if not np.allclose(exported[d.mask(args.mode)], np.asarray(theta)[d.mask(args.mode)],
+                               rtol=1.e-9, atol=1.e-10):
+                raise ValueError("PG 0.1 physical sliders failed to round trip")
     else:
         fit = run.read(args.result)
         theta = winner(d, args.mode, fit, stamp)

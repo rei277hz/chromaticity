@@ -21,6 +21,11 @@ PORTFOLIO = ((0, 0.), (0, .004), (1, 0.), (1, .004), (1, .012),
 MODERATED = (*b09_starts.FACTORS[:3], .125)
 
 
+def grade_reserve(design, mode, scale):
+    """Only the open Grade contributes a travel penalty for forward-only Output."""
+    return Reserve(design, "xyz", scale)
+
+
 class Reserve(b09_fit.Travel):
     """A smooth rising marginal cost. Every physical endpoint remains feasible."""
     def __init__(self, design, mode, scale):

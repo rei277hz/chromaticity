@@ -82,7 +82,7 @@ def review_packet(study, renders, packet_test, additional_tests = []):
     )
     review_browser_test(study, ":" + study + "-review", study + "-browser-tests")
 
-def review_browser_test(study, review, name):
+def review_browser_test(study, review, name, extra_env = {}):
     native.python_test(
         name = name,
         srcs = ["src/" + study + "_browser.py"],
@@ -94,7 +94,7 @@ def review_browser_test(study, review, name):
             "BROWSER_FONTS": "$(location //products/perceptual-grade-book/print:pdf_fonts)",
             "NODE": "$(location //tools/web-build:node[binary])",
             "NPM": "$(location //tools/web-build:npm)",
-        },
+        } | extra_env,
     )
 
 # Stage only the OCIO configuration and accompanying resources on each worker.

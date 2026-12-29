@@ -640,6 +640,8 @@ class NodeTemplateTests(unittest.TestCase):
                     self.assertTrue(node_templates.validate_grade_template(tree))
                     private = next(item for item in tree.interface.items_tree
                                    if item.name == OUTPUT_INPUTS["compression_density"])
+                    self.assertEqual((private.min_value, private.default_value, private.max_value),
+                                     (float(np.float32(-.6)), 0., 1.))
                     private.hide_value = False
                     self.assertFalse(node_templates.validate_grade_template(tree))
                 finally:

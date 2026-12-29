@@ -7,7 +7,6 @@ import numpy as np
 from . import pg01_spec
 from .warp6 import Warp6Settings, certificate as warp6_certificate
 
-SATURATION_AXIS_SCALE = pg01_spec.SATURATION_AXIS_SCALE
 D65 = (.3127, .329)
 SPACES = ('Linear Rec.709', 'Linear Rec.2020', 'ACEScg')
 TONE_INPUT_WHITE_NITS = pg01_spec.REFERENCE

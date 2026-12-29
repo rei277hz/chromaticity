@@ -43,6 +43,9 @@ def clipped_samples():
 SOFT_OUTPUT = OutputSettings(
     compression_strength=.8, compression_knee=.45, compression_density=.35,
 )
+BRIGHT_OUTPUT = OutputSettings(
+    compression_strength=1., compression_knee=.5, compression_density=-.6,
+)
 
 
 def in_gamut_samples():
@@ -148,7 +151,7 @@ class TemplateParityTests(unittest.TestCase):
                     self.assertTrue(np.any(rgb < 0.))
                     if space == "Linear Rec.709" and not adjusted:
                         probes = clipped_samples()
-                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT):
+                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT, BRIGHT_OUTPUT):
                             _, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), output, space)
                             self.assert_affected_only(prepared, probes, context, instantiate_grade,
                                                       limited, mask, output)
@@ -177,7 +180,7 @@ class TemplateParityTests(unittest.TestCase):
                                       (.4, 1., -.1, .7), (1024., 1024., 1024., 1.))
                         stacked = clip_prepared.cube.apply(probes[:, :3])
                         stacked_rgba = np.column_stack((stacked, probes[:, 3]))
-                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT):
+                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT, BRIGHT_OUTPUT):
                             _, limited, mask = inspect_output_rgb(stacked_rgba, output, space)
                             self.assert_affected_only(clip_prepared, probes, context, instantiate_stack,
                                                       limited, mask, output)

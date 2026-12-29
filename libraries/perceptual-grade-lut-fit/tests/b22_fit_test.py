@@ -14,7 +14,7 @@ class FitTests(unittest.TestCase):
         for mode, view in (("xyz", None), ("aces", "opendrt-1.1.0-standard")):
             first, second = fit.pilot_starts(d, mode)
             np.testing.assert_array_equal(first, d.origin)
-            stamp = fit.provenance(d, dict(weights_sha256="current", mode=mode))
+            stamp = fit.provenance(d, dict(weights_sha256="current", mode=mode), slider=True)
             self.assertEqual(stamp["code"], "PG 0.1")
             self.assertEqual(stamp["view"], view)
             snapshot = dict(fit=dict(unit=second.tolist()), provenance=stamp)

@@ -18,6 +18,7 @@
       "evidence": [
         "libraries/perceptual-grade-lut-fit/src/linear.py",
         "libraries/perceptual-grade-lut-fit/src/pg01_linear.py",
+        "libraries/perceptual-grade-lut-fit/src/pg01_spec.py",
         "products/perceptual-grade-dctl/src/linear.dctlh",
         "products/perceptual-grade-blender/src/kernel/prepare.py",
         "products/perceptual-grade-blender/tests/numerical/test_preparation.py",
@@ -96,9 +97,10 @@
     {
       "path": "theory/hk-guard.md",
       "scope": "shared",
-      "review": "Specifies cone capacity, the shared density path, the half-power shoulder and optional clipping.",
+      "review": "Specifies Relative Chroma, the half-power shoulder, the capacity slope bounds behind the Density limits, and optional clipping.",
       "evidence": [
         "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean",
+        "libraries/perceptual-grade-lut-fit/src/pg01_audit.py",
         "libraries/perceptual-grade-lut-fit/src/pg01_model.py",
         "libraries/perceptual-grade-lut-fit/src/pg01_reference.py",
         "products/perceptual-grade-blender/src/kernel/output.py",
@@ -288,6 +290,7 @@
         "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/BlackLevel.lean",
         "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Regional.lean",
         "libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean",
+        "libraries/perceptual-grade-lut-fit/src/pg01_audit.py",
         "libraries/perceptual-grade-lut-fit/src/pg01_reference.py",
         "libraries/perceptual-grade-lut-fit/src/warp_kernels.py",
         "libraries/perceptual-grade-lut-fit/src/f9_model.py",

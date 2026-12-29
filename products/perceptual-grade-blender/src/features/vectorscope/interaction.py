@@ -347,8 +347,7 @@ class Interaction:
             return linear.spread[index], linear.heading[index]
         if mode == "exposure":
             return (linear.exposure,)
-        # LinearSettings uses the reference convention, opposite to the RNA controls.
-        return (-linear.balance[int(fields[0] == "yb_balance")],)
+        return (linear.balance[int(fields[0] == "yb_balance")],)
 
     def _control_at(self, key, node, box, point):
         for item in ("close", "reset_page", *_TABS, *_OUTPUT_BUTTONS):
@@ -575,9 +574,10 @@ class Interaction:
             delta = dx / drag.rect[2]
             return (min(high, max(low, drag.values[0] + delta * (high - low))),)
         if drag.mode in distribution_geometry.FIELDS:
-            stops = self.callbacks.appearance_settings(node).saturation_stops
+            appearance = self.callbacks.appearance_settings(node)
             return distribution_geometry.drag_values(drag.mode, drag.values, dx, dy, drag.rect,
-                                                      saturation_stops=stops)
+                                                      saturation_stops=appearance.saturation_stops,
+                                                      saturation_contrast=appearance.saturation_contrast)
         if drag.mode == "exposure" and self.editors[drag.key].stage == "LINEAR":
             low, high = geometry.EXPOSURE_RANGE
             value = drag.values[0] + dy / drag.rect[3] * (high - low)

@@ -58,7 +58,7 @@ def main():
     parser.add_argument("--format", choices=formats, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
-    if not re.fullmatch(r"perceptual-grade-b(?:20(?:-short)?|21(?:-round-[0-9]{3})?|23-round-00[12])", args.root):
+    if not re.fullmatch(r"perceptual-grade-b(?:20(?:-short)?|21(?:-round-[0-9]{3})?|2[37]-round-00[12])", args.root):
         parser.error("Invalid review archive directory")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     target = args.output_dir / (args.root + "." + args.format)

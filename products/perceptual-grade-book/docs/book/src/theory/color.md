@@ -42,13 +42,12 @@ leaves signed \(J_A\) unchanged.
 
 ## Appearance
 
-Global saturation preserves hue and \(J_A\). Apply
-**Saturation Contrast** around the fixed compressed pivot of 0.45. Contrast holds the
-pivot fixed and defaults to 1. For picker pivot \(u\) and \(j=|J_A|\), the pivot
-chroma is
+Global saturation preserves hue and \(J_A\). **Saturation Contrast** defaults
+to 1 and holds raw modCAM16 saturation \(p=0.36\) fixed. The pivot chroma
+depends only on this constant and the pixel's absolute lightness.
 
 $$
-C_p=j\,\frac{34.09902169100728}{75}\frac{u}{\sqrt{1-u^2}}.
+C_p=|J_A|\,p.
 $$
 
 For nonzero input chroma \(C\) and contrast multiplier \(g\), contrast
@@ -79,19 +78,24 @@ Highlight Saturation fades in from 0.525 to 1 with a bend at 0.7.
 The weight \(w\) varies between zero and one. Each branch integrates
 a smoothstep on either side of the bend.
 
-For the active adjustment \(d\) between −1.6 and 1.6, set
-\(a=1-d/2,\ b=1+d/2\). Apply the global saturation mapping temporarily
-to measure compressed saturation \(u\) and remap it to
+Shadow and Highlight Saturation each range from −2 to +2 stops. Let
+\(d\) be the active control and \(H=\sqrt{J_A^2+66C}\). At the current
+lightness the desired raw saturation is
 
 $$
-v=(1-w)u+w\frac{bu}{a(1-u)+bu}.
+s' = s\,2^{d\,w(H)},\qquad s=C/|J_A|.
 $$
 
-Both terms are monotone, and the end values stay at 0 and 1. Undo the
-temporary global mapping, then restore H–K magnitude along the new ray.
-The inverse uses the same weight because that magnitude is unchanged.
-It solves a quadratic in \(u/(1-u)\) analytically. A neutral or a pixel
-at zero \(J_A\) passes through unchanged.
+Multiply both opponent components by the gain. Scale the resulting
+triple along its ray to recover \(H\). The common scale cancels in
+\(C/|J_A|\), so hue and the sign of \(J_A\) stay fixed and the new
+ratio is exactly \(s'\). At full weight, +1 doubles the ratio. Because
+the achromatic component can move, absolute chroma need not double.
+
+The inverse reads the same \(H\), negates \(d\) and restores brightness
+on the original ray. Neutrals and pixels with zero \(J_A\) pass through
+unchanged. Black Level, Toning and global saturation follow this stage.
+Only the Gizmo converts saturation to a horizontal or radial position.
 
 ## Warp Exposure
 
@@ -112,5 +116,5 @@ The scale preserves hue and saturation so the inverse can divide by it.
 
 <p class="figure-caption">Exposure effectiveness rises from zero at neutral to one at high saturation.</p>
 
-After closing and decoding the chart, a forward grade may apply
-[RGB Output compression](hk-guard.md).
+After Warp Exposure, a forward grade may apply
+[RGB Output compression](hk-guard.md) in the same appearance coordinates.

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import addon_utils
 import bpy
+import numpy as np
 
 
 repository, report, probe_file = map(Path, sys.argv[sys.argv.index("--") + 1:])
@@ -146,6 +147,15 @@ def check_inspection(tree):
         for item in (selected, sibling, local):
             for field in nodes._OUTPUT_FIELDS:
                 assert not item.bl_rna.properties[field].is_animatable
+        # Blender stores the endpoint in binary32. Use the exact declared
+        # value in snapshots and the stored number in the native socket.
+        local.compression_density = -.6
+        stored = float(np.float32(-.6))
+        assert local.compression_density == stored
+        assert local.inputs[nodes.OUTPUT_INPUTS["compression_density"]].default_value == stored
+        assert nodes._scope_output_settings(local)[1] == nodes.OutputSettings(compression_density=-.6)
+        assert selected.compression_density == sibling.compression_density == 0.
+        local.compression_density = 0.
         selected.clip_negative = True
         assert not sibling.clip_negative and nodes._live_kernel(selected) == original
         assert nodes._output_bound(selected) and nodes._output_bound(sibling)

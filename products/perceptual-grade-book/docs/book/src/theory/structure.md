@@ -1,6 +1,6 @@
 # Appearance coordinates and grading
 
-Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Regional Saturation, Black Level, Toning, Saturation and Warp Exposure operate in the opened appearance chart. After the chart closes, the cone responses decode to signed linear color. Optional Output compression then uses the scene gamut and a density path. This chapter introduces the coordinates used by those stages.
+Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Regional Saturation, Black Level, Toning, Saturation and Warp Exposure operate in the opened appearance chart. Optional Output compression uses the same coordinates to reduce chroma relative to the destination gamut's capacity. Clip Negative acts on decoded linear RGB. This chapter introduces the coordinates used by those stages.
 
 This chapter describes the analytic model in `libraries/perceptual-grade-lut-fit`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
 

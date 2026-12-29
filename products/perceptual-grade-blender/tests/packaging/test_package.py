@@ -20,21 +20,23 @@ class PackageTests(unittest.TestCase):
         """Bound node and scalar costs including the forward cone lookup."""
         report = files("tests.perceptual_grade_blender") / "grade-work.json"
         data = json.loads(report.read_text())
-        # Keep the open graph below its earlier whole-graph budget. Bound
-        # the additional Output work separately by the PG 0.1 measurement.
+        # Keep the open graph below its earlier budget and bound the two
+        # capacity evaluations separately from open grading.
         for tree, nodes, ops, cpu, gpu, output_nodes in (
-                ("CompositorNodeTree", 779, 758, 1641, 1211, 788),
-                ("ShaderNodeTree", 834, 768, 1653, 1227, 779)):
+                ("CompositorNodeTree", 779, 758, 1641, 1211, 358),
+                ("ShaderNodeTree", 834, 768, 1653, 1227, 355)):
             with self.subTest(tree=tree):
                 work = data["grade_work"][tree]
                 self.assertEqual(work["nodes"], sum(map(len, data["grade_node_attribution"][tree].values())))
+                self.assertLess(work["nodes"], 1000)
                 output_count = len(data["grade_node_attribution"][tree]["output"])
                 self.assertLess(work["nodes"] - output_count, nodes)
                 self.assertLessEqual(output_count, output_nodes)
                 output = work["per_pixel_by_stage"]["output"]
+                self.assertLessEqual(output["counts"]["lookup"], 6)
                 pixel = work["per_pixel"]
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
-                for key, limit, extra in (("scalar_ops", ops, 925), ("cpu", cpu, 1821), ("gpu", gpu, 1411)):
+                for key, limit, extra in (("scalar_ops", ops, 456), ("cpu", cpu, 887), ("gpu", gpu, 687)):
                     self.assertGreater(pixel[key], 0)
                     self.assertLess(pixel[key] - output[key], limit)
                     self.assertLessEqual(output[key], extra)

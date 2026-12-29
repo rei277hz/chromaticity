@@ -22,17 +22,13 @@ __DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
     return make_float3(q.x, gain*ab.x, gain*ab.y);
 }
 
-__DEVICE__ float pg_decode_saturation(float position) {
-    return PG_SAT_AXIS * position / _sqrtf((1.0f-position)*(1.0f+position));
-}
-
 __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
     if (s.contrastSat == 1.0f && s.saturationEV == 0.0f) return q;
     float globalGain = _exp2f(s.saturationEV);
     float c = pg_hypot(q.y, q.z);
     if (c == 0.0f) return q;
     if (inverse) c /= globalGain;
-    float pivot = _fabs(q.x) * pg_decode_saturation(PG_PIVOT);
+    float pivot = _fabs(q.x) * PG_SATURATION_PIVOT;
     float ratio = _fminf(c, pivot) / _fmaxf(c, pivot);
     float contrast = inverse ? 1.0f/s.contrastSat : s.contrastSat;
     float blend = contrast*(1.0f-ratio) + ratio;
@@ -66,28 +62,6 @@ __DEVICE__ float pg_regional_fade(float v, float a, float b, float c) {
     return v < b ? area : 1.0f-area;
 }
 
-// v = u + f*u*(1-u)/(a*(1-u)+b*u), where f is the faded control.
-// Solve for the positive odds u/(1-u) in the inverse. Both root
-// branches avoid cancellation and extend to the saturation rims.
-__DEVICE__ float pg_regional_gain(float sat, float control, float fade, int inverse) {
-    float a = 1.0f-.5f*control, b = 1.0f+.5f*control;
-    float f = fade*control;
-    float u = sat, v = sat;
-    if (inverse) {
-        float l = a*v, r = b*(1.0f-v);
-        float k = (a+f)*(1.0f-v)-(b-f)*v;
-        float root = _sqrtf(k*k+4.0f*l*r);
-        u = k >= 0.0f ? (2.0f*l)/(2.0f*l+root+k) : (root-k)/(root-k+2.0f*r);
-    }
-    // Factor v/u and (1-v)/(1-u) before converting back to chroma.
-    float denom = a*(1.0f-u)+b*u;
-    float scale = (a+f)*(1.0f-u)+b*u;
-    float rest = a*(1.0f-u)+(b-f)*u;
-    if (!inverse) v = u*scale/denom;
-    float gain = scale*_sqrtf((1.0f+u)/(denom*rest*(1.0f+v)));
-    return inverse ? 1.0f/gain : gain;
-}
-
 __DEVICE__ float3 pg_regional(float3 q, PGSettings s, int inverse) {
     if ((s.shadowSat == 0.0f && s.highlightSat == 0.0f) ||
         q.x == 0.0f || (q.y == 0.0f && q.z == 0.0f)) return q;
@@ -99,12 +73,9 @@ __DEVICE__ float3 pg_regional(float3 q, PGSettings s, int inverse) {
                              : pg_regional_fade(v, PG_SAT3, PG_SAT4, 1.0f);
     if (fade == 0.0f) return q;
 
-    // Work in globally adjusted saturation in both directions, then
-    // undo that change and restore the original H-K brightness.
-    float3 adjusted = pg_saturation(q, s, 0);
-    float c = pg_hypot(adjusted.y, adjusted.z);
-    float sat = c / pg_hypot(c, PG_SAT_AXIS*q.x);
-    float gain = pg_regional_gain(sat, control, fade, inverse);
-    float3 moved = make_float3(q.x, adjusted.y*gain, adjusted.z*gain);
-    return pg_ray(pg_saturation(moved, s, 1), h);
+    // Restoring H-K brightness along the new ray preserves its C/|J_A|
+    // ratio. The inverse sees the same fade and applies the opposite stops.
+    float stops = fade*control;
+    float gain = _exp2f(inverse ? -stops : stops);
+    return pg_ray(make_float3(q.x, q.y*gain, q.z*gain), h);
 }

@@ -1,7 +1,7 @@
 # PG 0.1 Grade parameters
 
 Each of the two Grade banks contains one 512 × 1 RGBA32F image of
-8,192 bytes. Schema 27 packs an exact Tone spline and the parameters
+8,192 bytes. Schema 28 packs an exact Tone spline and the parameters
 for every open stage. The consuming node supplies [Output](OUTPUT.md)
 through private inputs.
 
@@ -17,8 +17,8 @@ through private inputs.
 | 13–15 | Decode matrix rows with neutral gains in alpha |
 | 16 | Tone active, Warp rotates, Grade identity and Warp scales flags |
 | 17–22 | Toning origin and five targets in raw opponents, with lightness and reciprocal outgoing interval width |
-| 23 | Saturation Contrast, linear saturation gain, decoded pivot and padding |
-| 24 | Warp Neutral Protection, Shadow Saturation, Highlight Saturation and constant 1 |
+| 23 | Saturation Contrast, linear saturation gain, raw saturation pivot and padding |
+| 24 | Warp Neutral Protection, shadow and highlight saturation in stops and constant 1 |
 | 25–42 | Six Warp sectors with three texels each |
 | 43–54 | Twelve forward half-sectors with angular offset, arc width, normalized left tangent and curvature |
 | 55–66 | Density at each half-sector start and the change to its end |
@@ -52,7 +52,8 @@ The gain scales all three chart coordinates.
 
 ## Appearance and Output
 
-Regional saturation preserves H–K magnitude. The global pivot is 0.45.
+Regional saturation preserves H–K magnitude. At full weight, one stop
+doubles `C / |J_A|`. The global pivot uses the same raw units.
 The node owns three [Output](OUTPUT.md) controls and a Clip Negative
 switch. A separate 103 × 33 immutable scene image holds the cone samples
 and scene matrices. Stack LUTs contain only the open composition.

@@ -11,26 +11,32 @@ report includes the reference settings and edit values.
 
 | Native graph | Nodes | Pixel operations | CPU weight | GPU weight |
 | --- | ---: | ---: | ---: | ---: |
-| Compositor | 1,296 | 1,502 | 2,980 | 2,320 |
-| Shader | 1,318 | 1,537 | 3,022 | 2,376 |
+| Compositor | 811 | 972 | 1,957 | 1,511 |
+| Shader | 839 | 1,007 | 1,999 | 1,567 |
 
-The Output and validity stage accounts for 788 Compositor nodes and 779
-Shader nodes. Both paths use 925 scalar operations including 24 texture
-lookups. The fixed graph includes the density ray even with zero Strength.
-The open portion stays below the earlier whole-graph cost limits. The
-complete graphs exceed the aspirational 1,000-node target. The package
-check budgets Output separately to keep that increase visible. These
-figures estimate work before backend optimization.
+Direct regional gain in raw saturation removes 55 nodes in each editor
+and 61 scalar operations per pixel. The previous complete graphs with
+[Relative Chroma](../kernel/OUTPUT.md) used 866 Compositor and 894 Shader
+nodes. Output and validity still account for 358 Compositor nodes and
+355 Shader nodes. Grade Stack uses the same
+Output stage after LUT interpolation. Its complete graph has 605 nodes
+in the Compositor and 568 in the Shader Editor.
 
-In the installed PG 0.1 run (`grade_tree_benchmark.run_id=pg01-model`),
+Output evaluates capacity at the original and final lightness. Each
+evaluation reads two primary-angle rows and one packed cell. This takes
+six pixel-dependent texture lookups, down from 24. Output uses 456 scalar
+operations per pixel, with CPU weight 887 and GPU weight 687, in either
+editor. These figures estimate work before backend optimization.
+
+In the installed PG 0.1 run (`grade_tree_benchmark.run_id=pg01-raw-saturation`),
 the 12 controls each received five edits in each editor. The ranges
 span the per-control medians, excluding scheduler waits, viewport
 rendering and Gizmo plot delivery.
 
 | Graph | Preparation | Edit through publication |
 | --- | ---: | ---: |
-| Compositor | 1.99–2.67 ms | 23.03–28.14 ms |
-| Shader | 2.10–2.59 ms | 23.46–31.46 ms |
+| Compositor | 2.095–2.445 ms | 14.738–16.003 ms |
+| Shader | 1.895–2.195 ms | 15.118–16.359 ms |
 
 Publication used most of that time. Each edit wrote one 8,192-byte
 parameter bank. All edits reused the 54,384-byte capacity image without
@@ -59,7 +65,7 @@ scalar operations for Compositor, or 417 nodes and 384 operations for
 Shader. Linear, chart decoding and Output together use 297 operations
 in each graph, leaving 82 or 87 for all other stages under that target.
 
-### Work by stage
+### Historical work by stage
 
 | Stage | Compositor nodes | Compositor operations | Shader nodes | Shader operations |
 | --- | ---: | ---: | ---: | ---: |
@@ -74,20 +80,20 @@ in each graph, leaving 82 or 87 for all other stages under that target.
 | Output and validity | 73 | 95 | 73 | 95 |
 | Bank binding, endpoints and alpha | 8 | 0 | 3 | 0 |
 
-Warp and Tone share one rescaling along the final ray because Warp
-preserves the magnitude that Tone reads. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
+The previous model shared one rescaling between Warp and Tone because Warp
+preserved the magnitude that Tone read. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
 establishes this equivalence in `fused_matches_stages`. The direction after Toning
-stays fixed through Saturation, Compression and Exposure. The graph
-reuses this direction and its eccentricity through decode. Output
-chooses the positive or negative shoulder width in each channel and
-evaluates one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
+stayed fixed through Saturation, Compression and Exposure. The previous graph
+reused this direction and its eccentricity through decode. Its Output stage
+chose the positive or negative shoulder width in each channel and
+evaluated one vector expression. The [coefficient banks](../kernel/COLOR_TABLES.md)
 still use two 8 KiB images and nearest reads of exact segment data.
 The old parameter layout assigned 285 texels, including 257 samples
 for Tone. The previous model assigned 73 texels in total. Four exact Tone segments
 take eight texels for endpoints and coefficients. Preparation computes
 these values directly from the controls, with no per-color grid sweep.
 
-### Counting method
+## Counting method
 
 ```sh
 buck2 build --remote-only --show-output '//products/perceptual-grade-blender:node_templates[report]'
@@ -156,8 +162,9 @@ so a timing speedup cannot be inferred from the two runs.
 
 The report checks each complete Grade tree against a strict limit of
 1,000 nodes and each mutable bank against a strict limit of 10 MiB.
-These two limits are diagnostic. CI checks the open graph and Output
-separately, using the budgets described above.
+CI enforces the node limit and checks the open graph and Output
+separately. The Output budgets use the measured values above. The bank
+size limit is diagnostic.
 Check its exact image shape, per-edit writes and reuse when reviewing a
 change to parameter storage.
 

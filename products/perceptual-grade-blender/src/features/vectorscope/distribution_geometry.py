@@ -1,15 +1,15 @@
-"""Appearance Distribution controls in compressed saturation coordinates."""
+"""Appearance Distribution controls for raw modCAM16 saturation."""
 
 from functools import lru_cache
 import math
 
 import numpy as np
 
-from ...kernel.pg01_spec import PIVOT, SATURATION
-from ...kernel.prepare import (_saturate, regional_fade, regional_response,
-                               saturation_position, saturation_value)
+from ...kernel.pg01_spec import SATURATION, SATURATION_PIVOT
+from ...kernel.prepare import _saturate, regional_fade, regional_gain
 from ...kernel.settings import APPEARANCE_LIMITS, AppearanceSettings
 from ...kernel.tables import readonly
+from .appearance_scope import saturation_position, saturation_value
 
 
 CONTRAST_HANDLES = ("contrast_left", "contrast_right")
@@ -22,12 +22,9 @@ FIELDS = {
     "saturation_stops": ("saturation_stops",),
     **{name: (name,) for name in REGIONAL_HANDLES},
 }
-_RAW_PIVOT = float(saturation_value(PIVOT))
-_SAMPLES = np.array(((1., float(saturation_value(.25)), 0.),
-                     (1., _RAW_PIVOT, 0.),
-                     (1., float(saturation_value(.75)), 0.)))
-_SAMPLES.setflags(write=False)
-_ROWS = readonly(np.unique(np.r_[np.linspace(0., 1., 257), SATURATION, list(REGIONAL_HANDLES.values())]))
+SAMPLES = (.5 * SATURATION_PIVOT, SATURATION_PIVOT, 2. * SATURATION_PIVOT)
+_SAMPLES = readonly(np.array([(1., s, 0.) for s in SAMPLES]))
+_ROWS = readonly(np.unique(np.r_[np.linspace(0., 1., 1025), SATURATION, list(REGIONAL_HANDLES.values())]))
 
 
 @lru_cache(maxsize=8)
@@ -55,10 +52,11 @@ def contrast_handles(rect, appearance, scale):
 
 @lru_cache(maxsize=8)
 def regional_contours(rect, appearance):
-    """Map the three global saturation samples at each post-Tone brightness."""
+    """Show regional gain followed by global contrast and gain at each post-Tone brightness."""
     x, y, width, height = rect
-    samples = _contrast_positions(appearance.saturation_contrast, appearance.saturation_stops)
-    columns = regional_response(_ROWS, np.asarray(samples)[:, None], appearance)
+    samples = np.broadcast_to(_SAMPLES[:, None], (len(_SAMPLES), len(_ROWS), 3)).copy()
+    samples[..., 1] *= regional_gain(_ROWS, appearance)
+    columns = saturation_position(_saturate(samples, appearance, inverse=False)[..., 1])
     points = np.empty(columns.shape + (2,))
     points[..., 0] = x + width * columns
     points[..., 1] = y + height * _ROWS
@@ -71,27 +69,23 @@ def regional_handles(rect, appearance):
             for name, row in REGIONAL_HANDLES.items()}
 
 
-def _drag_regional(mode, value, stops, delta):
-    """Invert the displaced pivot's regional response for the held control."""
+def _drag_regional(mode, value, contrast, stops, delta):
+    """Undo the plot projection and both global controls before measuring regional stops."""
     if delta == 0.:
         return value
     row = REGIONAL_HANDLES[mode]
-    # Contrast leaves its own pivot fixed. Only the global gain shifts it.
-    u = _contrast_positions(1., stops)[1]
-    fade = float(regional_fade(row))
-    factor = fade * u * (1. - u)
-    bias = u - .5
-
-    def offset(control):
-        return factor * control / (1. + bias * control)
-
+    settings = AppearanceSettings(saturation_contrast=contrast, saturation_stops=stops, **{mode: value})
+    sample = np.array((1., SATURATION_PIVOT * regional_gain(row, settings), 0.))
+    target = float(saturation_position(_saturate(sample, settings, inverse=False)[1])) + delta
     low, high = APPEARANCE_LIMITS[mode]
-    target = offset(value) + delta
-    if target <= offset(low):
+    if target <= 0.:
         return low
-    if target >= offset(high):
+    if target >= 1.:
         return high
-    return target / (factor - target * bias)
+    sample[1] = saturation_value(target)
+    raw = _saturate(sample, settings, inverse=True)[1]
+    amount = math.log2(raw / SATURATION_PIVOT) / float(regional_fade(row))
+    return min(high, max(low, amount))
 
 
 def control_at(rect, appearance, point, scale):
@@ -129,22 +123,17 @@ def _drag_contrast(contrast, stops, left, delta):
     if target >= _contrast_positions(last, stops)[index]:
         return last
     raw = float(saturation_value(target)) / 2.**stops
-    source = _SAMPLES[index, 1]
-    # Contrast scales distance from the pivot in raw saturation above it
-    # and in reciprocal saturation below it.
-    if left:
-        value = (1. / raw - 1. / _RAW_PIVOT) / (1. / source - 1. / _RAW_PIVOT)
-    else:
-        value = (raw - _RAW_PIVOT) / (source - _RAW_PIVOT)
-    return min(high, max(low, float(value)))
+    # Half and double the pivot move to p/(1+contrast) and p*(1+contrast).
+    ratio = SATURATION_PIVOT / raw if left else raw / SATURATION_PIVOT
+    return min(high, max(low, ratio - 1.))
 
 
-def drag_values(mode, values, dx, dy, rect, *, saturation_stops=0.):
+def drag_values(mode, values, dx, dy, rect, *, saturation_stops=0., saturation_contrast=1.):
     """Use the exact press-relative response of each held handle."""
     dx /= rect[2]
     if mode in CONTRAST_HANDLES:
         return (_drag_contrast(values[0], saturation_stops, mode == "contrast_left", dx),)
     if mode in REGIONAL_HANDLES:
-        return (_drag_regional(mode, values[0], saturation_stops, dx),)
+        return (_drag_regional(mode, values[0], saturation_contrast, saturation_stops, dx),)
     low, high = APPEARANCE_LIMITS[mode]
     return (min(high, max(low, values[0] + dx * (high - low))),)

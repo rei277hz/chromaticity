@@ -115,8 +115,8 @@ def _bounded_step(hessian, gradient, x, angle_rows, room):
     return step
 
 
-def _endpoint(x, direction, widths=60., hue_gap=warp._MIN_GAP):
-    point = np.clip(x + direction, 0., 1.)
+def _endpoint(x, direction, widths=60., hue_gap=warp._MIN_GAP, *, unbounded=0):
+    point = full_search.project(x + direction, unbounded)
     room = _gap_room(x, widths, hue_gap)
     change = point[ANGLES] - x[ANGLES]
     if (GAP_ROWS @ change > room).any():
@@ -148,7 +148,9 @@ class Stepper:
         return {"curvature_evaluations": self.calls, "curvature_seconds": self.seconds,
                 "damping_retries": self.retries}
 
-    def __call__(self, x, value, g, projected, history, iteration, certified, evaluate):
+    def __call__(self, x, value, g, projected, history, iteration, certified, evaluate, *, unbounded=0):
+        if unbounded and self.solver != "scaled":
+            raise ValueError("The Gauss-Newton step requires unit-box coordinates")
         if self.solver == "gauss-newton" or iteration % REFRESH == 0:
             begin = perf_counter()
             matrix = np.asarray(self.measure(x))
@@ -166,13 +168,13 @@ class Stepper:
                 history.clear()
             direction = full_search._lbfgs_direction(projected, history, self.inverse)
             direction[(projected == 0.) & (g != 0.)] = 0.
-            delta = _endpoint(x, direction, self.widths, self.hue_gap) - x
+            delta = _endpoint(x, direction, self.widths, self.hue_gap, unbounded=unbounded) - x
             slope = g @ delta
             if slope >= 0.:
                 continue
             for power in range(30):
                 alpha = .5**power
-                point = np.clip(x + alpha * delta, 0., 1.)
+                point = full_search.project(x + alpha * delta, unbounded)
                 if not certified(point):
                     continue
                 loss, grad = evaluate(point)

@@ -2948,14 +2948,41 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        radius_k = self.kernel.settings.SATURATION_AXIS_SCALE
-        self.assertAlmostEqual(float(scope.saturation_position(1.)),
-                               1. / np.hypot(radius_k, 1.))
-        self.assertAlmostEqual(float(scope.saturation_position(radius_k)),
-                               1. / np.sqrt(2.))
+        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
+        positions = np.linspace(0., 1., 5)
+        np.testing.assert_allclose(scope.saturation_position(samples), positions)
+        np.testing.assert_allclose(scope.saturation_value(positions), samples)
         self.assertEqual(float(scope.saturation_position(np.inf)), 1.)
         np.testing.assert_array_equal(scope.saturation_position(np.array([0., np.inf], np.float32)),
                                       [0., 1.])
+
+    def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
+        scope = self.appearance_scope
+        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
+        expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
+        points = scope.saturation_position(raw)
+        self.assertTrue((np.diff(points) > 0.).all())
+        np.testing.assert_allclose(points, expected, rtol=0., atol=5.e-16)
+        np.testing.assert_allclose(points + points[::-1], 1., rtol=0., atol=2.e-15)
+        np.testing.assert_allclose(scope.saturation_value(points), raw, rtol=3.e-9)
+        np.testing.assert_array_equal(scope.saturation_value([-1., 2.]), [0., np.inf])
+
+    def test_display_projection_does_not_change_grade_parameters_or_pixels(self):
+        scope = self.appearance_scope
+        pack = importlib.import_module(self.kernel.__name__ + ".grade_parameters").prepare_parameters
+        settings = self.kernel.Settings(appearance=self.kernel.AppearanceSettings(1.7, .4, -2., 2.))
+        pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
+        grade = self.kernel.prepare(settings)
+        params, result = pack(grade).pixels, grade.forward_rgb(pixels)
+        raw = self.kernel.pg01_spec.SATURATION_PIVOT
+        before = scope.saturation_position(raw)
+        with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
+            self.assertNotEqual(scope.saturation_position(raw), before)
+            same = self.kernel.prepare(settings)
+            np.testing.assert_array_equal(pack(same).pixels, params)
+            np.testing.assert_array_equal(same.forward_rgb(pixels), result)
 
     def test_appearance_lightness_has_continuous_slope_and_curvature_at_reference(self):
         step = .01
@@ -3290,7 +3317,7 @@ class VectorscopeTests(unittest.TestCase):
             self.assertGreater(moved.radial_hue_offset[i], 59.)
             self.assertEqual(moved.midpoint_hue, warp.midpoint_hue)
 
-    def test_warp_scope_uses_compressed_axes_tone_ties_and_measured_tint(self):
+    def test_warp_scope_uses_appearance_projection_tone_ties_and_measured_tint(self):
         size = 65
         anchors = np.asarray(self.warp_scope.TONING_J)
         heights = np.r_[anchors[0], (anchors[1:4]+anchors[:3])*.5] * [1.,-1.,1.,-1.]
@@ -3305,8 +3332,8 @@ class VectorscopeTests(unittest.TestCase):
             rgb, appearance, "Linear Rec.709", size=size,
         )
         self.assertEqual(len(traces), 6)
-        compressed = self.appearance_scope.saturation_position(raw_saturation)
-        low, high = (int(.5 * size * (1. + offset)) for offset in (-compressed, compressed))
+        radius = self.appearance_scope.saturation_position(raw_saturation)
+        low, high = (int(.5 * size * (1. + offset)) for offset in (-radius, radius))
         center = size // 2
         # Every sample after S lies exactly on a midpoint and belongs to the upper band.
         bins = ((center, low), (center, high), (high, center), (low, center))
@@ -3538,9 +3565,23 @@ class VectorscopeTests(unittest.TestCase):
         positions = {label: (cb, cr) for label, cb, cr in self.analysis.color_bar_targets()}
         self.assertEqual(tuple(positions), ("R", "Y", "G", "C", "B", "M"))
         np.testing.assert_allclose(positions["R"], (-0.15945 / 1.8556, 0.375))
+        np.testing.assert_allclose(positions["G"], (-0.5364 / 1.8556, -0.5364 / 1.5748))
         np.testing.assert_allclose(positions["B"], (0.375, -0.05415 / 1.5748))
         for primary, secondary in (("R", "C"), ("G", "M"), ("B", "Y")):
             np.testing.assert_allclose(positions[primary], -np.asarray(positions[secondary]))
+
+    def test_decoded_bars_hit_all_six_boxes_in_every_working_space(self):
+        level = ((.75 + .099) / 1.099)**(1. / .45)
+        bars = level * np.array(((1., 0., 0.), (1., 1., 0.), (0., 1., 0.),
+                                 (0., 1., 1.), (0., 0., 1.), (1., 0., 1.)))
+        xyz = bars @ self.kernel.prepare_linear(space="Linear Rec.709").rgb_to_xyz.T
+        target = [(cb, cr) for _, cb, cr in self.analysis.color_bar_targets()]
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            with self.subTest(space=space):
+                linear = self.kernel.prepare_linear(space=space)
+                pixels = np.column_stack((xyz @ linear.xyz_to_rgb.T, np.ones(len(xyz))))
+                cr, cb, _, _ = self.analysis.chroma_samples(pixels[None], linear.rgb_matrix, space)
+                np.testing.assert_allclose(np.column_stack((cb, cr)), target, atol=1.e-12, rtol=0.)
 
     def white_target(self, rgba, settings=None, space="Linear Rec.709"):
         settings = self.kernel.LinearSettings() if settings is None else settings

@@ -11,7 +11,8 @@ __DEVICE__ int pg_settings_valid(PGSettings s) {
     for (int i = 0; i < 5; ++i)
         if (!color_finite3(s.tint[i]) || pg_maximum(s.tint[i]) > 100.0f) return 0;
     if (!pg_inside(s.contrastSat, .1f, 4.0f) || !pg_inside(s.saturationEV, -3.0f, 3.0f) ||
-        !pg_inside(s.shadowSat, -1.6f, 1.6f) || !pg_inside(s.highlightSat, -1.6f, 1.6f))
+        !pg_inside(s.shadowSat, PG_REGIONAL_MIN, PG_REGIONAL_MAX) ||
+        !pg_inside(s.highlightSat, PG_REGIONAL_MIN, PG_REGIONAL_MAX))
         return 0;
     // Both open modes ignore the entire output stage.
     if (s.mode >= 2 && (!s.shoulder.valid ||

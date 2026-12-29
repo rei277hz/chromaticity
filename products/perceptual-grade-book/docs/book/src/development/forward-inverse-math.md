@@ -4,8 +4,7 @@ Both products use [PG 0.1](architecture.md#resolve-dctl-product).
 Linear and chart opening precede Hue and Density. Tone maps brightness,
 regional saturation adjusts shadows and highlights, Black Level lifts
 shadows, Toning offsets opponent coordinates and global saturation adjusts
-contrast and chroma gain. Warp Exposure acts
-immediately before closing the chart and decoding back to linear color.
+contrast and chroma gain. Warp Exposure completes the open Grade.
 
 The DCTL boundary is scene-linear XYZ D65. Blender converts its working RGB
 to and from the Grade coordinates. The reference supports its documented RGB
@@ -25,6 +24,16 @@ For a bounded response \(q\) with \(200<|q|<400\), the opened response is
 \(|r|>200\) returns \(\operatorname{sgn}(r)(400-40000/|r|)\), inside the
 physical response pole. Stages use the signed achromatic coordinate directly.
 
+## Linear inverse
+
+The [Linear matrix](../theory/linear.md) uses unit-Y Rec.709 red and blue
+as its directional references. It rotates and scales their linear Cb/Cr
+vectors about D65. The vectorscope's encoded 75% targets serve as guides.
+After reversing the appearance stages and closing the chart, invert the
+complete Linear matrix, including Balance, source-white adaptation and
+exposure. A collapsed axis or collinear chroma directions lose information
+and prevent inversion.
+
 ## Warp inverse and admissibility
 
 Undo Warp Exposure first. Its common positive scale leaves both hue and
@@ -38,18 +47,22 @@ interpolated positive density gain and restore H–K brightness. See
 ## Tone and color inverses
 
 After undoing Warp Exposure, divide by the global saturation gain and use
-reciprocal contrast around the same 0.45 pivot. Toning preserves achromatic lightness,
-so its inverse subtracts the same interpolated cone-opponent offset.
+reciprocal contrast around the same raw saturation pivot of 0.36. The
+corresponding chroma pivot is \(0.36 |J_A|\). Toning preserves achromatic
+lightness, so its inverse subtracts the same interpolated cone-opponent offset.
 
 Black Level inverts the rational lift on the positive branch and the
 monotone cubic on the negative branch. The boundary between these branches
 in the output is the lifted black value.
 
-Regional saturation preserves H–K magnitude. This lets the inverse recover
-the same fade weight and choose the same shadow or highlight control.
-Transform to globally adjusted saturation, solve the single quadratic
-for the original saturation, undo the global adjustment and restore the
-preserved magnitude. Zero achromatic lightness bypasses this edit.
+Regional saturation uses the H–K magnitude \(H\) to select the shadow or
+highlight control \(d\) in stops and its fade weight \(w\). It multiplies
+chroma by \(2^{wd}\), then scales both chroma and signed lightness along
+the resulting ray to restore \(H\). The common scale cancels in raw
+saturation \(C/|J_A|\). The inverse sees the same \(H\) and therefore
+the same \(d\) and \(w\). It multiplies chroma by \(2^{-wd}\) and
+restores \(H\) again. Neutrals and colors with zero \(J_A\) pass through
+unchanged. The Gizmo's saturation projection has no role in either direction.
 
 The Tone inverse chooses a segment by its output bounds, solves its
 rational quadratic for input H–K magnitude and restores the magnitude
@@ -58,8 +71,10 @@ None of these inverses requires iterative root finding.
 
 ## Forward-only Output
 
-[Output](../theory/hk-guard.md) compresses chroma against the estimated
-gamut capacity along a density ray. Clip Negative can map several RGB
+[Output](../theory/hk-guard.md) applies the shoulder at the incoming hue
+and lightness. Density changes signed lightness while retaining the
+compressed fraction of the new gamut capacity. This requires at most two
+direct capacity lookups. Clip Negative can map several RGB
 values to zero even when Strength is zero. Both Stack directions operate
 before Output. In Resolve, **Open Inverse** reverses the open Grade with
 matching settings, ending with the inverse Linear matrix.
@@ -83,16 +98,23 @@ and eccentricity correction. In `BlackLevel.lean`, `black_physical_strict`
 establishes strict monotonicity across both branches and the unchanged
 exterior for any positive fade endpoint and normalized lift in \([0,1)\).
 `Spline.lean` proves strict monotonicity across joined rational quadratic
-segments. `Regional.lean` establishes strict monotonicity of the faded
-saturation map and reversibility in its brightness-dependent coordinates.
+segments. `Regional.lean` proves the raw saturation multiplier lies in
+\([1/4,4]\) for controls from −2 to +2 stops and fade weights in \([0,1]\).
+It proves the identity cases and shows that negating the selected control
+reverses the regional edit, including the H–K rescaling.
 `Grade.lean` composes the stages and proves that a reachable open
 Grade or mixed-direction Stack target has a unique preimage under the
 stated matrix, spline and physical parameter conditions. The inverse
 relation is empty outside the reachable image.
 
-`Output.lean` bounds the full-strength shoulder by the input chroma and
-the supplied capacity. It bounds the strength blend between compressed
-and original chroma and proves that clipping is nonnegative and idempotent.
+`Output.lean` proves that relative chroma cannot increase with Strength
+when both capacities are positive. At full Strength, final chroma is at
+most the capacity at the adjusted lightness. The lightness multiplier
+stays positive and cannot increase with Density. The proof also
+establishes that clipping is nonnegative and idempotent.
+Separately, `pg01_audit.py` checks the [capacity slope bounds](../theory/hk-guard.md)
+that keep absolute chroma from increasing with Strength at fixed Knee
+and Density across the current three gamut tables.
 The capacity estimate has its own approximation error, so these bounds
 alone cannot guarantee a nonnegative RGB result before clipping.
 Floating-point error and Stack sampling error require separate numerical

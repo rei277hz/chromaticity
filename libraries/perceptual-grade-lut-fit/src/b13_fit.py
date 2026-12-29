@@ -10,6 +10,7 @@ if __name__ == "__main__":
 import numpy as np
 
 from . import alt_order_run as run, b10_fit, b12_model, b13_model as model, b13_place
+from .b10_fit import grade_reserve
 
 
 BUDGET = (2, 60)
@@ -39,11 +40,6 @@ def draws(design, base, mode):
             z[model.OUTPUT[3]] = 1. if design.fixed_transition or i == 1 else .5
         result.append((design, i, z))
     return result
-
-
-def grade_reserve(design, mode, scale):
-    # Output has no B10 RGB limiter, saturation-position Knee or slope box.
-    return b10_fit.Reserve(design, "xyz", scale)
 
 
 def main():

@@ -9,20 +9,28 @@ and export a snapshot with `Settings.pg01_controls(output)`.
 ## Open processing order
 
 1. Apply the Linear matrix and enter the signed modCAM16 chart `(J_A, a, b)`.
+   The Linear basis uses D65 and the red and blue rays of Rec.709 color
+   bars, all normalized to unit XYZ luminance Y. These CR and YB references
+   stay fixed across working spaces. Spread and Heading scale and rotate
+   the two linear Cb/Cr offsets at fixed Y. Balance then scales each
+   resulting XYZ reference by `2^(−balance)`. The Gizmo uses the 75% bar
+   amplitude only to place its encoded signal targets.
 2. Apply Warp Hue and Density on the input hue sectors. Density restores
    H–K brightness after changing chroma.
 3. Map H–K brightness with a rational quadratic spline. Shadow and
    Midtone Contrast scale the first two shape-preserving tangents. White
    Contrast scales the geometric mean of adjacent secants at white.
-4. Apply regional saturation at fixed H–K brightness in coordinates shaped
-   by global contrast and gain. Recover the input using a quadratic in
-   saturation odds. Lift black with the signed curve up to 55 J_A.
+4. Multiply raw saturation by `2^(regional stops × fade)` at fixed hue and
+   H–K brightness. The inverse negates the stops at the same brightness.
+   Lift black with the signed curve up to 55 J_A.
 5. Select Toning offsets by post-lift `|J_A|`. Convert the five a/b targets to
    raw opponents. Smoothstep from zero to Shadows, interpolate linearly
    through Low Midtones, Midtones, White and Highlights, then continue the
    final line. Add the offset in raw opponent coordinates and restore the
    eccentricity correction. The inverse subtracts the same offset.
-6. Apply Saturation Contrast and Saturation.
+6. Apply Saturation Contrast about the raw pivot `C / |J_A| = 0.36`, then
+   multiply chroma by the global Saturation gain. Only Gizmo drawing
+   and pointer handling convert saturation to a screen position.
 7. Apply Warp Exposure on the final hue and decode back to working RGB.
 
 The chart opens cone response magnitudes above 200. For an opened magnitude
@@ -44,9 +52,11 @@ rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 21, marker v23, kernel schema 29
-and parameter schema 27 identify the current graphs. Private Output inputs
-carry node settings across both live and Bake wrapper groups.
+topology and owned resources. Manifest schema 21, marker v25, kernel schema 33
+and parameter schema 28 identify the current graphs. Private Output inputs
+carry node settings across both live and Bake wrapper groups. Stack composition
+schema 22, inverse schema 17 and Bake fingerprint schema 14 invalidate
+LUTs and images prepared with the previous Linear axes.
 
 ## Verification
 
@@ -67,8 +77,9 @@ matrices, certified monotone splines, consistent hue representatives and the
 stated physical parameter bounds, reversing the order and direction recovers
 each reachable open Grade or Stack input uniquely. Targets outside the image
 have no inverse. [Output](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean)
-bounds the retained chroma excess and proves clipping idempotent. Clipping loses
-information, so Output is excluded from this inverse claim.
+proves that relative chroma decreases or stays fixed as Strength increases,
+full Strength bounds it by the sampled capacity, and clipping is idempotent.
+Clipping loses information, so Output is excluded from this inverse claim.
 
 The proof concerns the equations. Numerical tests separately check the
 finite-precision implementations, control preparation and sampling. The

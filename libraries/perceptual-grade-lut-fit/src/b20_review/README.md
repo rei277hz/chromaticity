@@ -2,9 +2,9 @@
 
 **Number of pairs**  __B20_COUNT__
 
-Choose which rendition you would keep in each pair. Each case shows two versions of the same full frame. Keep the `reveal/` folder closed until you finish all rounds of the study. The photographs are for private evaluation.
+Choose which rendition you would keep in each pair. Each case shows two versions of the same full frame. __B20_KEY_NOTICE__ The photographs are for private evaluation.
 
-Open `index.html` in a desktop browser with `pairs/` beside it. The viewer works offline. Use a color-managed SDR display, disable night mode and adaptive brightness, and keep your lighting consistent. The JPEGs carry an sRGB profile and need no extra gamma adjustment.
+Open `index.html` in a desktop browser with `pairs/` beside it. The viewer works offline. __B20_VIEWING__
 
 ## Compare
 
@@ -45,10 +45,8 @@ Each progress segment represents up to __B20_BLOCK__ scores. Take breaks as need
 
 __B20_IMPORT_NOTE__
 
-To use a separate image viewer, save a copy of `scores.csv` outside this directory. Follow the rows in order. For each three-digit pair number, compare the matching `-A.jpg` and `-B.jpg` files. Enter the exact choice labels above and optional notes. Leave unscored choices empty. Keep the header and one row per pair, save as UTF-8 CSV and import the file into the viewer.
+To use a separate image viewer, save a copy of `scores.csv` outside this directory. Follow the rows in order. For each three-digit pair number, compare the matching __B20_FILES__. Enter the exact choice labels above and optional notes. Leave unscored choices empty. Keep the header and one row per pair, save as UTF-8 CSV and import the file into the viewer.
 
 ## Finish
 
-Export the completed `__B20_LABEL__-scores.csv` and `__B20_LABEL__-scores.json`. The JSON file includes the study identifier. If more rounds are planned, return the JSON and leave the key unopened.
-
-After the final round, click **Reveal results** and select `reveal/key.json` from this directory to match each choice with its settings. The manifest records the rendering details.
+Export the completed `__B20_LABEL__-scores.csv` and `__B20_LABEL__-scores.json`. The JSON file includes the study identifier. __B20_FINISH__

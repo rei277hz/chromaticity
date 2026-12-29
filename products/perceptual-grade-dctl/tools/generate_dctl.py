@@ -27,10 +27,10 @@ def number(value, digits=12):
 
 def constants():
     values = {k: getattr(spec, k) for k in (
-        "FL", "AW", "GAMMA", "HK", "REFERENCE", "MAX_BLACK", "PIVOT", "MIN_HUE_GAP",
+        "FL", "AW", "GAMMA", "HK", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT", "MIN_HUE_GAP",
         "BLACK_ENDPOINT", "REGIONAL_PEAK", "DENSITY_MIN", "DENSITY_MAX")}
-    values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, SAT_AXIS=spec.SATURATION_AXIS_SCALE,
-                  TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
+    values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
+    values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
     values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})
     values["MIN_PROTECTION"], values["MAX_PROTECTION"] = spec.LIMITS["warp_neutral_protection"]
     values["WARP_EV"] = spec.WARP_FIELDS["exposure_stops"][1]
@@ -57,7 +57,7 @@ def controls(messages):
         key = "input_" + level + "_ev"
         label, tip = messages[key]
         text[key] = label, tip.format(nits=f"{nits:.6g}")
-    for key, value in (("merged_black_level", spec.BLACK_ENDPOINT), ("saturation_contrast", spec.PIVOT)):
+    for key, value in (("merged_black_level", spec.BLACK_ENDPOINT), ("saturation_contrast", spec.SATURATION_PIVOT)):
         label, tip = messages[key]
         text[key] = label, tip.format(value=value)
     for level, nits in zip(spec.TONING_NAMES, spec.TONING_NITS, strict=True):
@@ -127,11 +127,21 @@ __DEVICE__ float3 pg_safe_source_xy(float x, float y) {{
 """
 
 
-def matrix_literal(matrix):
-    def vector(values):
-        return "make_float3(" + ", ".join(map(number, values)) + ")"
+def vector_literal(values):
+    return "make_float3(" + ", ".join(map(number, values)) + ")"
 
-    return "color_mat(" + ", ".join(map(vector, matrix)) + ")"
+
+def matrix_literal(matrix):
+    return "color_mat(" + ", ".join(map(vector_literal, matrix)) + ")"
+
+
+def linear_axis_source():
+    """Bake the two unit-Y references and their Cb/Cr quarter turns in XYZ."""
+    lines = []
+    for color, (axis, turn) in zip(("RED", "BLUE"), spec.linear_axes(linear), strict=True):
+        lines.append(f"#define PG_{color}_AXIS {vector_literal(axis)}")
+        lines.append(f"#define PG_{color}_TURN {vector_literal(turn)}")
+    return "\n".join(lines) + "\n"
 
 
 def output_gamut_source():
@@ -210,15 +220,12 @@ def cone_source(path):
 
 
 def numerical_source(source, color_source, cone_table):
-    if spec.RAY_STEPS < 8 or spec.RAY_STEPS % 8:
-        raise ValueError("The density path requires groups of eight intervals")
     macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in constants().items())
-    macros += f"#define PG_RAY_STEPS {spec.RAY_STEPS}\n"
     scaled = [[round(v * 1_000_000) / 2**20 for v in row] for row in linear.CAT16]
     headers = [color_source.read_text(encoding="utf-8"), white_guard_source(),
-               output_gamut_source(), macros, cone_source(cone_table)]
+               output_gamut_source(), macros, linear_axis_source(), cone_source(cone_table)]
     for name in ("common", "settings", "linear", "chart", "signed_cones", "chart_direct",
-                 "warp", "tone", "appearance", "capacity", "ray_position", "output", "grade"):
+                 "warp", "tone", "appearance", "capacity", "output", "grade"):
         text = (source / (name + ".dctlh")).read_text(encoding="utf-8")
         if name == "signed_cones":
             text = text.replace("PG_SCALED_CAT16", matrix_literal(scaled))

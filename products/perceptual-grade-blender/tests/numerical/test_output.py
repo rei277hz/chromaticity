@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 
 from color_tools.kernel import Settings, OutputSettings, prepare, output_rgb, inspect_output_rgb
-from color_tools.kernel.output import GAMUTS, capacity_pixels
+from color_tools.kernel.output import GAMUTS, _capacity, _compress_chart, capacity_pixels
+from color_tools.kernel.pg01_capacity import TABLE
 
 
 class OutputTests(unittest.TestCase):
@@ -20,7 +21,47 @@ class OutputTests(unittest.TestCase):
         np.testing.assert_array_equal(mapped[:, :3], np.maximum(0., rgba[:, :3]))
         np.testing.assert_array_equal(mapped[:, 3], rgba[:, 3])
 
-    def test_signed_density_ray_and_extremes(self):
+    def test_density_preserves_compressed_fraction_at_new_lightness(self):
+        # At the boundary with a half-capacity knee, excess = width = B/2.
+        # The shoulder retains B/8. Full and half Strength give 5/8 and 13/16.
+        ja = np.array([-100., -20., 10., 40., 100., 500.])
+        hue = np.array([-170., -90., -10., 0., 90., 150.])
+        direction = np.column_stack((np.cos(np.radians(hue)), np.sin(np.radians(hue))))
+        for index, space in enumerate(GAMUTS):
+            table = TABLE[index].astype(np.float64)
+            base = _capacity(table, hue, abs(ja))
+            src = np.column_stack((ja, base[:, None] * direction))
+            for strength, fraction in ((1., 5./8.), (.5, 13./16.)):
+                for density in (-.6, 0., 1.):
+                    with self.subTest(space=space, strength=strength, density=density):
+                        q = src.copy()
+                        active = _compress_chart(q, OutputSettings(strength, .5, density), space)
+                        self.assertTrue(active.all())
+                        delta = fraction / (1. + fraction) - .5
+                        light = ja * np.exp2(4. * density * delta)
+                        limit = _capacity(table, hue, abs(light))
+                        np.testing.assert_allclose(q[:, 0], light, rtol=1.e-12)
+                        np.testing.assert_allclose(q[:, 1:] / limit[:, None],
+                                                   fraction * direction, rtol=1.e-12, atol=1.e-14)
+
+    def test_zero_capacity_and_knee_bypass(self):
+        for index, space in enumerate(GAMUTS):
+            table = TABLE[index].astype(np.float64)
+            base = _capacity(table, np.array([0.]), np.array([50.]))[0]
+            src = np.array([[0., 0., 0.], [0., 6., -8.], [50., .25 * base, 0.],
+                            [-50., .5 * base, 0.]])
+            for strength in (0., .25, 1.):
+                for density in (-.6, 1.):
+                    with self.subTest(space=space, strength=strength, density=density):
+                        q = src.copy()
+                        with np.errstate(divide="raise", invalid="raise"):
+                            mask = _compress_chart(q, OutputSettings(strength, .5, density), space)
+                        np.testing.assert_array_equal(mask, [False, strength > 0., False, False])
+                        expected = src.copy()
+                        expected[1, 1:] *= 1. - strength
+                        np.testing.assert_array_equal(q, expected)
+
+    def test_signed_density_and_extremes(self):
         rng = np.random.default_rng(726)
         rgb = rng.uniform(-1., 1., (2500, 3)) * np.exp2(rng.uniform(-30., 30., (2500, 1)))
         pixels = np.column_stack([rgb, rng.random(len(rgb))])
@@ -28,7 +69,7 @@ class OutputTests(unittest.TestCase):
             self.assertFalse(capacity_pixels(space).flags.writeable)
             chart = prepare(Settings(space=space))
             src = chart._encode(rgb)
-            for density, knee in ((-.613, 0.), (0., .65), (1., .99999)):
+            for density, knee in ((-.6, 0.), (0., .65), (1., .99999)):
                 with self.subTest(space=space, density=density):
                     settings = OutputSettings(1., knee, density)
                     opened, result, affected = inspect_output_rgb(pixels, settings, space)
@@ -57,3 +98,6 @@ class OutputTests(unittest.TestCase):
         for bad in ((1., 2., 3.), (1., 2., np.nan, .5)):
             with self.assertRaises(ValueError):
                 output_rgb(bad)
+        for density in (-.601, 1.001):
+            with self.assertRaises(ValueError):
+                OutputSettings(compression_density=density)

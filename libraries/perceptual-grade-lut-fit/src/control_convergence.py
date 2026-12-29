@@ -49,9 +49,12 @@ class Trace:
         return self.stepper.costs()
 
 
-def worker(training, jobs, mode, solver, limit, *, trace=True, model=study, kernels=None):
+def worker(training, jobs, mode, solver, limit, *, trace=True, model=study, kernels=None,
+           unbounded=0, observer_factory=None, feasible=None):
     """Prime the full loss, decode and (where applicable) sampled curvature once per worker."""
     design, _, origin = jobs[0]
+    if feasible is not None and not feasible(origin):
+        raise ValueError("Infeasible full-fit start")
     mask = design.mask(mode)
     inputs = search._blocks(training, min(1024, len(training[0])))
     gradient = partial((kernels or search).compiled, design=design, mode=mode, model=model)
@@ -76,6 +79,8 @@ def worker(training, jobs, mode, solver, limit, *, trace=True, model=study, kern
             decode=decode, decode_warp=model.PARENT.warp_values,
             certify=partial(model.PARENT.certified, widths=getattr(design, "sector_widths", 60.)),
             include_unit=True, observe=monitor, stepper=stepper,
+            unbounded=unbounded, feasible=feasible,
+            observer=observer_factory(i) if observer_factory is not None else None,
         )
         record.update(seconds=perf_counter() - begin, design=design.key, start=start,
                       initial_unit=initial.tolist(), solver=solver, max_iterations=limit,

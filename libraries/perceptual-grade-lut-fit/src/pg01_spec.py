@@ -8,6 +8,9 @@ import math
 
 MODEL = "PG 0.1"
 REFERENCE = 203.
+REC709_LUMA = (.2126, .7152, .0722)
+CB_SCALE = 1.8556
+CR_SCALE = 1.5748
 HK = 66.
 GAMMA = .525 * (1.48 + math.sqrt(.1))
 _k = 1. / (1. + .5 * REFERENCE)
@@ -26,15 +29,39 @@ TONING_NAMES = ("shadows", "low_midtones", "midtones", "white", "highlights")
 TONING_NITS = (REFERENCE * 2.**-9.5, REFERENCE * 2.**-4.25, REFERENCE / 2., REFERENCE, 1000.)
 BLACK_ENDPOINT = 55.
 MAX_BLACK = BLACK_ENDPOINT * (1. - math.sqrt(MIN_SLOPE))
-PIVOT = .45
-SATURATION_AXIS_SCALE = 34.09902169100728 / 75.
+# Contrast crosses identity at this raw modCAM16 saturation C/|J_A|.
+SATURATION_PIVOT = .36
+# The five regional landmarks are positions in H–K lightness.
 SATURATION = (.075, .325, .525, .7, 1.)
 REGIONAL_PEAK_NITS = 1000.
 KNEE_MAX = .99999
-DENSITY_MIN = -.613
+# Keep absolute chroma nonincreasing with Strength across the three cone tables.
+DENSITY_MIN = -.6
 DENSITY_MAX = 1.
-RAY_STEPS = 64
 ORDER = ("linear", "hue_density", "tone", "regional_saturation", "black", "toning", "saturation", "exposure")
+
+
+def linear_axes(color):
+    """Unit-Y XYZ references and their +90° offsets for the two Linear axes.
+
+    Decoding a 75% red or blue bar changes only its magnitude. Normalizing
+    to unit Y gives the primary. Rotate in linear Rec.709 Cb/Cr and recover
+    the orthogonal offset at exactly zero XYZ luminance. The rounded luma
+    coefficients define only the two chroma rows.
+    """
+    kr, kg, kb = REC709_LUMA
+    chroma = ((-kr / CB_SCALE, -kg / CB_SCALE, .5),
+              (.5, -kg / CR_SCALE, -kb / CR_SCALE))
+    to_plane = ((0., 1., 0.), *color.mm(chroma, color.xyz_to_rgb("Linear Rec.709")))
+    from_plane = color.inverse(to_plane)
+
+    def axis(xy):
+        anchor = color.xyz(xy)
+        _, cb, cr = color.mv(to_plane, anchor)
+        return anchor, color.mv(from_plane, (0., -cr, cb))
+
+    red, _, blue = color.REC709
+    return axis(red), axis(blue)
 
 
 def neutral(nits):
@@ -90,8 +117,8 @@ def controls():
             add("Toning", f"toning_{tone}_{axis}", 0., -100., 100.)
     add("Appearance", "saturation_contrast", 1., .1, 4.)
     add("Appearance", "saturation_stops", 0., -3., 3.)
-    add("Appearance", "shadow_saturation", 0., -1.6, 1.6)
-    add("Appearance", "highlight_saturation", 0., -1.6, 1.6)
+    add("Appearance", "shadow_saturation", 0., -2., 2.)
+    add("Appearance", "highlight_saturation", 0., -2., 2.)
     for i in range(len(HUES)):
         for field, bounds in WARP_FIELDS.items():
             add("Warp", warp_name(field, i), 0., *bounds)

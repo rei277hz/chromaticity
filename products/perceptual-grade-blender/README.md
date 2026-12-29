@@ -42,8 +42,19 @@ Exposure → Output. Warp Exposure uses the final hue of the open Grade.
 Set the source white with its CIE x/y coordinates or drag a neutral target
 in the [Linear vectorscope](docs/GIZMO_DESIGN.md#linear-vectorscope).
 **Balance**, **Spread** and **Heading** adjust the Cyan–Red and Yellow–Blue
-axes of the Linear matrix. An axis at −100% spread collapses to white and
-prevents inverse grading.
+axes of the Linear matrix. Their references are the red and blue primaries
+of the 75% Rec.709 color bars. With the other controls reset, +1 Balance
+halves the luminance of that primary at any exposure, leaving the other
+primary and D65 unchanged. Dragging up on the red or blue balance rail
+brightens that side by lowering its Balance value.
+
+Spread and Heading scale and rotate linear Cb/Cr at fixed luminance.
+At +100% Spread the reference chroma doubles. At −100% the direction
+collapses to white and prevents inverse grading. The scope handles start
+at the 75% targets and show the current control settings. The measured
+trace also reflects signal encoding and the later stages of the Grade.
+Existing grades with edited axes can render differently. Blender now
+uses the same Balance sign as the DCTL for both axes.
 
 ### Warp
 
@@ -93,13 +104,20 @@ Midtones and White sit at −9.5, −4.25, −1 and 0 EV relative to 203 nits.
 Highlights sits at 1,000 nits. The color offset fades smoothly to zero at
 black and continues linearly beyond Highlights.
 
-In Appearance Distribution, use the two regional handles to adjust Shadow
-Saturation and Highlight Saturation independently from −1.6 to +1.6. The
-contour shows their response together with global saturation settings.
-The measured trace includes later edits. Use the paired contrast handles
-to change Saturation Contrast from 0.1 to 4 around a 0.45 pivot. Drag the
-background to adjust Saturation by up to three stops in either direction.
+Appearance Distribution shows raw modCAM16 saturation `C / |J_A|` from 0 to ∞.
+Use the two regional handles to adjust Shadow Saturation and Highlight
+Saturation independently by up to two stops either way. At full effect,
++1 stop doubles raw saturation while preserving hue and H–K brightness.
+This adjustment precedes Black Level and Toning. The contours show regional
+and global saturation together. The measured trace includes later edits.
+Use either contrast handle to change Saturation Contrast from 0.1 to 4
+around the raw pivot of 0.36. Drag the background to adjust global
+Saturation by up to three stops in either direction.
 Reset on this page restores Tone, Black Level and Appearance.
+
+The Gizmo compresses the horizontal scale for display only. Existing
+grades with regional saturation or contrast edits can render differently
+because the stop controls and raw contrast pivot replace the old response.
 
 ### Output
 
@@ -107,11 +125,16 @@ Each node applies [Output](docs/kernel/OUTPUT.md) once in the scene gamut.
 The three sliders and Clip Negative are independent of the shared Grade.
 Changing them does not rebake the Stack LUT. Baked images record the settings.
 
+Compression uses **relative chroma**. For a given hue, the amount of chroma
+the gamut can hold changes with lightness. Strength and Knee set the fraction
+of that capacity to keep. Density changes lightness while keeping the same
+fraction at the new lightness.
+
 | Control | Default | Effect |
 | --- | ---: | --- |
 | Compression Strength | 0 | Blend from open chroma to full compression at 1. |
-| Compression Knee | 0.65 | Set where compression starts as a fraction of gamut capacity, up to 0.99999. |
-| Compression Density | 0 | Darken compressed colors with positive values or brighten with negative values, from −0.613 to 1. |
+| Compression Knee | 0.65 | Start compression at this fraction of gamut capacity at the original lightness, up to 0.99999. |
+| Compression Density | 0 | From −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 | Clip Negative | Off | Clamp remaining negative RGB channels to zero. |
 
 Use **Affected Only** to inspect pixels changed by compression or clipping

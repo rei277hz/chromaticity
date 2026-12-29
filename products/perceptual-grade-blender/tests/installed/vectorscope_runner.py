@@ -483,9 +483,8 @@ def exercise_warp_controls():
 def saturation_handle_positions(box, stops):
     """Apply Saturation at neutral contrast, then offset both caps from their samples."""
     x, _, width, _ = box["appearance"]
-    q = np.array((.25, .45, .75))
-    scaled = 2.**stops * q
-    positions = scaled / np.sqrt(1. - q*q + scaled*scaled)
+    q = 2.**stops * np.array((.5, 1., 2.))
+    positions = .5 * (1. + (q - 1.) / np.sqrt((q - 1.)**2 + 1.5*q))
     return x + width * positions + box["scale"] * np.array((-9., 0., 9.))
 
 
@@ -1086,7 +1085,7 @@ def exercise_distribution_controls():
     x, y, width, height = box["appearance"]
     original = pointer.settings(grade)
     # The center diamond and the legend are inert.
-    for point in ((x + .45 * width, y + height + 15 * box["scale"]), pointer.control_point("tone_readout", grade)):
+    for point in ((x + .5 * width, y + height + 15 * box["scale"]), pointer.control_point("tone_readout", grade)):
         yield from pointer.press_at(point, "body", grade)
         end = point[0] - 12, point[1] + 12
         pointer.event_at("MOUSEMOVE", "NOTHING", end)

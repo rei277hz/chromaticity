@@ -441,20 +441,21 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control)
     top, right = y + height, x + width
     left = box["rect"][0] + 12 * scale
     column_width = box["curve_title"][0] - left - 8 * scale
-    compact = width < 96 * scale
+    compact = width < 124 * scale
     distribution = None if state is None else state.appearance
     status = None if state is None else state.appearance_status
     _fill(rect, _PALETTE["plot_highlight" if active_control == "saturation_stops" else "plot"])
 
     guide = []
-    for value in (0., .25, .5, .75, 1.):
-        px = x + value * width
-        if 0. < value < 1.:
+    for index, value in enumerate((0., *distribution_geometry.SAMPLES, math.inf)):
+        px = x + index * .25 * width
+        if 0 < index < 4:
             guide.extend(((px, y), (px, top)))
-        if not compact or value in (0., .5, 1.):
-            alignment = 0. if value == 0. else 1. if value == 1. else .5
-            _text(f"{value:g}", px, y - 13 * scale, 8 * scale, _PALETTE["muted"],
-                  20 * scale, align=alignment)
+        if not compact or index % 2 == 0:
+            alignment = 0. if index == 0 else 1. if index == 4 else .5
+            label = "∞" if index == 4 else f"{value:.4g}"
+            _text(label, px, y - 13 * scale, 8 * scale, _PALETTE["muted"],
+                  width / (2 if compact else 4), align=alignment)
     lightness_ticks = tuple(
         (tick, y + appearance_scope.lightness_position(
             tick * appearance_scope.LIGHTNESS_KNEE, peak_j) * height)
@@ -535,10 +536,8 @@ def _tone_readout(mode, linear, tone, appearance, *, compact=False):
         return "    ".join(labels)
     if mode in distribution_geometry.CONTRAST_HANDLES:
         return f"{tr('property.saturation_contrast')}  {appearance.saturation_contrast:.3f}×"
-    if mode in distribution_geometry.REGIONAL_HANDLES:
-        return f"{tr('property.' + mode)}  {getattr(appearance, mode):+.3f}"
-    if mode == "saturation_stops":
-        return tr("gizmo.stops", name=tr("property.saturation_stops"), value=f"{appearance.saturation_stops:+.3f}")
+    if mode in distribution_geometry.REGIONAL_HANDLES or mode == "saturation_stops":
+        return tr("gizmo.stops", name=tr("property." + mode), value=f"{getattr(appearance, mode):+.3f}")
     if mode == "exposure":
         return f"{tr('property.exposure')}  {linear.exposure:+.2f} EV"
     if mode == "merged_black_level":

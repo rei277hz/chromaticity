@@ -143,15 +143,32 @@ def _toning_limits(nodes, node, assert_grade_current):
     controls.toning_b_1 = 0.0
 
 
+def _balance_convention(nodes, node, assert_grade_current):
+    owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
+    controls = nodes._linear_controls(owner)
+    controls.cr_balance, controls.yb_balance = 1., -1.
+    settings = nodes._raw_grade_settings(owner, "Linear Rec.709")
+    assert settings.linear.balance == (controls.cr_balance, controls.yb_balance)
+    sliders = settings.pg01_controls()
+    assert (sliders["cr_balance"], sliders["yb_balance"]) == (1., -1.)
+    snapshot = dict(zip(nodes._LINEAR_FIELDS, map(float.fromhex, nodes._snapshot_values(settings))))
+    assert (snapshot["cr_balance"], snapshot["yb_balance"]) == (1., -1.)
+    matrix = nodes.prepare_linear(settings.linear).rgb_matrix
+    assert abs(matrix[0, 0] - .5) < 1.e-12 and abs(matrix[2, 2] - 2.) < 1.e-12
+    assert not nodes._drain_preparations()
+    assert_grade_current(node)
+    controls.cr_balance, controls.yb_balance = 0., 0.
+
+
 def _regional_and_tone_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
     controls = nodes._grade_controls(owner)
     assert nodes._output_settings(node).compression_knee == .65
     assert not any(hasattr(controls, name) for name in nodes._OUTPUT_FIELDS if owner != node)
-    controls.shadow_saturation = 1.6
-    controls.highlight_saturation = -1.6
+    controls.shadow_saturation = 2.
+    controls.highlight_saturation = -2.
     appearance = nodes._raw_grade_settings(owner, "Linear Rec.709").appearance
-    assert appearance.shadow_saturation == 1.6 and appearance.highlight_saturation == -1.6
+    assert appearance.shadow_saturation == 2. and appearance.highlight_saturation == -2.
     assert not nodes._drain_preparations()
     assert_grade_current(node)
     # Only the edited anchor stops at the raw J_A gap.
@@ -182,6 +199,7 @@ def _round_trip(nodes, tree, assert_grade_current):
         shared.pg_linear.exposure = 1.5
     local = nodes.convert_grade_node(shared, "NODE")
     _assert_values(_settings(nodes, local), neutral)
+    _balance_convention(nodes, local, assert_grade_current)
     _toning_limits(nodes, local, assert_grade_current)
     _regional_and_tone_limits(nodes, local, assert_grade_current)
     _menu(nodes, tree, local)
@@ -189,6 +207,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert shared.pg_grade is not None
     _assert_values(_settings(nodes, shared.pg_grade), neutral)
     original_grade = shared.pg_grade
+    _balance_convention(nodes, shared, assert_grade_current)
     _toning_limits(nodes, shared, assert_grade_current)
     _regional_and_tone_limits(nodes, shared, assert_grade_current)
     with nodes._suspend(original_grade.pg_linear):

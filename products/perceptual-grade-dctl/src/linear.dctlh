@@ -16,15 +16,13 @@ __DEVICE__ int pg_axes_edited(PGSettings s) {
            s.blueHeading != 0.0f || s.blueSpread != 0.0f || s.blueBalance != 0.0f;
 }
 
-__DEVICE__ float3 pg_target(float3 reference, float3 whiteXY,
+__DEVICE__ float3 pg_target(float3 reference, float3 quarterTurn, float3 white,
                             float heading, float spread, float balance) {
-    float3 offset = reference - whiteXY;
+    if (heading == 0.0f && spread == 0.0f) return reference * _exp2f(-balance);
     float angle = heading * .0174532925199433f;
-    float cs = _cosf(angle), sn = _sinf(angle);
-    float gain = 1.0f + spread * .01f;
-    float x = whiteXY.x + gain * (cs*offset.x - sn*offset.y);
-    float y = whiteXY.y + gain * (sn*offset.x + cs*offset.y);
-    return color_xyz(x, _fmaxf(y, .01f), _exp2f(-balance));
+    // Both displacement vectors have zero Y. Only Balance changes luminance.
+    float3 rotated = (reference - white) * _cosf(angle) + quarterTurn * _sinf(angle);
+    return (white + rotated * (1.0f + spread * .01f)) * _exp2f(-balance);
 }
 
 __DEVICE__ ColorMat pg_linear_matrix(PGSettings s) {
@@ -35,13 +33,9 @@ __DEVICE__ ColorMat pg_linear_matrix(PGSettings s) {
         m = color_adaptation(color_xyz(xy.x, xy.y, 1.0f), white);
     }
     if (pg_axes_edited(s)) {
-        float3 whiteXY = make_float3(.3127f, .329f, 0.0f);
-        float3 redXY = whiteXY + (make_float3(.640f, .330f, 0.0f) - whiteXY) * .30f;
-        float3 blueXY = whiteXY + (make_float3(.150f, .060f, 0.0f) - whiteXY) * .30f;
-        float3 red = color_xyz(redXY.x, redXY.y, 1.0f);
-        float3 blue = color_xyz(blueXY.x, blueXY.y, 1.0f);
-        float3 redTarget = pg_target(redXY, whiteXY, s.redHeading, s.redSpread, s.redBalance);
-        float3 blueTarget = pg_target(blueXY, whiteXY, s.blueHeading, s.blueSpread, s.blueBalance);
+        float3 red = PG_RED_AXIS, blue = PG_BLUE_AXIS;
+        float3 redTarget = pg_target(red, PG_RED_TURN, white, s.redHeading, s.redSpread, s.redBalance);
+        float3 blueTarget = pg_target(blue, PG_BLUE_TURN, white, s.blueHeading, s.blueSpread, s.blueBalance);
         ColorMat basis = color_cols(white, red, blue);
         ColorMat change = color_cols(color_zero3(), redTarget - red, blueTarget - blue);
         m = color_add(m, color_mul(change, color_mul(color_inv(basis), m)));

@@ -43,7 +43,8 @@ from color_tools.kernel.grade_parameters import (
 )
 from color_tools.kernel.settings import SPACES
 from color_tools.kernel.warp6 import rational, sectors
-from color_tools.kernel.prepare import raw_opponents, saturation_value
+from color_tools.kernel.prepare import raw_opponents
+from color_tools.kernel.pg01_spec import SATURATION_PIVOT
 
 
 def _settings():
@@ -113,7 +114,7 @@ class GradeParameterTests(unittest.TestCase):
         appearance = self.settings.appearance
         np.testing.assert_allclose(pixels[APPEARANCE_SCALARS_SLOT],
                                    (appearance.saturation_contrast, 2.**appearance.saturation_stops,
-                                    saturation_value(.45), 1.))
+                                    SATURATION_PIVOT, 1.))
         np.testing.assert_allclose(pixels[WARP_APPEARANCE_SLOT],
                                    (self.settings.warp.neutral_protection, 1.3, -.4, 1.))
         np.testing.assert_allclose(pixels[TONE_SCALARS_SLOT], (2., .4, 0., 0.))
@@ -149,7 +150,7 @@ class GradeParameterTests(unittest.TestCase):
 
     def test_each_regional_control_enables_appearance_independently(self):
         for field, channel in (("shadow_saturation", 1), ("highlight_saturation", 2)):
-            for amount in (-1.6, 0., 1.6):
+            for amount in (-2., 0., 2.):
                 prepared = prepare(Settings(appearance=AppearanceSettings(**{field: amount})))
                 pixels = prepare_parameters(prepared).pixels[0]
                 self.assertEqual(pixels[WARP_APPEARANCE_SLOT, channel], np.float32(amount))
@@ -171,7 +172,7 @@ class GradeParameterTests(unittest.TestCase):
     def test_reject_invalid_packed_appearance(self):
         for slot, channel, value in (
             (APPEARANCE_SCALARS_SLOT, 3, -1.), (APPEARANCE_SCALARS_SLOT, 1, 0.),
-            (WARP_APPEARANCE_SLOT, 1, 1.61), (WARP_APPEARANCE_SLOT, 2, -1.61),
+            (WARP_APPEARANCE_SLOT, 1, 2.01), (WARP_APPEARANCE_SLOT, 2, -2.01),
         ):
             with self.subTest(slot=slot, channel=channel, value=value):
                 values = self.parameters.pixels.copy()

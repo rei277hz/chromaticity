@@ -38,28 +38,6 @@ def _capacity(g, texel, hue, height):
                              g.select(w, upper_left, left)))
 
 
-def _position(g, capacity, jb, cb, slope, p, c, out):
-    """Select a cell of the fixed 64-interval ray, then interpolate once."""
-    target = g.div(out, g.add(out, cb))
-    outside = g.lt(cb, out)
-    start = g.mul(.5, outside)
-    end = g.select(outside, p, g.minimum(.5, p))
-    width = g.mul(1. / spec.RAY_STEPS, g.sub(end, start))
-    index, left = 0., start
-    right = g.select(g.lt(end, p), .5, g.div(c, g.add(c, cb)))
-    for stride in (32, 16, 8, 4, 2, 1):
-        mid = g.add(index, stride)
-        t = g.madd(width, mid, start)
-        height = g.mul(jb, g.power(2., g.mul(slope, g.sub(t, .5))))
-        a = g.mul(t, capacity(height))
-        value = g.div(a, g.madd(g.sub(1., t), cb, a))
-        below = g.lt(value, target)
-        index = g.select(below, mid, index)
-        left, right = g.select(below, value, left), g.select(below, right, value)
-    fraction = g.select(g.lt(left, right), g.div(g.sub(target, left), g.sub(right, left)), 1.)
-    return g.clamp(g.madd(width, g.add(index, fraction), start), start, end)
-
-
 def apply_output(g, opened, source, space):
     pixels = capacity_pixels(space)
     label = "Perceptual Grade Output capacity"
@@ -85,19 +63,19 @@ def apply_output(g, opened, source, space):
     def capacity(height):
         return _capacity(g, texel, hue, height)
 
-    c, height = g.hypot(q.a, q.b), g.abs(q.J_A)
-    p = g.div(c, g.add(c, capacity(height)))
-    jb = g.mul(height, g.power(2., g.mul(slope, g.sub(.5, p))))
-    cb = capacity(jb)
-    start = g.mul(knee, cb)
-    excess, width = g.maximum(0., g.sub(c, start)), g.mul(g.sub(1., knee), cb)
+    c, base = g.hypot(q.a, q.b), capacity(g.abs(q.J_A))
+    start = g.mul(knee, base)
+    excess, width = g.maximum(0., g.sub(c, start)), g.mul(g.sub(1., knee), base)
     small = g.minimum(excess, width)
     root = g.add(1., g.sqrt(g.div(small, g.maximum(excess, width))))
-    target = g.minimum(cb, g.add(start, g.div(small, g.mul(root, root))))
-    out = g.select(strength, target, c)
-    t = _position(g, capacity, jb, cb, slope, p, c, out)
-    ja = g.mul(q.J_A, g.power(2., g.mul(slope, g.sub(t, p))))
-    gain = g.div(out, c)
+    target = g.minimum(base, g.add(start, g.div(small, g.mul(root, root))))
+    out = g.minimum(c, g.select(strength, target, c))
+    # Native Math Divide returns zero at a zero denominator. At zero capacity
+    # this leaves signed lightness unchanged, and the gain is 1 - strength.
+    delta = g.mul(g.div(g.sub(out, c), g.add(c, base)), g.div(base, g.add(out, base)))
+    ja = g.mul(q.J_A, g.power(2., g.mul(slope, delta)))
+    relative = g.mul(g.div(out, c), g.div(capacity(g.abs(ja)), base))
+    gain = g.select(g.lt(0., base), relative, g.sub(1., strength))
     decoded = g.decode_chart(ja, g.mul(q.a, gain), g.mul(q.b, gain), cones_only=True)
     active = g.mul(g.lt(0., strength), g.mul(g.lt(start, c), g.lt(out, c)))
     compressed = matrix(decoded.color, 100)

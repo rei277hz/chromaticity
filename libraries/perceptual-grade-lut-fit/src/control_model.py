@@ -107,8 +107,8 @@ def lift(ja, toe, black):
     return ja + toe * toe_shape + black * pedestal
 
 
-def enter(theta, scene):
-    matrix = linear.XYZ_D65_TO_AP1 @ linear.linear_matrix(theta[:9]) @ linear.AP1_TO_XYZ_D65
+def enter(theta, scene, axes=linear.DEFAULT_AXES):
+    matrix = linear.ap1_matrix(theta, axes)
     return chart.enter(scene @ matrix.T)
 
 

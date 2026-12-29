@@ -76,9 +76,20 @@ to the dark background at that intensity. The fixed circle and six outlined
 guide is neutral.
 
 Red and Cyan share the CR direction, and Blue and Yellow share the YB
-direction. Drag either color handle to adjust the pair's spread and heading.
-Each handle has a vertical balance slider. Dragging it upward increases that
-side's balance and lowers the opposite slider by the same amount.
+direction. At reset the handles coincide with the corresponding color
+bars. A 75% Rec.709 bar uses 0.75 for each active encoded channel and zero
+for the others. In the scope's Cb/Cr coordinates this places red at
+`(−0.15945 / 1.8556, 0.375)` and blue at `(0.375, −0.05415 / 1.5748)`.
+
+The matrix uses the same red and blue rays at unit luminance. The 75%
+level sets only the displayed radius. Spread and Heading act on linear
+Cb/Cr, while the trace measures encoded output. The handles report the
+controls, so edited bars can appear away from their handles.
+Drag either color handle to adjust the pair's spread and heading.
+Each handle has a vertical balance slider. Dragging it upward brightens
+that side and lowers the opposite slider by the same amount. Moving red
+or blue upward decreases CR Balance or YB Balance respectively. Moving
+cyan or yellow upward increases the corresponding property.
 
 Left-drag anywhere in a current plot to steer its white-balance target in the
 pointer direction. Linear scope analysis uses a Gray-Edge estimate to locate a
@@ -122,12 +133,10 @@ Capture failures and unavailable contexts appear in the scope.
 ## Warp saturation scope
 
 The Warp chart places neutral at the center, with positive modCAM16 a upward
-and positive b to the left. Its radius is the Appearance Distribution's
-compressed saturation, `compress(C / |J_A|)`. Infinite saturation lies on
-the unit rim. The six outlined targets lie at 30°, 90°, 150°, 210°, 270°,
-and 330°. Each has radius `compress(0.75 × uncompress(0.9))`, about 0.84,
-placing all six primary handles and six midpoint handles on the same
-circle at the defaults.
+and positive b to the left. It projects raw saturation using the same
+spacing as Appearance Distribution. Infinite saturation lies on the rim.
+The six outlined targets lie at 30°, 90°, 150°, 210°, 270° and 330°.
+All six primary handles and six midpoint handles share a circle at reset.
 
 The colored trace bins the selected Grade's final output pixels. Color
 comes from measured RGB, and intensity shows alpha-weighted pixel density.
@@ -179,19 +188,22 @@ displayed baked RGB output directly.
 
 The vertical axis is Lightness with normalized J ticks. The 1,000-nit
 neutral is at the top, while \(J_\mathrm{HK}/100=1\) remains at 80% of the
-height and uses the regular grid style. The horizontal axis follows the HDR
-Color Picker’s saturation compression. The plot position is
-\(s/\sqrt{k^2+s^2}\), where \(s=C/|J_A|\) and \(k=34.09902169100728/75\).
-The numerator is the fitted `K` from `//libraries/hdr-color-picker-core:radius_fit`.
-Ticks display the compressed coordinate. Black is at zero and infinite
-saturation is at the right edge, labeled `1`.
+height and uses the regular grid style. The horizontal axis displays raw
+modCAM16 saturation \(s=C/|J_A|\), from 0 at neutral to ∞ at the right
+edge. For a chromatic sample with zero achromatic lightness the trace
+uses the last bin. Black stays at zero.
+
+For drawing and dragging only, the horizontal position is
+\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.36\).
+The labels 0.18, 0.36 and 0.72 mark the quarter points and center.
+The grading kernels consume raw values directly.
 
 Drag the plot background right to increase **Saturation** or left to
 decrease it. Drag either end of the linked handles above the plot away
 from the diamond to increase **Saturation Contrast**, or toward it to
 decrease contrast. The pointers and diamond show where global contrast
-followed by Saturation maps 0.25, 0.45 and 0.75. The diamond marks the
-0.45 pivot. Saturation moves all three marks, so the two caps can sit at
+followed by Saturation maps half the pivot, the pivot and twice the pivot.
+Saturation moves all three marks, so the two caps can sit at
 different distances from the diamond.
 
 Two circles on the ivory contour control **Shadow Saturation** and
@@ -202,9 +214,10 @@ chart height. Hovering reveals the corresponding responses for the two
 outer samples and dashed guides for all three samples at zero regional
 adjustment.
 
-The contours use the same regional response as the Grade. They show
-saturation at each post-Tone H–K brightness with the global controls
-applied. The measured trace includes Black Level, Toning, Warp Exposure
+The contours multiply raw saturation by the regional stop gain at each
+post-Tone H–K brightness, then apply global contrast and gain. Dragging
+undoes the screen projection and both global controls before recovering
+regional stops. The measured trace includes Black Level, Toning, Warp Exposure
 and node-local Output as well. These can move it away from the guides.
 
 Opacity shows alpha-weighted density. Each bin's tint follows its weighted
@@ -236,9 +249,11 @@ The default settings preserve signed RGB.
 - **Compression Strength** blends from open chroma at zero to the full
   shoulder at one.
 - **Compression Knee** sets where the shoulder starts as a fraction of
-  local gamut capacity. The default is 0.65.
-- **Compression Density** adjusts brightness along the compression path.
-  Positive values darken the affected colors and negative ones brighten them.
+  local gamut capacity at the input lightness. The default is 0.65.
+- **Compression Density** ranges from −0.600 to +1.000.
+  The neutral notch at zero sits 37.5% of the way along the rail. Positive
+  values darken the affected colors and negative ones brighten them. The
+  compressed fraction of gamut capacity stays fixed as lightness changes.
 - **Clip Negative** optionally clamps negative RGB channels after compression.
 
 The white notch on each rail marks its default. Press **R** during a

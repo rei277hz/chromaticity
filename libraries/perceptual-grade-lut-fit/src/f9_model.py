@@ -15,7 +15,7 @@ import numpy as np
 
 from . import alt_black, alt_compression, alt_order_knots, alt_output, alt_tone, alt_tone_checks, alt_toning
 from . import balance_model as prior, chart, control_appearance as appearance, control_density, control_landmarks
-from . import control_model, control_toning, control_warp_tone as warp, full, stages, tone, warp_kernels, warp_pipeline
+from . import control_model, control_toning, control_warp_tone as warp, full, linear, stages, tone, warp_kernels, warp_pipeline
 
 
 LOCATIONS = prior.LOCATIONS
@@ -451,8 +451,9 @@ def grade(theta, scene, *, design, display=False, inverse=False, knots=None, sha
         knots = alt_order_knots.knots(design.locations)
     with jax.named_scope("pg_BlackSettings"):
         theta = settings(theta, knots, design)
+    axes = getattr(design, "linear_axes", linear.DEFAULT_AXES)
     with jax.named_scope("pg_Enter"):
-        points = chart.enter(scene) if inverse else control_model.enter(theta, scene)
+        points = chart.enter(scene) if inverse else control_model.enter(theta, scene, axes)
     for token in reversed(design.order) if inverse else design.order:
         if stage is not None:
             points = stage(token, theta, points, knots, design, inverse=inverse)
@@ -470,7 +471,7 @@ def grade(theta, scene, *, design, display=False, inverse=False, knots=None, sha
         rgb = stages.output(chart.close(points), theta[control_density.OUTPUT], limit_to_gamut=False)
     if inverse:
         with jax.named_scope("pg_Linear"):
-            return warp_pipeline.undo_linear(theta, rgb)
+            return warp_pipeline.undo_linear(theta, rgb, axes)
     return rgb
 
 

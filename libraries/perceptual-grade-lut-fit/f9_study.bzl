@@ -144,12 +144,13 @@ def f9_libraries():
         outputs = {"table": "ap1_cone.npy", "accuracy": "accuracy.json"},
         tool = ":b12_cone_runner",
     )
+    # Only historical AP1 experiments consume this large generated table.
+    # The standard model inherits their control layout and uses the frozen cone.
+    _library("b12_capacity", ["b12_cone"])
     native.python_library(
-        name = "b12_capacity",
-        srcs = {"b12_capacity.py": "src/b12_capacity.py"},
+        name = "b12_table",
         resources = {"ap1_cone.npy": ":b12-cone-table[table]"},
         base_module = _PACKAGE,
-        deps = [":b12_cone"],
     )
     _library("b12_model", ["b10_model", "b12_capacity"], visibility = [
         "//products/perceptual-grade-blender/tools/reports:tone_reference",
@@ -157,7 +158,7 @@ def f9_libraries():
     _library("b13_model", ["b12_model"], visibility = [
         "//products/perceptual-grade-blender/tools/reports:tone_reference",
     ])
-    _library("b13_place", ["b13_model", "b10_place"], runner = True)
+    _library("b13_place", ["b13_model", "b10_place", "b12_table"], runner = True)
     _library("b13_fit", ["b13_place", "b10_fit"], runner = True)
     _library("b13_report", ["b13_fit", "b09_audit", "b10_replay"], runner = True)
     _library("b14_model", ["b13_model"])
@@ -183,7 +184,7 @@ def f9_libraries():
     native.python_library(
         name = "b16_capacity",
         srcs = {"b16_capacity.py": "src/b16_capacity.py"},
-        resources = {"b16_cone.npy": ":b16-cone-table[table]"},
+        resources = {"b16_cone.npy": ":pg01_capacity[table]"},
         base_module = _PACKAGE,
         deps = [":b16_cone"],
         visibility = ["//libraries/perceptual-grade-lut-fit/dctl/tests:"],
@@ -219,7 +220,7 @@ def f9_libraries():
     _library("b18_view", ["b16_view", "b18_model"], runner = True)
     _library("b18_snapshot", ["b15_snapshot"], runner = True)
     _test("b18_capacity", library = "b18_model")
-    _library("b12_view", ["b12_model"], runner = True)
+    _library("b12_view", ["b12_model", "b12_table"], runner = True)
     native.python_library(
         name = "b12_browser",
         base_module = _PACKAGE,
@@ -246,11 +247,11 @@ def f9_libraries():
         tool = ":b12_view_runner",
     )
     _browser_test("b12_browser_tests", view_env, b12 = True)
-    _library("b12_fit", ["b12_model", "b10_place", "b10_fit", "b10_replay"], runner = True)
-    _library("b12_coverage", ["b12_model", "b10_replay"], runner = True)
+    _library("b12_fit", ["b12_model", "b12_table", "b10_place", "b10_fit", "b10_replay"], runner = True)
+    _library("b12_coverage", ["b12_model", "b12_table", "b10_replay"], runner = True)
     _library("b12_report", ["b12_model", "b10_report", "b12_coverage"], runner = True)
     _test("b12_model", ["b12_fit"])
-    _test("b12_capacity", ["b12_model"])
+    _test("b12_capacity", ["b12_model", "b12_table"])
     _test("b12_checks", ["b12_fit", "b09_metrics"], library = "b12_model")
     _test("b12_coverage")
     _test("b12_report")

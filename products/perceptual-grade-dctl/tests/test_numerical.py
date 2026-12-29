@@ -14,6 +14,8 @@ PIXELS = np.array([
     [.25, .18, .04], [-.09, -.07, -.04], [-.16, .23, .63], [0., -0., 0.],
     [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.], [2., 1., .05],
 ], dtype=np.float32)
+# Inverse Rec.709 transfer for the white, red and blue 75% bars.
+BARS = ((.75 + .099) / 1.099)**(1. / .45) * np.array([[1., 1., 1.], [1., 0., 0.], [0., 0., 1.]])
 
 
 class GradeNumericalTests(unittest.TestCase):
@@ -35,10 +37,51 @@ class GradeNumericalTests(unittest.TestCase):
             self.assertAlmostEqual(value, np.float32(settings["ui_" + name]), delta=1.e-7)
         self.assert_xyz_close(oracle.run(PIXELS, settings), ref.apply(PIXELS, settings), PIXELS)
 
+    def test_linear_balance_at_75_percent_bars(self):
+        xyz = BARS @ ref.REC709.T
+        for index, axis in enumerate(("cr_balance", "yb_balance"), start=1):
+            with self.subTest(axis=axis):
+                settings = ui(**{axis: 1.})
+                expected = xyz.copy()
+                expected[index] *= .5
+                actual = oracle.run(xyz, settings)
+                np.testing.assert_allclose(actual, expected, rtol=1.e-5, atol=1.e-6)
+                recovered = oracle.run(actual, settings | ui(mode=1))
+                np.testing.assert_allclose(recovered, xyz, rtol=1.e-5, atol=1.e-6)
+
+    def test_linear_heading_and_spread_in_linear_cb_cr(self):
+        def chroma(rgb):
+            luma = rgb @ np.array([.2126, .7152, .0722])
+            return np.column_stack(((rgb[:, 2] - luma) / 1.8556, (rgb[:, 0] - luma) / 1.5748))
+
+        xyz = BARS @ ref.REC709.T
+        settings = ui(cr_spread=20., yb_spread=-30., cr_heading=20., yb_heading=-10.)
+        actual = oracle.run(xyz, settings)
+        np.testing.assert_allclose(actual[:, 1], xyz[:, 1], rtol=1.e-5, atol=2.e-6)
+        cb, cr = chroma(BARS).T
+        angle = np.deg2rad([0., 20., -10.])
+        expected = np.column_stack((cb*np.cos(angle) - cr*np.sin(angle), cb*np.sin(angle) + cr*np.cos(angle)))
+        expected *= np.array([1., 1.2, .7])[:, None]
+        np.testing.assert_allclose(chroma(actual @ np.linalg.inv(ref.REC709).T), expected, atol=3.e-6, rtol=1.e-5)
+        np.testing.assert_allclose(oracle.run(actual, settings | ui(mode=1)), xyz, atol=3.e-6, rtol=1.e-5)
+
+    def test_linear_collapsed_axis_rejects_inverse(self):
+        xyz = BARS @ ref.REC709.T
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(xyz), 1))
+        for index, axis in enumerate(("cr_spread", "yb_spread"), start=1):
+            with self.subTest(axis=axis):
+                settings = ui(**{axis: -100.})
+                expected = xyz.copy()
+                expected[index] = xyz[index, 1] * ref.WHITE
+                actual = oracle.run(xyz, settings)
+                np.testing.assert_allclose(actual, expected, rtol=1.e-5, atol=1.e-6)
+                np.testing.assert_allclose(oracle.run(actual, settings | ui(mode=1)), error, rtol=1.e-6)
+
     def test_frozen_landmarks(self):
         layout = pg01_spec
         np.testing.assert_allclose(list(layout.DESTINATIONS.values()), ref.DESIGN.reset[9:12], rtol=1.e-10)
         np.testing.assert_allclose(layout.SATURATION, ref.DESIGN.saturation, rtol=1.e-12)
+        self.assertEqual(layout.SATURATION_PIVOT, ref.DESIGN.saturation_pivot)
         self.assertEqual(layout.REGIONAL_PEAK, ref.DESIGN.regional_peak)
         # Sample the neutral knots, their signed extensions and chromatic
         # rays around the Toning, Black Level and regional boundaries.
@@ -55,7 +98,31 @@ class GradeNumericalTests(unittest.TestCase):
                 settings = edit | ui(mode=mode)
                 self.assert_xyz_close(oracle.run(xyz, settings), ref.apply(xyz, settings), xyz)
 
-    def test_signed_density_rays_against_fitter(self):
+    def test_regional_stop_endpoints_and_inverse(self):
+        # The two groups lie on the full shadow and highlight plateaus.
+        # Independently restore H-K after scaling C/|J_A| by four or one quarter.
+        j = np.array([2., -2., 350., -350.])
+        c = np.array([.125, .125, 15., 15.])
+        h2 = j*j + pg01_spec.HK*c
+        pixels = ref.polar(j, c, 32.).astype("f4")
+        for direction in (-1., 1.):
+            settings = ui(shadow_saturation=2.*direction, highlight_saturation=-2.*direction)
+            gain = np.exp2(direction*np.array([2., 2., -2., -2.]))
+            k = pg01_spec.HK*c*gain
+            ray = 2.*h2/(k + np.sqrt(k*k + 4.*j*j*h2))
+            expected = ref.polar(j*ray, c*gain*ray, 32.)
+            moved = oracle.run(pixels, settings)
+            self.assert_xyz_close(moved, expected, pixels)
+            self.assert_xyz_close(oracle.run(moved, settings | ui(mode=1)), pixels, moved)
+            combined = settings | ui(saturation_contrast=1.4, saturation_stops=-.25)
+            self.assert_xyz_close(oracle.run(pixels, combined), ref.apply(pixels, combined), pixels)
+        error = np.tile(ref.REC709 @ [1., 0., 1.], (len(pixels), 1))
+        outside = np.nextafter(np.float32(2.), np.float32(np.inf))
+        for name in ("shadow_saturation", "highlight_saturation"):
+            for value in (-outside, outside):
+                np.testing.assert_allclose(oracle.run(pixels, ui(**{name: value})), error, rtol=1.e-6)
+
+    def test_signed_relative_chroma_against_fitter(self):
         j = np.array([-1500., -120., -20., .01, 12., 75., 110., 500., 1600.])[:, None, None]
         hue = np.array([32., 118., 138., 255., 269., 359.])[:, None]
         ratios = np.array([.15, .55, .65, .8, .9999, 1., 1.0001, 1.5, 3., 20.])
@@ -66,7 +133,7 @@ class GradeNumericalTests(unittest.TestCase):
             points = chart.reference_enter(xyz @ linear.XYZ_D65_TO_AP1.T)
             # At millions of linear units, cancellation in the signed CAT16
             # transform can dominate the shoulder error. Also compare Output
-            # in isolation on every ray using the exact FP32 chart inputs.
+            # in isolation using the exact FP32 chart inputs.
             entered = oracle.run(xyz, enter_only=True)
             for knee, strength, density in (
                 (.65, .6, 0.), (.55, .72, -.35), (.55, .72, .35),
@@ -83,29 +150,63 @@ class GradeNumericalTests(unittest.TestCase):
                     worst_full = max(worst_full, self.assert_xyz_close(actual, expected, xyz))
                     isolated = ref._xyz(np.asarray(COMPRESS(entered, *sliders, gamut=gamut)))
                     worst_output = max(worst_output, self.assert_xyz_close(actual, isolated, xyz))
-        print(f"Signed rays, worst fraction of tolerance, full {worst_full:.5%}, Output {worst_output:.5%}")
+        print(f"Relative chroma, worst fraction of tolerance, full {worst_full:.5%}, Output {worst_output:.5%}")
 
-    def test_half_power_matches_original_pivot_reset(self):
-        # Use the original Shape 0 expression on both sides of the gamut boundary.
-        ratio = np.array([.1, .35, .8, 1., 1.4, 9.])
+    def test_density_preserves_relative_chroma_and_knee(self):
+        # Compute the shoulder directly in units of gamut capacity.
+        ratio = np.array([.1, .35, .54, .8, 1., 1.4, 9.])
+        j = np.array([-75., 75.])[:, None]
         knee = .55
         x = np.maximum(0., ratio-knee)/(1.-knee)
         y = x/(1.+2.*np.sqrt(x)+x)
         target = np.where(ratio > knee, knee + (1.-knee)*y, ratio)
         for mode, gamut in ref.GAMUTS.items():
             b = pg01_model.capacity(32., 75., gamut)
-            pixels = ref.polar(75., ratio*b, 32.).astype("f4")
-            settings = ui(mode=mode, compression_knee=knee, compression_strength=1.)
-            result = oracle.run(pixels, settings)
-            self.assert_xyz_close(result, ref.polar(75., b*target, 32.), pixels)
-            np.testing.assert_array_equal(result[:2].view("u4"), pixels[:2].view("u4"))
+            pixels = ref.polar(j, ratio*b, 32.).astype("f4")
+            below = np.tile(ratio < knee, len(j))
+            for strength in (.72, 1.):
+                compressed = (1.-strength)*ratio + strength*target
+                delta = compressed/(compressed+1.) - ratio/(ratio+1.)
+                for density in (pg01_spec.DENSITY_MIN, 0., pg01_spec.DENSITY_MAX):
+                    with self.subTest(gamut=gamut, strength=strength, density=density):
+                        moved = j*np.exp2(4.*density*delta)
+                        limit = pg01_model.capacity(32., abs(moved), gamut)
+                        expected = ref.polar(moved, compressed*limit, 32.)
+                        settings = ui(mode=mode, compression_knee=knee, compression_strength=strength,
+                                      compression_density=density)
+                        result = oracle.run(pixels, settings)
+                        self.assert_xyz_close(result, expected, pixels)
+                        np.testing.assert_array_equal(result[below].view("u4"), pixels[below].view("u4"))
+
+    def test_strength_reduces_absolute_chroma_at_both_density_endpoints(self):
+        def chroma(xyz):
+            points = oracle.run(xyz, enter_only=True)
+            return np.hypot(points[:, 1], points[:, 2])
+
+        j, hue, ratio = np.meshgrid([-75., 75., 500.], [32., 138., 265., 270.], [.9, 1., 1.25, 2.])
+        for mode, gamut in ref.GAMUTS.items():
+            pixels = ref.polar(j, ratio*pg01_model.capacity(hue, j, gamut), hue).astype("f4")
+            for density in np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX]):
+                with self.subTest(gamut=gamut, density=density):
+                    previous = chroma(pixels)
+                    for strength in (.25, .5, .75, 1.):
+                        settings = ui(mode=mode, compression_knee=.55, compression_density=density,
+                                      compression_strength=strength)
+                        result = oracle.run(pixels, settings)
+                        self.assert_xyz_close(result, ref.apply(pixels, settings), pixels)
+                        current = chroma(result)
+                        self.assertLessEqual(np.max(current - previous), 0.)
+                        previous = current
 
     def test_bypass_and_invalid_output_controls(self):
         error = np.tile(ref.REC709 @ [1., 0., 1.], (len(PIXELS), 1))
+        # Resolve materializes both slider endpoints as float32. Reject the
+        # adjacent values beyond those endpoints, even at zero Strength.
+        lower, upper = np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX])
         invalid = (ui(compression_strength=np.nan), ui(compression_strength=1.01),
                    ui(compression_knee=1.), ui(compression_knee=-.01),
-                   ui(compression_density=pg01_spec.DENSITY_MIN-.001),
-                   ui(compression_density=pg01_spec.DENSITY_MAX+.001), ui(clip_negative=2))
+                   ui(compression_density=np.nextafter(lower, np.float32(-np.inf))),
+                   ui(compression_density=np.nextafter(upper, np.float32(np.inf))), ui(clip_negative=2))
         for mode in (0, 1):
             opened = ref.mixed() | ui(mode=mode)
             expected = oracle.run(PIXELS, opened)

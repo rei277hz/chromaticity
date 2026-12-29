@@ -10,8 +10,83 @@ The product versions stay at 0.2.0. The LUT Editor remains on A02_1000.
 The [physical specification](src/pg01_spec.py) defines 61 open Grade
 sliders and three forward-only Output sliders. The [fitting model](src/pg01_model.py)
 and [public evaluator](#evaluate-the-reference-grade) use the same White
-Contrast equations and B22 Original shared density-ray shoulder. The
-evaluator, fixtures and product builds need no private grade charts.
+Contrast equations and **Relative Chroma** Output. The evaluator, fixtures
+and product builds need no private grade charts.
+
+## Linear references and saturation coordinates
+
+The [Linear references](src/pg01_linear.py) are the Rec.709 red and blue
+75% bars. The vectorscope plots the encoded signals (0.75, 0, 0) and
+(0, 0, 0.75). Decoding and normalizing to unit XYZ luminance gives the
+primary chromaticities (0.640, 0.330) and (0.150, 0.060). Changing bar
+amplitude alone leaves these directions fixed.
+
+Both versions built the matrix with unit-Y XYZ inputs. The same rays
+intersect the chromaticity plane `X + Y + Z = 1` at red
+(0.64, 0.33, 0.03), blue (0.15, 0.06, 0.79) and D65
+(0.3127, 0.329, 0.3583). Rescaling each input column and its output
+by the same factor leaves the directional matrix unchanged. For
+input basis B, output columns T and diagonal rescaling S,
+`(T S) (B S)⁻¹ = T B⁻¹`.
+
+The historical control rotated and scaled chromaticity displacements in
+xy, then normalized the targets to unit Y. Moving its reference all the
+way to blue would make its y coordinate `0.060 − 0.269 × Spread / 100`
+at zero Heading. At +18.59% it reaches the old 0.01 floor. At +22.30%
+the unclamped result crosses zero. The current linear Cb/Cr operation
+avoids that division.
+
+Spread and Heading scale and rotate linear Rec.709 Cb/Cr at fixed XYZ
+luminance. Balance then multiplies the reference by `2^(-balance)`.
+The [matrix construction](../../products/perceptual-grade-book/docs/book/src/theory/linear.md#shape-color-while-keeping-white)
+fixes D65 and allows signed colors. Previous directional edits can render
+differently. Archived studies retain their original xy geometry.
+
+The Grade uses raw modCAM16 saturation `s = C / |J_A|`. At each post-Tone
+H–K brightness, Shadow or Highlight Saturation supplies a gain of
+`2^(stops × fade)`, with each slider ranging from −2 to +2 stops.
+The gain preserves hue and H–K brightness. Zero lightness and neutral
+colors pass through this stage unchanged. The inverse negates the stops.
+Black Level and Toning follow. Saturation Contrast holds **s = 0.36**
+fixed, then global Saturation scales chroma in stops.
+
+Only the [Blender Gizmo](../../products/perceptual-grade-blender/docs/GIZMO_DESIGN.md)
+projects raw saturation onto a finite axis. The fitter, kernel parameters
+and DCTL use the raw contrast pivot directly. Output Knee remains a
+fraction of gamut capacity. Grades with previous regional or contrast
+edits can change appearance.
+
+## Relative Chroma
+
+The shoulder starts at Knee times the incoming gamut capacity. Strength
+sets how much of the shoulder to apply. Density ranges from −0.6 to +1 and
+defaults to zero. Positive values reduce the magnitude of signed lightness,
+negative values increase it. The compressed fraction of capacity follows the
+new lightness. See the [equations](#capacity-and-cost). Both capacity
+lookups directly index the [frozen calibration](b27_cone_samples.npy).
+Production builds and pixel evaluation perform no boundary or ray search.
+
+The [production audit](src/pg01_audit.py) exercises every 0.001 Density
+step with 86,454 signed samples across AP1, Rec.2020 and Rec.709. It
+found no sign, direction or reset errors. At full Strength, all 190,512
+positive-lightness grid cases and 70,308 extra primary-ridge probes
+stayed within the tabulated capacity and produced nonnegative RGB at
+the test tolerance of 1e−10. These are sample results. Signed inputs,
+interpolation error and partial Strength can still yield negative RGB.
+
+Across eight increasing Strength settings, neither absolute nor relative
+chroma increased. At a fixed Density the same property holds across all
+9,216 interpolation cells before clipping in the mathematical model.
+The [capacity slope bound](../../products/perceptual-grade-book/docs/book/src/theory/hk-guard.md)
+gives a limiting Density of −0.613659 near AP1 blue. Rounding inward to
+−0.6 leaves a margin for the three gamuts. Adjusting Density itself can
+still change absolute chroma. The blind review tested only ±0.2 and ±0.4.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only --show-output "$fit:pg01-audit[report]"
+buck2 test --remote-only "$fit:pg01_output_tests" "$fit:pg01_reference_tests"
+```
 
 ## Fit the standard model
 
@@ -32,14 +107,332 @@ buck2 build --remote-only //libraries/perceptual-grade-lut-fit:score --show-outp
 The smoke target fits and replays one open and one display grade.
 `:fit` and `:score` select `:pg01-fit` and `:pg01-score`. For one grade,
 build a target such as `:pg01-score-ev0-2383fix[result]`. Each record names
-the grading model, view, chart, corpus and profile. The archived
-[Resolve studies](dctl/README.md) retain their previous generators.
+the grading model, view, chart, corpus and profile. Format 6 adds the
+matrix solver, independent Linear units and travel policy to the physical
+model provenance.
+Replay rejects incompatible fits. The
+[archived Resolve studies](dctl/README.md) retain their previous generators.
 
 The [Layout 28 record](pg01_layout28.json) preserves the nine original
 four-start study fits. It contains the accepted row from
 `:b26-white-study[result]` with the slider values, solver coordinates,
-losses and input fingerprints. The public tests decode those coordinates
-and reproduce the physical settings without access to the private EXRs.
+losses and input fingerprints. The public tests use the archived design
+to decode its original asymmetric Density range. Applying the same slider
+values to Relative Chroma can produce different pixels.
+
+### Direct Linear fitting and the range study
+
+The [standard solver](src/pg01_solver.py) fits nine offsets from the
+identity matrix in scene-linear AP1 jointly with all other active controls.
+It retains the reset and +0.25 EV starts, 12-step pilot and 25 main steps
+by default. Nonlinear Grade travel keeps its 0.008 pilot-scaled weight.
+Linear and Output carry no travel cost. Warp retains its certificate.
+
+To [recover the controls](src/pg01_matrix.py), express the matrix M in
+XYZ and solve `M q = W` for unit-Y D65 W. Exposure is `−log₂(q_Y)` and
+the source white is `q / q_Y`. Remove exposure and CAT16 to obtain a
+map that fixes W. Each transformed primary gives Balance from its
+luminance. Normalize the primary to unit Y and express its displacement
+from W along the original displacement and its quarter turn. Their polar
+coordinates give Spread and Heading.
+
+Recovery checks unprojected source white, positive gains, slider limits,
+inverse safety and matrix reconstruction. Singular forward transforms
+can have valid slider settings without a unique inverse. If recovery fails,
+refit from the best feasible checkpoint and a projected seed. Keep the
+checkpoint as a candidate. The fitter never exports the projection based
+on the free matrix's loss. Format 6 keeps the free matrix and selected
+physical Grade separate. The first nine entries of `fit.unit` encode
+independent Linear controls with a polygon parameterization of white.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:pg01-linear-study" --out buck-out/pg-0.1/linear-matrix
+```
+
+The study runs 25 and 100 main steps on all nine grades and retains both
+old slider baselines. Two 75% slider fits share a pilot normalizer to
+isolate Linear travel cost. The historical fitter coupled headings to a
+common ±90° rotation and ±50° difference, with Spread limited to −96%
+through +150%. The direct fitter recovers the full independent product
+headings and permits Spread close to −100% within the inverse guards.
+
+The range comparison refits the standard and previous xy winners in both
+domains. The wider domain starts at ±12 stops of Exposure, ±4 stops of
+Balance, up to +400% Spread and source xy coordinates up to 1 while
+retaining CAT16 safety. Active numerical bounds trigger further widening.
+Training winners seed matched repeats and single-control follow-ups.
+Both domains can use any training candidate within their limits. This is
+a finite-budget local search.
+
+The output contains `summary.md`, `report.json`, per-grade `trials/` and
+`examples/manifest.json`. A flag requires at least 5% lower holdout and
+independent 512-chart validation errors at 100 steps and on the repeat
+for a common exceeded control. A recommendation for one control also
+requires its isolated trial to pass. Flagged grades get matched sRGB
+PNGs and a validation strip with target, current and widened rows. Open
+XYZ previews use OpenDRT for viewing only. Numerical flags are candidates
+for visual review.
+
+#### Range study results
+
+These are nine-grade means. Lower is better.
+
+| Main steps | Solver | Holdout | Independent validation |
+|---:|---|---:|---:|
+| 25 | Previous xy solver | 7.5034 | 10.3720 |
+| 25 | Previous 75% solver | 9.6633 | 12.9506 |
+| 25 | Exported matrix fit | 6.9527 | 10.0456 |
+| 25 | Paired refit, current range | 4.8679 | 7.1255 |
+| 25 | Paired refit, wider range | 4.8679 | 7.1255 |
+| 100 | Previous xy solver | 3.4777 | 5.4787 |
+| 100 | Previous 75% solver | 4.0116 | 6.3376 |
+| 100 | Exported matrix fit | 4.3751 | 6.0261 |
+| 100 | Paired refit, current range | 3.2808 | 5.2398 |
+| 100 | Paired refit, wider range | 3.2812 | 5.2348 |
+
+The matrix solver required constrained recovery on two grades per
+budget. At 100 steps, 2383 reached +150% Yellow–Blue Spread after
+recovery and open 5219 reached −2 stops of Yellow–Blue Balance. No grade
+met the widening threshold. Only 5219 → 2383 at EV −2/+2 selected a
+wider-range winner in the paired 100-step comparison. Extra Yellow–Blue
+Balance reduced validation error by 1.16% while holdout rose 0.11%.
+On the cross-seeded repeat, validation rose 2.18% and holdout rose
+0.56%. No image pairs were triggered.
+
+The older slider search obtained almost identical scores with and
+without Linear travel cost when the pilot scale was held fixed. Direct
+matrix fitting recovered most of the short-budget loss, while at
+100 steps the previous 75% solver still had lower holdout error.
+The paired refits had extra iterations and access to both historical
+and new candidates. Their much lower errors inside the current ranges
+show there is room to improve initialization and search. This study
+does not justify wider product sliders.
+
+The report also expresses the exported primary targets in a full-primary
+xy Spread and Heading geometry. All nine 100-step exports admit that
+decomposition at the current limits. This checks individual fitted
+matrices. The two control laws still respond differently as a slider
+moves, particularly for blue near the xy floor.
+
+### Historical Linear slider refit with 75% bar references
+
+The `:pg01-slider-fit` and `:pg01-slider-score` targets retain the format 5
+slider solver with 75% bar references.
+The comparison targets `:pg01-xy-fit` and `:pg01-xy-score` reproduce the
+previous 25% CIE xy model. Both runs use the same nine charts, 100-scene
+photographic weights, 0.36 raw saturation pivot, Relative Chroma Output,
+two starts, a 12-step pilot and 25 main steps. The first two grades use
+open XYZ. The remaining seven use AP1 and OpenDRT v1.1.0 Standard.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:pg01-xy-score" "$fit:pg01-slider-score" --show-output
+```
+
+Loss is the photographically weighted mean squared distance in
+modCAM16-UCS, excluding the travel penalty. Fit and holdout use
+separate halves of the 256×256 chart. Validation uses the independent
+512×512 chart. A negative change means less error. Summary changes
+compare the arithmetic mean losses, weighting every grade equally.
+
+| Grade | New fit | xy holdout | New holdout | Change | xy validation | New validation | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5219 · EV 0 | 12.7323 | 11.3276 | 12.0300 | +6.20% | 18.5590 | 19.6290 | +5.77% |
+| 8547 · EV 0 | 29.9106 | 13.3405 | 28.3034 | +112.16% | 18.8956 | 32.8422 | +73.81% |
+| 2383 | 3.8078 | 4.0399 | 4.0849 | +1.11% | 4.6544 | 5.0672 | +8.87% |
+| 5219 → 2383 · EV 0 | 5.1258 | 4.7900 | 5.0266 | +4.94% | 6.0222 | 6.3783 | +5.91% |
+| 5219 → 2383 · EV −1/+1 | 6.4946 | 5.9810 | 6.4810 | +8.36% | 7.5495 | 9.1491 | +21.19% |
+| 5219 → 2383 · EV −2/+2 | 8.9740 | 6.9854 | 9.0582 | +29.67% | 10.9009 | 15.3090 | +40.44% |
+| 8547 → 2383 · EV 0 | 13.6583 | 12.2367 | 13.9614 | +14.10% | 13.2804 | 15.4789 | +16.55% |
+| 8547 → 2383 · EV −1/+1 | 4.4783 | 4.4555 | 4.5453 | +2.02% | 6.2835 | 6.5131 | +3.66% |
+| 8547 → 2383 · EV −2/+2 | 3.3979 | 4.3744 | 3.4788 | −20.47% | 7.2031 | 6.1883 | −14.09% |
+| **Two open XYZ** | 21.3214 | 12.3340 | 20.1667 | +63.50% | 18.7273 | 26.2356 | +40.09% |
+| **Seven display** | 6.5624 | 6.1233 | 6.6623 | +8.80% | 7.9848 | 9.1549 | +14.65% |
+| **All nine** | 9.8422 | 7.5034 | 9.6633 | +28.78% | 10.3720 | 12.9506 | +24.86% |
+
+At this budget, validation loss rose on eight grades. Open 8547 accounts
+for most of the increase. No active Grade control hit a non-default
+endpoint. Output Knee reached its maximum on the 5219 → 2383 EV 0 and
+−1/+1 grades. Density reached +1 on 2383 and −0.6 on 8547 → 2383 EV −1/+1.
+
+#### Sensitivity to the fitting budget
+
+Repeating both fits with 100 main steps gives the following results.
+The previous xy runs reproduce all nine archived fits at each budget.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only -c lut_fit.pg01_steps=100 "$fit:pg01-xy-score" "$fit:pg01-slider-score" --show-output
+```
+
+| Grade | New fit | xy holdout | New holdout | Change | xy validation | New validation | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5219 · EV 0 | 9.9950 | 8.6065 | 9.7080 | +12.80% | 16.0940 | 15.6572 | −2.71% |
+| 8547 · EV 0 | 4.8056 | 3.6357 | 4.9246 | +35.45% | 6.1693 | 8.8360 | +43.23% |
+| 2383 | 3.1632 | 3.5419 | 3.6150 | +2.06% | 4.2723 | 4.3733 | +2.36% |
+| 5219 → 2383 · EV 0 | 3.6509 | 3.3580 | 3.5928 | +6.99% | 5.7184 | 5.0200 | −12.21% |
+| 5219 → 2383 · EV −1/+1 | 4.6237 | 3.9245 | 4.6672 | +18.92% | 5.3551 | 6.7221 | +25.53% |
+| 5219 → 2383 · EV −2/+2 | 4.3347 | 3.2285 | 4.3047 | +33.34% | 4.5864 | 8.1242 | +77.14% |
+| 8547 → 2383 · EV 0 | 3.0504 | 2.4733 | 3.0537 | +23.47% | 2.8382 | 3.8039 | +34.02% |
+| 8547 → 2383 · EV −1/+1 | 1.3630 | 1.7020 | 1.3874 | −18.48% | 2.7545 | 2.4380 | −11.49% |
+| 8547 → 2383 · EV −2/+2 | 0.8710 | 0.8289 | 0.8508 | +2.63% | 1.5202 | 2.0637 | +35.75% |
+| **Two open XYZ** | 7.4003 | 6.1211 | 7.3163 | +19.53% | 11.1317 | 12.2466 | +10.02% |
+| **Seven display** | 3.0081 | 2.7224 | 3.0674 | +12.67% | 3.8636 | 4.6493 | +20.34% |
+| **All nine** | 3.9842 | 3.4777 | 4.0116 | +15.35% | 5.4787 | 6.3376 | +15.68% |
+
+The extra steps reduced the overall validation gap to 15.68%. The new
+model improved on three grades and lost ground on six. Both starts
+reached the step limit for every new fit. The largest validation increase
+was on 5219 → 2383 at EV −2/+2, where both Strength and Knee reached
+their upper limits. No active Grade control hit a non-default endpoint.
+
+The new geometry also changes which matrices the sliders can represent.
+For example, the previous blue xy reference was only
+`f = 0.25 × 0.060 / 0.26175` of the unit-Y displacement from D65 to blue.
+For YB Balance `b`, the directional matrix alone scaled the full blue
+primary's luminance by `1 + (2^(-b) − 1) / f`. In the 100-step xy fits
+that factor was −0.174 for 2383 and 4.843 for 5219 → 2383 at EV −2/+2.
+The new control gives exactly `2^(-b)`, always between 0.25 and 4.
+This limits extreme primary gains and changes the optimizer's sensitivity
+near reset. The comparisons include both effects.
+
+#### How much of the gap is a matrix limit?
+
+Hold Exposure, source white and all nonlinear controls fixed. For each
+old directional matrix, transform each unit-Y primary. Its resulting
+luminance `g` gives the new Balance `−log2(g)`. Divide the transformed
+primary by `g`, measure its linear Cb/Cr, and divide that complex number
+by the input primary's Cb/Cr, with Cr as the imaginary part. The argument
+of this ratio gives Heading and its modulus gives `1 + Spread / 100`.
+Both matrices fix D65. Matching the two primaries therefore matches the
+whole matrix. A nonpositive gain, a Balance outside ±2 stops or a ratio
+above 2.5 prevents this direct translation.
+
+Applying these equations to the saved xy controls gives in-range
+equivalents for eight of nine 25-step winners and seven of nine 100-step
+winners. Only 2383 failed at 25 steps. At 100 steps, 2383 and 5219 →
+2383 at EV −2/+2 failed. For example, these settings reproduce the
+25-step 8547 directional matrix up to rounding of the listed values.
+
+| Axis | Balance | Spread (%) | Heading (°) |
+| --- | ---: | ---: | ---: |
+| Cyan–Red | +0.018684 | −2.791523 | +2.010672 |
+| Yellow–Blue | −0.405210 | −27.636037 | −4.836626 |
+
+At 25 steps, 98.2% of the net increase in validation loss occurred on
+grades where this translation is feasible. At 100 steps the share was
+52.9%. These are analytical feasibility checks on the saved controls.
+These historical fits optimize in slider coordinates, with a penalty for moving
+near their limits. The optimization path and penalty can both change even
+when an identical matrix is available.
+
+### Historical study of the raw contrast pivot
+
+This study retains the 25% xy axes and format 4. Its result, 0.36,
+remains fixed in the current model.
+
+With all nine private charts available, reproduce the search, refits,
+selection and independent replay with one command.
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg01-pivot-study --show-output
+```
+
+The [search](src/pg01_pivot.py) varied only the shared raw pivot and
+each grade's own controls. It used the 100-scene weights, fixed per-grade
+pilot normalizers and a travel penalty of 0.008. Starting from 0.08,
+0.16, 0.32 and 0.64 in log space gave 0.371079, 0.362519, 0.352660 and
+**0.355032** respectively. All four reached 100 iterations inside the
+search interval [0.02, 1.28]. The lowest training objective selected the
+last result. A boundary hit requires expanding the interval and repeating
+the search.
+
+The [rounding study](src/pg01_round.py) fitted each candidate from the
+same two fresh starts for 50 steps per grade. It included both neighbors
+on each grid, deduplicated at the coarsest step, and two references.
+All six used the new stop law. The old pivot row isolates the old crossing
+point within this model. Changes are per-grade percentages of the
+continuous candidate's 256×256 holdout loss. Each grade counts equally.
+
+| Raw pivot | Grid | Mean change | Worst change | Worst grade | Grade / Output endpoints | Passed |
+| ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 0.22910144 | Previous | +11.50% | +56.34% | 8547 | 0 / 3 | Reference |
+| 0.35503210 | Continuous | 0% | 0% | — | 0 / 2 | Reference |
+| 0.35 | 0.05 | +3.11% | +58.10% | 8547 → 2383 · EV −2/+2 | 0 / 4 | No |
+| 0.40 | 0.05 | +3.40% | +32.77% | 8547 | 0 / 3 | No |
+| **0.36** | **0.01** | **−8.29%** | **+3.08%** | 5219 → 2383 · EV −1/+1 | **0 / 3** | **Yes** |
+| 0.355 | 0.005 | −5.15% | +17.44% | 8547 | 0 / 4 | No |
+
+The limits were +2% mean and +10% worst. The selection prefers the
+coarsest passing grid, then fewer active non-default Grade endpoints,
+then lower mean change. At **0.36** the three Output endpoints were
+maximum Knee on 2383 and minimum Density on 5219 → 2383 at EV −2/+2
+and 8547 → 2383 at EV 0.
+
+The selected pivot and controls were frozen before opening the independent
+512×512 charts. Mean validation loss across grades was 9.0251 at 0.36,
+9.8071 at the continuous pivot and 11.0287 at the old crossing. Relative
+to the continuous choice, the mean per-grade change was −7.26%, with a
+worst increase of 4.33%. Seven grades improved. Short fits can find
+different local optima even at nearby pivots.
+
+### Historical refit with raw saturation and 25% xy axes
+
+This fit used two starts, a 12-step pilot and 25 main steps on the
+training half of the 256×256 chart. The [scorer](src/b22_fit.py) checks
+each frozen winner's training loss, then evaluates the held-out half and
+a separate 512×512 chart. Errors are photographically weighted mean squared
+distances in modCAM16-UCS, excluding the travel penalty. Lower is better.
+The first two rows use open XYZ. The remaining seven use AP1 Output
+followed by OpenDRT v1.1.0 Standard.
+
+Changes compare with the previous regional response and contrast pivot at
+the same budget, 25% Linear displacement, Relative Chroma, Density limits
+and photographic weights. Scores precede rounding sliders to UI steps.
+
+| Grade | Fit | Holdout | Change | Validation | Change | Strength | Knee | Density |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5219 · EV 0 | 11.5973 | 11.3276 | +1.49% | 18.5590 | +2.64% | — | — | — |
+| 8547 · EV 0 | 13.2296 | 13.3405 | +88.22% | 18.8956 | +49.46% | — | — | — |
+| 2383 | 3.6896 | 4.0399 | +1.01% | 4.6544 | +0.42% | 0.44162 | 0.99961 | 0.34530 |
+| 5219 → 2383 · EV 0 | 4.8159 | 4.7900 | +2.35% | 6.0222 | +1.57% | 0.17385 | 0.99999 | 0.84482 |
+| 5219 → 2383 · EV −1/+1 | 5.9939 | 5.9810 | −4.04% | 7.5495 | −10.71% | 0.17576 | 0.84238 | 0.89513 |
+| 5219 → 2383 · EV −2/+2 | 6.9891 | 6.9854 | +4.68% | 10.9009 | +5.99% | 0.21280 | 0.10230 | −0.58079 |
+| 8547 → 2383 · EV 0 | 12.2477 | 12.2367 | −3.47% | 13.2804 | −0.29% | 0.27682 | 0.20883 | −0.50140 |
+| 8547 → 2383 · EV −1/+1 | 4.4366 | 4.4555 | −2.32% | 6.2835 | +4.18% | 0.00000 | 0.13162 | −0.60000 |
+| 8547 → 2383 · EV −2/+2 | 4.2630 | 4.3744 | +5.69% | 7.2031 | +5.19% | 0.25126 | 0.40438 | 1.00000 |
+
+| Targets | Previous holdout | Raw holdout | Previous validation | Raw validation |
+| --- | ---: | ---: | ---: | ---: |
+| Two open XYZ | 9.1244 | 12.3340 | 15.3620 | 18.7273 |
+| Seven display | 6.1375 | 6.1233 | 7.9288 | 7.9848 |
+| All nine | 6.8012 | 7.5034 | 9.5806 | 10.3720 |
+
+No active Grade control reached a non-default endpoint. Knee reached
+its upper limit on 5219 → 2383 at EV 0. Density reached +1 on 8547 →
+2383 at EV −2/+2. At EV −1/+1 on the same stock, zero Strength makes
+Knee and Density inactive.
+
+The open 8547 grade accounted for most of the short-budget regression.
+To check sensitivity to optimization time, keep the pivot at 0.36 and
+increase only the main fit to 100 steps. This option leaves the smoke,
+pilot, placement and rounding budgets unchanged.
+
+```sh
+buck2 build --remote-only -c lut_fit.pg01_steps=100 //libraries/perceptual-grade-lut-fit:pg01-xy-score --show-output
+```
+
+| Fixed pivot 0.36 | Holdout, 25 steps | Holdout, 100 steps | Validation, 25 steps | Validation, 100 steps |
+| --- | ---: | ---: | ---: | ---: |
+| 8547 · EV 0 | 13.3405 | 3.6357 | 18.8956 | 6.1693 |
+| Two open XYZ | 12.3340 | 6.1211 | 18.7273 | 11.1317 |
+| Seven display | 6.1233 | 2.7224 | 7.9848 | 3.8636 |
+| All nine | 7.5034 | 3.4777 | 10.3720 | 5.4787 |
+
+Both starts reached 100 steps on every grade. The longer run improved
+all nine validation losses. It measures sensitivity to the budget within
+the new model. The comparison between models above uses 25 steps each.
 
 **Earlier results are historical.** B24-C2 used the current weights with a
 different Output model. Other studies also used different objectives or
@@ -47,6 +440,203 @@ weights. Refit both sides on the same current inputs before comparing
 losses. The previous profiles, studies, settings and blind-review scores
 remain available for replay. The B21 review informed the design choice
 without contributing votes to the fitting objective.
+
+## B27 · Direct Output compression
+
+This blind study compared two Density laws on the same photographs.
+PG 0.1 adopted Relative Chroma. The original renderer and scores remain
+available for replay. No grade fitting was involved in the review.
+
+### Capacity and cost
+
+The [frozen calibration](b27_cone_samples.npy) is a copy of the pre-existing
+`cone.npy` output of `:b16-cone-table` at revision `52be8afa9149`.
+Its SHA-256 is `e209e737e972821935acf49e16262495e88ddd0f5e8c74f61b55d7799bdaa496`.
+The historical calibration used numerical boundary searches. The standard
+[packer](src/b27_cone.py) reads only the frozen samples, checks their
+digest and layout, and packs them without recalibration. The three
+float32 tables in AP1, Rec.2020 and Rec.709 order occupy 39,204 bytes.
+Each of the 33 rows contains three moving primary hues followed by
+32 inverse radii on each of the three hue sectors.
+
+The [two laws](src/b27_capacity.py) address rows and columns directly
+and interpolate locally. Each takes two capacity lookups, independent of
+the sliders. The [Blender implementation](../../products/perceptual-grade-blender/docs/performance/grade-tree.md)
+uses six capacity texture reads, down from 24. Matrix reads are separate.
+The complete Grade has 866 Compositor nodes and 894 Shader nodes.
+
+Both use the [half-power shoulder](#b22-output-and-density-limits)
+including the Strength blend. Write it as `S(C, L)` for input chroma `C`
+and limit `L`. Let `J` be signed lightness, `B0 = B(h, |J|)`,
+`p = C / (C + B0)` and `d = 4 × Density`. Both output
+`J′ = J × 2^(d (t − p))` and preserve hue.
+
+* **Relative chroma** uses `u = S(C, B0)`, `t = u / (u + B0)` and
+  `C′ = u × B(h, |J′|) / B0`. The shoulder controls the fraction of
+  available chroma at the new lightness. Beyond the two capacity
+  evaluations it needs one exponential, a square root and arithmetic.
+* **Absolute chroma** uses `Cb = B(h, |J| × 2^(d (0.5 − p)))` and
+  `C′ = S(C, Cb)`. It places the knee and blends chroma in the same
+  units as the former density-ray model. It computes lightness with two exponentials in total,
+  a square root, two additional powers and a piecewise rational mapping.
+
+For the absolute mapping define `F(x) = x^α / (x^α + Cb^α)`, where
+`α = 1 / (1 + ln(2) × Density / γ)` and `γ` is the appearance chart
+exponent. Write `z = F(C)` and `w = F(C′)`. For `C ≤ Cb`, set
+`t = p w / z`. For `C′ ≤ Cb < C`, set `t = w`. Above the boundary
+use `v = (w − 0.5) / (z − 0.5)`, `m = (p − 0.5) / (z − 0.5)` and
+`t = 0.5 + (p − 0.5) v / (m (1 − v) + v)`. Evaluate the powers
+through ratios bounded by one and guard collapsed intervals.
+
+Zero Strength, neutrals and colors below the respective knees bypass
+compression. At zero capacity both keep lightness and scale the opponent
+axes by `1 − Strength`. The two laws coincide at zero Density.
+
+### Blind review and diagnostics
+
+The [renderer](src/b27_render.py) uses the 100 pinned B22 photographs
+in signed XYZ D65. It resets the open Grade and leaves Clip Negative off.
+Each pair uses Strength 0.72, Knee 0.55 and one of −0.4, −0.2, +0.2 or
++0.4 Density. Rec.709 feeds Khronos PBR Neutral and AgX. AP1 feeds ACES
+2.0 and OpenDRT 1.1.0 Standard. Both sides use the same SDR view and
+the same full-frame, ICC-tagged sRGB JPEG encoding.
+
+On the decoded JPEGs, a 4×4 block counts as changed at OKLab distance
+0.025 or higher. Require at least 0.5% changed blocks across the frame
+or 50% in a 64×64 window. The [selection](src/b27_pack.py) targets
+four cases per view and Density, redistributes shortages and caps the
+review at 64. A photograph can appear twice only if the view or Density
+sign differs. Of 1,600 comparisons, 120 passed in 27 photographs.
+The review contains 45 pairs across those 27 photographs. It measures
+preferences where a difference is visible. The sample is deliberately
+enriched for those differences.
+
+The [audit](src/b27_audit.py) covers all three gamuts. At full Strength,
+381,024 positive-lightness grid cases at Knee 0.55 and another 140,616
+cases around the moving primaries, including both Knee limits, produced
+no negative RGB or capacity overruns at the test tolerance. These are
+sampled checks. At Strength 0.72 extreme inputs can still exceed capacity.
+Signed lightness is preserved even when it is negative.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 --isolation-dir b21 build --remote-only --show-output \
+  "$fit:b27-audit[report]" "$fit:b27-inventory[summary]" "$fit:b27-review" \
+  "$fit:b27-review[tar-zst]" "$fit:b27-review[zip]"
+buck2 --isolation-dir b21 test --remote-only "$fit:b27-tests"
+```
+
+Both archives contain only the blind site. Extract one, open `index.html`
+and export JSON after scoring. The separate `:b27-inventory[key]` can
+be loaded after completion. Place `B27-round-001-scores.json` in
+`scores/` to enable `:b27-report[analysis]` and `:b27-report[judgments]`.
+The analysis counts raw votes and gives each photograph equal weight
+within each breakdown. Same, Tie and Neither are separate outcomes.
+
+### Round 002 · Combined SDR and HDR review
+
+Pairs 001–045 keep Round 001's JPEG bytes, order, A/B assignments and
+starting sides. Pairs 046–096 use 51 different photographs. Each HDR
+pair compares the same two Output laws at the same settings with AP1
+as the compression gamut. Both sides use one 1,000-nit display transform.
+
+| HDR transform | Rec.2100-PQ output | Selected |
+| --- | --- | ---: |
+| ACES 2.0 | Full Rec.2020 via the pinned OCIO config | 26 |
+| OpenDRT v1.1.0 Standard | P3-limited Rec.2020 via release preset 6 | 25 |
+
+Both [transforms](src/b27_hdr_render.py) already output absolute PQ codes.
+The [encoder](src/b27_hdr.py) clamps to the 1,000-nit code and rounds
+once to full-range RGB16. Each PNG carries `cICP` bytes `9 16 0 1` before
+the image data, matching the [HDR Color Picker](../../products/hdr-color-picker-web/src/preview_png.ts).
+The picker's 2.03 gain applies only to its display-linear 203-nit units.
+Here 100, 203 and 1,000 nits encode as 33297, 38055 and 49271.
+
+The [selection](src/b27_combined.py) screened 800 HDR comparisons across
+the same 100 photographs, two transforms and four Density settings.
+Decode the quantized RGB samples into linear Rec.2020 nits, average 4×4
+blocks and convert to ICtCp. Count a block at ΔEITP ≥ 5. Require at least
+0.5% changed blocks overall or 50% in a 64×64 window. This admitted 241
+comparisons across 55 photographs. Use a fresh photograph for each HDR
+case while possible and balance coverage across transforms and Density.
+The combined review has 57 distinct photographs.
+
+From the repository root, build the site into a fresh directory. The
+`[zip]` and `[tar-zst]` subtargets of `:b27-round-002-review` also work
+offline. The separate `:b27-round-002-inventory[key]` and `[manifest]`
+are for analysis. Keep them outside the served directory.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 --isolation-dir b21 test --remote-only "$fit:b27-tests" "$fit:b27-round-002-tests"
+buck2 --isolation-dir b21 build --remote-only --show-output "$fit:b27-round-002-inventory[summary]"
+buck2 --isolation-dir b21 build --remote-only "$fit:b27-round-002-review" --out buck-out/b27-round-002-site
+```
+
+To publish on a trusted network, use a local image with Python 3 at
+`/usr/bin/python3`. The workspace image is available on this host. Docker
+must see the same absolute path to the built site. This serves plain HTTP
+on all IPv4 interfaces. Anyone who can reach port 20080 can read the
+photographs. Only the blind review directory is mounted.
+
+```sh
+image=$(docker inspect --format '{{.Image}}' rei-workspace)
+docker run --detach --name perceptual-grade-b27-review --pull=never \
+  --restart unless-stopped --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  --user 65534:65534 --workdir /site --publish 0.0.0.0:20080:8080 \
+  --mount "type=bind,src=$PWD/buck-out/b27-round-002-site,dst=/site,readonly" \
+  --entrypoint /usr/bin/python3 "$image" -I -B -u -m http.server 8080 --bind 0.0.0.0 --directory /site
+```
+
+Open `http://epyc:20080/` using the Docker host's LAN address if needed.
+Use `docker stop perceptual-grade-b27-review` to stop sharing. To refresh,
+remove the stopped container with `docker rm perceptual-grade-b27-review`,
+build to a fresh directory and recreate the container with that mount.
+
+Scores stay in this browser for this origin. **Import CSV** accepts a
+Round 001 export and preserves any Round 002 HDR scores. Check the HDR
+display and browser's PQ PNG support before scoring pair 046. The
+dynamic-range warning is advisory. Export CSV for backup and JSON for
+analysis. The [completed score sheet](scores/B27-round-002-scores.json)
+enables `:b27-round-002-report[analysis]` and `[judgments]`.
+
+### Round 002 results
+
+**Absolute chroma had a small advantage after accounting for repeated
+photographs.** Of 96 pairs, 52 elicited a preference, 42 looked the same
+and two had a visible difference with no preference. The reviewer never
+chose **Neither**, selected A and B 26 times each and chose the
+initially displayed side 24 times.
+
+| Display transform | Absolute | Relative | Same | Tie |
+| --- | ---: | ---: | ---: | ---: |
+| SDR · ACES 2.0 | 5 | 2 | 9 | 0 |
+| SDR · OpenDRT v1.1.0 | 6 | 2 | 5 | 0 |
+| SDR · Khronos PBR Neutral | 3 | 3 | 4 | 0 |
+| SDR · AgX | 2 | 2 | 2 | 0 |
+| HDR · ACES 2.0 | 7 | 7 | 11 | 1 |
+| HDR · OpenDRT v1.1.0 | 8 | 5 | 11 | 1 |
+| **Total** | **31** | **21** | **42** | **2** |
+
+The 14 photographs shown three times favored Absolute 20–6. The other
+43 favored Relative 15–11. Weighting each judgment by the reciprocal
+of its photograph's appearance count reduces Absolute's share of direct
+preferences from 59.6% to 52.8% (15.67 vs 14.00 weighted votes).
+The 30 new HDR photographs in pairs 046–075 split 7–8. The 21 returning
+photographs in 076–096 split 8–4. Scene mix and viewing order changed
+together, so these results cannot isolate an effect of familiarity.
+
+At Density ±0.2, 27 of 40 pairs looked the same. At ±0.4, 15 of 56 did.
+At −0.4 in HDR, Relative led 5–1 with ACES and Absolute led 4–1 with
+OpenDRT. These small groups used different photographs. A matched
+comparison would show the same photographs at the same Density through
+both transforms in interleaved order. This review alone gives weak
+evidence for a universal preference between the two laws.
+
+```sh
+buck2 --isolation-dir b21 build --remote-only \
+  //libraries/perceptual-grade-lut-fit:b27-round-002-report --out buck-out/b27-round-002-report
+```
 
 ## B26 · Open XYZ regression and continuous search
 
@@ -769,7 +1359,7 @@ The [model](src/b22_model.py) retains the 60 T17 Grade controls and
 [unrounded landmarks](src/b16_spec.py). Output is forward-only. The
 [shoulder](src/b22_capacity.py) uses the shared density ray and three
 controls, Strength, Knee and Density. Strength zero bypasses compression.
-The fitter and release DCTL share the same [constants](src/b22_spec.py).
+The historical fitter and its DCTL share the same [constants](src/b22_spec.py).
 The fixed curve matches the earlier Pivot design at Shape 0. The fitter
 identifies it as `B22-T17-half-power-shared-ray` and rejects snapshots from
 the earlier four-control model. Refit those grades before scoring them.

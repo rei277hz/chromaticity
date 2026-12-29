@@ -6,6 +6,7 @@
 <title>__B20_LABEL__ · Blind review</title>
 <style>
 :root {
+  --stage-inset: 12px;
   color-scheme: dark;
   --line: #414141;
   --dim: #b7b7b7;
@@ -17,13 +18,15 @@
   color: var(--ink);
 }
 * {box-sizing: border-box}
+/* Repeated taps switch renditions without triggering the browser's double-tap zoom. */
+html, body, button, select, textarea, dialog {touch-action: manipulation}
 [hidden] {display: none !important}
 body {
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  grid-template-rows: auto auto minmax(280px,1fr) auto;
+  grid-template-rows: auto auto minmax(280px,1fr) auto auto;
 }
 header, nav, footer, .tools, .buttons, .row {display: flex; align-items: center; gap: 8px}
 header, nav, footer {flex-wrap: wrap; padding: 10px 20px}
@@ -70,14 +73,32 @@ button[aria-pressed=true], button[aria-pressed=true]:hover {background: #e3e3e3;
 nav {justify-content: space-between; gap: 12px}
 nav .tools {gap: 13px}
 #jump {font-variant-numeric: tabular-nums}
-#views button {min-width: 68px}
+#views {
+  justify-self: end;
+  margin: 8px var(--stage-inset) 0;
+  width: min(calc(100% - 2 * var(--stage-inset)), clamp(342px, 36vw, 450px));
+}
+#views button {flex: 1; min-height: 44px; font-size: 15px; font-weight: 600}
 #block {padding-left: 5px}
 #zoom {width: 5ch; text-align: right; font-size: 12px; color: var(--dim)}
-main {position: relative; display: flex; padding: 0 12px; gap: 4px; min-width: 0}
+main {position: relative; display: flex; padding: 0 var(--stage-inset); gap: 4px; min-width: 0}
 figure {flex: 1; margin: 0; min-width: 0; display: flex; flex-direction: column-reverse; gap: 6px}
 figcaption {text-align: center; font-weight: 600; font-size: 13px; color: var(--dim)}
 .pane {flex: 1; position: relative; overflow: hidden; background: #262626; user-select: none; touch-action: none}
 .pane img {position: absolute; pointer-events: none}
+__HDR_BEGIN__
+/* Allow the browser to present the original PQ image in this SDR interface. */
+#stage, figure, .pane, .pane img {dynamic-range-limit: no-limit}
+#range {
+  padding: 3px 7px; border: 1px solid var(--line); border-radius: 5px;
+  font: 600 12px/1.4 system-ui, sans-serif; color: var(--dim);
+}
+#range.hdr {color: #98edd7; border-color: #44685f; background: #203531}
+#warning {color: #ffc79c; font-size: 13px}
+@media (max-width: 600px) {
+  #warning {width: 100%; order: 4}
+}
+__HDR_END__
 .pane.zoom {cursor: grab}
 .pane.zoom:active {cursor: grabbing}
 #loading {position: absolute; inset: 0; display: grid; place-items: center; background: #262626}
@@ -116,19 +137,16 @@ th {position: sticky; top: 0; background: #272727}
   #save.error {display: block; order: 3; width: 100%}
   header .tools {margin-left: auto}
   #block {display: none}
-  #views button {min-width: 0}
   nav .tools {gap: 6px}
 }
 @media(max-width: 830px) {
+  :root {--stage-inset: 8px}
   header, nav, footer {padding: 8px 10px}
   header .tools {margin-left: 0}
   .row, .tools, nav .tools {gap: 5px}
   button, select {padding: 6px 9px}
-  main {padding: 0 8px; flex-direction: column; gap: 8px}
+  main {flex-direction: column; gap: 8px}
   nav {gap: 8px}
-  #block {display: block}
-  nav .row, nav .tools {width: 100%}
-  #block, #zoom {margin-left: auto}
   #choices button {padding: 9px 4px}
   kbd {display: none}
   #actions {flex-wrap: wrap; max-width: 120px}
@@ -137,9 +155,13 @@ th {position: sticky; top: 0; background: #272727}
   figure {gap: 2px}
   #loading {text-align: center}
 }
+@media(max-width: 550px) {
+  nav .row {width: 100%; justify-content: space-between}
+  nav .tools {margin-left: auto}
+  #block {display: block}
+}
 @media(max-width: 460px) {
-  #block, #zoom {display: none}
-  nav .row, nav .tools {justify-content: space-between}
+  #block {display: none}
   #choices {gap: 4px}
 }
 @media(max-width: 375px) {
@@ -152,6 +174,10 @@ th {position: sticky; top: 0; background: #272727}
 <body>
 <header>
   <h1><span>__B20_LABEL__</span>Blind review</h1>
+__HDR_BEGIN__
+  <span id="range"></span>
+  <span id="warning" role="status" hidden>Browser reports no HDR support. Check display settings before scoring.</span>
+__HDR_END__
   <div class="row">
     <progress id="bar" max="__B20_COUNT__" value="0" aria-label="Pairs scored" title="Segments of up to __B20_BLOCK__ scores"></progress>
     <span id="progress"></span>
@@ -175,11 +201,6 @@ th {position: sticky; top: 0; background: #272727}
     <span id="block"></span>
   </div>
   <div class="tools">
-    <div class="buttons" id="views">
-      <button data-view="A" title="Show A (1)"><kbd>1</kbd>A</button>
-      <button data-view="B" title="Show B (2)"><kbd>2</kbd>B</button>
-      <button data-view="both" title="Show both (3)"><kbd>3</kbd>Both</button>
-    </div>
     <span id="zoom"></span>
     <div class="buttons">
       <button id="out" aria-label="Zoom out">−</button>
@@ -194,6 +215,11 @@ th {position: sticky; top: 0; background: #272727}
   <figure id="B"><div class="pane"></div><figcaption>B</figcaption></figure>
   <div id="loading" role="status">Loading both images…</div>
 </main>
+<div class="buttons" id="views" role="group" aria-label="Show rendition">
+  <button data-view="A" title="Show A (1)"><kbd>1</kbd>A</button>
+  <button data-view="B" title="Show B (2)"><kbd>2</kbd>B</button>
+  <button data-view="both" title="Show both (3)"><kbd>3</kbd>Both</button>
+</div>
 <footer>
   <fieldset id="rating" disabled>
     <legend>Which rendition would you keep? <span class="hint">· __B20_CHOICE_HINT__</span></legend>
@@ -222,9 +248,12 @@ __B23_END__
 <dialog id="guide">
   <h2>Blind review · __B20_LABEL__</h2>
   <p>Each pair opens on a randomly chosen side. Compare both before scoring. Press <b>1</b> for A, <b>2</b> for B or <b>3</b> for both. The arrow keys change pairs without scoring.</p>
-  <p>Use a color-managed SDR screen with adaptive brightness and night mode off. Check the whole frame at <b>Fit (F)</b>, then inspect color transitions and fine texture at <b>100% (Z)</b>. Scroll to zoom and drag to pan.</p>
+  <p>__B20_SCREEN__ Check the whole frame at <b>Fit (F)</b>, then inspect color transitions and fine texture at <b>100% (Z)</b>. Scroll to zoom and drag to pan.</p>
+__HDR_BEGIN__
+  <p>Pairs 001–045 are SDR. The remaining pairs use 1,000-nit Rec.2100-PQ PNGs. Import a B27-round-001 CSV to carry over the first 45 scores. Existing HDR scores will be preserved.</p>
+__HDR_END__
   <p>Press <b>A</b> or <b>B</b> for the rendition you prefer, <b>S</b> __B20_SAME_GUIDE__ or <b>N</b> if both are unacceptable. Each choice saves and advances. Add notes before choosing and press Escape to leave the notes field. Undo takes you back to your last decision.</p>
-  <p>Each progress segment represents up to __B20_BLOCK__ scores. Export CSV before a break and use Import CSV to restore saved scores. Export JSON when you finish. Wait until all rounds are complete before using Reveal results to load <b>reveal/key.json</b>.</p>
+  <p>Each progress segment represents up to __B20_BLOCK__ scores. Export CSV before a break and use Import CSV to restore saved scores. Export JSON when you finish. __B20_KEY_GUIDE__</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <dialog id="results">
@@ -255,6 +284,18 @@ const includeStudy = columns.includes('study_id');
 const undo = [];
 let scores = ids.map(pair => ({pair, choice: '', notes: ''}));
 let current = 0;
+__HDR_BEGIN__
+const sdrCount = __B20_SDR_COUNT__;
+const sdrStudy = '__B20_SDR_ID__';
+const hdrDisplay = matchMedia('(dynamic-range: high)');
+function displayRange() {
+  const hdr = current >= sdrCount;
+  byId('range').textContent = hdr ? 'HDR · PQ' : 'SDR';
+  byId('range').classList.toggle('hdr', hdr);
+  byId('warning').hidden = !hdr || hdrDisplay.matches;
+}
+hdrDisplay.addEventListener('change', displayRange);
+__HDR_END__
 if (ids.length !== byId('bar').max || new Set(ids).size !== ids.length ||
     ids.some(pair => !fullIds.includes(pair)) || starts.length !== ids.length || /[^AB]/.test(starts)) {
   byId('loading').textContent = 'This review is incomplete. Check the generated viewer.';
@@ -297,6 +338,9 @@ function save() {
 }
 
 function update() {
+__HDR_BEGIN__
+  displayRange();
+__HDR_END__
   const done = scores.filter(row => row.choice).length;
   byId('bar').value = done;
   byId('progress').textContent = done + ' / ' + ids.length + ' scored';
@@ -309,7 +353,10 @@ function update() {
   byId('next').disabled = current === ids.length - 1;
   byId('undo').disabled = !undo.length;
   for (const [i, row] of scores.entries()) {
-    const text = 'Pair ' + row.pair + (row.choice ? ' ✓' : '');
+    let text = 'Pair ' + row.pair + (row.choice ? ' ✓' : '');
+__HDR_BEGIN__
+    text += i < sdrCount ? ' · SDR' : ' · HDR';
+__HDR_END__
     if (options[i].text !== text) options[i].text = text;
   }
   byId('jump').value = ids[current];
@@ -415,10 +462,14 @@ new ResizeObserver(draw).observe(byId('stage'));
 // Decode both sides together. Only keep the next pair in the preload queue.
 async function decodePair(index) {
   const pair = ids[index];
+  let extension = '.jpg';
+__HDR_BEGIN__
+  if (index >= sdrCount) extension = '.png';
+__HDR_END__
   const decoded = await Promise.all(sides.map(async side => {
     const image = new Image();
     image.alt = 'Pair ' + pair + ', rendition ' + side;
-    image.src = 'pairs/' + pair + '-' + side + '.jpg';
+    image.src = 'pairs/' + pair + '-' + side + extension;
     await image.decode();
     return image;
   }));
@@ -461,7 +512,7 @@ async function navigate(index, persist = true) {
       next.decoded.catch(() => {if (preload === next) preload = null});
     }
   } catch {
-    if (request === generation) byId('loading').textContent = 'Cannot display pair ' + ids[index] + '. Check both JPEGs in the pairs folder.';
+    if (request === generation) byId('loading').textContent = 'Cannot display pair ' + ids[index] + '. Check both images in the pairs folder.';
   }
 }
 function nextUnanswered() {
@@ -536,10 +587,15 @@ function parseCSV(text) {
   if (quoted || rows.some(fields => fields.length !== columns.length) || rows.shift()?.join(',') !== csvHeader) {
     throw Error('Expected a CSV with columns ' + csvHeader + '.');
   }
+  const imported = rows.map(([pair, choice, notes]) => ({pair: pair.trim().padStart(3, '0'), choice: choice.trim(), notes}));
+__HDR_BEGIN__
+  if (rows.length === sdrCount && rows.every(fields => fields[3] === sdrStudy)) {
+    return checkScores(imported.concat(scores.slice(sdrCount)));
+  }
+__HDR_END__
   if (includeStudy && rows.some(fields => fields[3] !== study)) {
     throw Error('Use a CSV exported from this review. The study identifier must match on every row.');
   }
-  const imported = rows.map(([pair, choice, notes]) => ({pair: pair.trim().padStart(3, '0'), choice: choice.trim(), notes}));
   // Validate even the omitted pairs before extracting this review in display order.
   return checkScores(imported, imported.length === fullIds.length ? fullIds : ids);
 }
@@ -567,12 +623,21 @@ byId('reveal').onclick = () => readFile('keyFile', text => {
   }
   const rounded = value => Number(value.toFixed(4));
 __B23_BEGIN__
+__B27_BEGIN__
+  function describe(item) {
+    return [item.law === 'relative' ? 'Relative chroma' : 'Absolute chroma',
+      'Strength ' + rounded(item.strength), 'Knee ' + rounded(item.knee),
+      'Density ' + rounded(item.density)].join('\n');
+  }
+  byId('resultsNote').textContent = 'Each pair compares the two chroma laws at identical settings.';
+__B27_ELSE__
   function describe(item) {
     return [item.softness === .75 ? 'B22 · Shape 0' : 'B23',
       'Softness ' + rounded(item.softness), 'Strength ' + rounded(item.strength),
       'Knee ' + rounded(item.knee), 'Density ' + rounded(item.density)].join('\n');
   }
   byId('resultsNote').textContent = 'Softness 0.75 reproduces B22 at Shape 0. Higher values give a softer shoulder.';
+__B27_END__
 __B23_ELSE__
   function describe(item) {
     if (!includeStudy) {
