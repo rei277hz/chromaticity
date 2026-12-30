@@ -1,4 +1,4 @@
-# PG 0.1 Output
+# PG 0.1.1 Output
 
 Output is a forward-only operation on scene RGB. A Grade node runs it once
 after the open Grade. A Stack node runs it once after the composed LUT,
@@ -7,10 +7,16 @@ available. Strength defaults to zero and Clip Negative defaults to off.
 
 ## Relative Chroma
 
-Encode signed scene RGB in the open appearance chart. For chroma `c`, hue
-`h` and absolute lightness `j = |J_A|`, look up capacity `b = B(h,j)` in
+A native Grade reuses the signed JMh values after Warp Exposure.
+A Stack starts with interpolated scene RGB and encodes it into JMh.
+For colorfulness `c = M`,
+hue `h` and absolute lightness `j = |J|`, look up capacity `b = B(h,j)` in
 the scene gamut. The table describes a nonnegative RGB cone with no peak.
 Its rows follow the three primary hue ridges as lightness varies.
+For neutral response magnitude `r = white_response × (j/100)^(1/gamma)`,
+index rows by `r/(r+0.5)`. Interpolate the reciprocal ratios `r/M_limit`
+over the neighboring hue and response samples, then divide r by that
+result. The 33 rows each have three primary angles and 96 ratios.
 
 The shoulder starts at `s = Knee × b`. Neutrals and colors at or below
 `s` pass through untouched, regardless of Density. Above the knee, write
@@ -31,7 +37,7 @@ change in compact chroma `u/(u+b) − c/(c+b)`. Evaluate the difference as a
 product to avoid cancellation, then look up capacity at the new lightness.
 
     delta = ((u−c)/(c+b)) × (b/(u+b))
-    J′ = J_A × 2^(4 × Density × delta)
+    J′ = J × 2^(4 × Density × delta)
     gain = (u/c) × (B(h, |J′|)/b)
 
 Multiply both opponent axes by `gain`, preserving hue. Positive Density
@@ -50,7 +56,8 @@ participates in Grade inversion. Alpha passes through unchanged.
 ## Binding and inspection
 
 The [CPU implementation](../../src/kernel/output.py) and [native graphs](../../tools/template_build/output_graph.py)
-consume the same Buck-generated coefficients as the standard DCTL. The
+consume the same Buck-generated `:pg011_capacity[table]` coefficients
+as the standard DCTL. Calibration runs offline in LUT-fit. The
 immutable 103 × 33 scene image packs primary angles, the four corners of
 each inverse-radius cell and six matrix vectors. The runtime verifies
 bindings and pixels against the canonical scene data before publication.

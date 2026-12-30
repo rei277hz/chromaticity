@@ -1,11 +1,11 @@
-"""PG 0.1 hue spline, twelve density knots and independent final-hue exposure."""
+"""PG 0.1.1 hue spline, twelve density knots and independent final-hue exposure."""
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
 import numpy as np
 
-from . import pg01_spec as spec
+from . import pg011_spec as spec
 
 
 ANCHOR_DEGREES = spec.HUE_ANGLES
@@ -92,19 +92,6 @@ def inverse_rational(y, rate, left, right):
     return numerator / (numerator + np.where(b >= 0., root+b, 2.*rate*v))
 
 
-def brightness(points):
-    return np.hypot(points[..., 0], np.sqrt(spec.HK * np.hypot(points[..., 1], points[..., 2])))
-
-
-def ray(points, target):
-    """Scale a ray to a target H–K magnitude, preserving the sign of J_A."""
-    chroma = np.hypot(points[..., 1], points[..., 2])
-    half = (.5 * spec.HK) * chroma / np.where(target > 0., target, 1.)
-    denom = np.hypot(points[..., 0], half) + half
-    scale = np.divide(target, denom, out=np.zeros_like(chroma), where=denom > 0.)
-    return points * scale[..., None]
-
-
 def sectors(settings):
     """Return each sector's spline, density and exposure data for both kernels."""
     if not certificate(settings):
@@ -168,11 +155,10 @@ def apply_state(state, settings, *, invert=False):
         c, s = np.cos(angle), np.sin(angle)
         out[..., 1], out[..., 2] = c*a - s*b, s*a + c*b
     if settings.scales:
-        half = (t >= .5).astype(int)
-        left = wheel[i, 2, half]
-        gain = left + (2.*t-half)*(wheel[i, 2, half+1] - left)
+        left, center, right = np.moveaxis(wheel[i, 2, :3], -1, 0)
+        x = 2. * t - 1.
+        gain = center + np.maximum(-x, 0.) * (left - center) + np.maximum(x, 0.) * (right - center)
         out[..., 1:] *= (1./gain if invert else gain)[..., None]
-        out = ray(out, brightness(q))
     return out
 
 

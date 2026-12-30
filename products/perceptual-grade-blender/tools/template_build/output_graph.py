@@ -1,7 +1,7 @@
-"""Emit PG 0.1 Output after the open Grade or the entire Stack lookup."""
+"""Emit PG 0.1.1 Output after the open Grade or the entire Stack lookup."""
 import math
 
-from ..kernel import pg01_spec as spec
+from ..kernel import pg011_spec as spec
 from ..kernel.grade_ui import OUTPUT_DEFAULTS, OUTPUT_INPUTS
 from ..kernel.output import capacity_pixels
 from ..kernel.settings import OUTPUT_LIMITS
@@ -16,8 +16,8 @@ def add_output_inputs(tree):
 
 
 def _capacity(g, texel, hue, height):
-    r = g.mul(spec.AW / 3.05, g.power(g.mul(.01, height), 1. / spec.GAMMA))
-    d = g.sub(g.div(r, g.add(r, 200.)), .5)
+    r = g.mul(spec.WHITE_RESPONSE, g.power(g.mul(.01, height), 1. / spec.GAMMA))
+    d = g.sub(g.div(r, g.add(r, .5)), .5)
     a = g.abs(d)
     offset = g.minimum(g.mul(96., a), g.minimum(g.madd(32., a, 4.), g.madd(16., a, 8.)))
     y = g.madd(g.sign(d), offset, 16.)
@@ -38,7 +38,7 @@ def _capacity(g, texel, hue, height):
                              g.select(w, upper_left, left)))
 
 
-def apply_output(g, opened, source, space):
+def apply_output(g, opened, source, space, *, state=None):
     pixels = capacity_pixels(space)
     label = "Perceptual Grade Output capacity"
     image = g._packed_image(pixels, key="capacity", label=label)
@@ -57,13 +57,15 @@ def apply_output(g, opened, source, space):
     controls = {key: source.outputs[name] for key, name in OUTPUT_INPUTS.items()}
     strength, knee = controls["compression_strength"], controls["compression_knee"]
     slope = g.mul(4., controls["compression_density"])
-    q = g.encode_open_cones(matrix(opened, 97))
+    # Grade is already in the scene's JMh chart. Only the Stack arrives
+    # here as interpolated RGB and needs the two extra scene transforms.
+    q = g.encode_open_cones(matrix(opened, 97)) if state is None else state
     hue = g.mul(180. / math.pi, g.op("ARCTAN2", q.b, q.a))
 
     def capacity(height):
         return _capacity(g, texel, hue, height)
 
-    c, base = g.hypot(q.a, q.b), capacity(g.abs(q.J_A))
+    c, base = q.chroma, capacity(g.abs(q.j))
     start = g.mul(knee, base)
     excess, width = g.maximum(0., g.sub(c, start)), g.mul(g.sub(1., knee), base)
     small = g.minimum(excess, width)
@@ -73,12 +75,12 @@ def apply_output(g, opened, source, space):
     # Native Math Divide returns zero at a zero denominator. At zero capacity
     # this leaves signed lightness unchanged, and the gain is 1 - strength.
     delta = g.mul(g.div(g.sub(out, c), g.add(c, base)), g.div(base, g.add(out, base)))
-    ja = g.mul(q.J_A, g.power(2., g.mul(slope, delta)))
-    relative = g.mul(g.div(out, c), g.div(capacity(g.abs(ja)), base))
+    j = g.mul(q.j, g.power(2., g.mul(slope, delta)))
+    relative = g.mul(g.div(out, c), g.div(capacity(g.abs(j)), base))
     gain = g.select(g.lt(0., base), relative, g.sub(1., strength))
-    decoded = g.decode_chart(ja, g.mul(q.a, gain), g.mul(q.b, gain), cones_only=True)
+    decoded = g.decode_chart(j, g.mul(q.a, gain), g.mul(q.b, gain), cones_only=state is None)
     active = g.mul(g.lt(0., strength), g.mul(g.lt(start, c), g.lt(out, c)))
-    compressed = matrix(decoded.color, 100)
+    compressed = matrix(decoded.color, 100) if state is None else decoded.color
     mapped = g.vselect(active, compressed, opened)
     color = g.vselect(controls["clip_negative"], g.vop("MAXIMUM", mapped, (0.,)*3), mapped)
     dr, dg, db = g.split(g.vsub(color, opened))

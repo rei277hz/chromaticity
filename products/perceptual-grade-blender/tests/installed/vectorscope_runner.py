@@ -496,10 +496,10 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         color = display._PALETTE["orange" if highlighted else "ivory"][:3]
         return np.max(np.abs(patch - color), axis=-1) < .1
 
-    # Black Level has a dark center, a bright rim and two separate arrows.
+    # Black Level sits on the first point of the plotted curve.
     x, y = map(round, geometry.black_point(box["curve"], tone.merged_black_level))
-    assert rgb[y - 3:y + 3, x - 3:x + 3].max() < .2
-    for dx, dy in ((0, -6), (0, 6), (-11, 0), (11, 0)):
+    np.testing.assert_allclose(geometry.segments(box["curve"], tone)[0, 0], (x, y), atol=.5)
+    for dx, dy in ((0, -6), (0, 6), (-6, 0), (6, 0)):
         patch = rgb[y + dy - 2:y + dy + 2, x + dx - 2:x + dx + 2]
         assert colored(patch, active == "merged_black_level").any(), (active, dx, dy)
 
@@ -873,27 +873,30 @@ def exercise_gizmo_controls():
     adjusted = yield from pointer.drag_control("input_highlights_ev", grade, (-20, 0), cancel=True)
     assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
     assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
-    for index, (control, contrast) in enumerate((("input_low_midtones_ev", "shadow_contrast"),
-                                                   ("input_midtones_ev", "midtone_contrast"))):
-        yield from pointer.hover_tone_control(control, grade, "SCROLL_XY")
-        for dx, dy in ((8, 0), (0, 15), (8, 15)):
-            adjusted = yield from pointer.drag_control(control, grade, (dx, dy), cancel=True)
-            levels = list(baseline.tone.input_ev)
-            levels[index] = adjusted.tone.input_ev[index]
-            value = getattr(adjusted.tone, contrast)
-            assert (levels[index] > baseline.tone.input_ev[index]) == bool(dx)
-            assert (value > getattr(baseline.tone, contrast)) == bool(dy)
-            assert adjusted == replace(baseline, tone=replace(baseline.tone, input_ev=tuple(levels),
-                                                              **{contrast: value}))
+    yield from pointer.hover_tone_control("toe_lift_ev", grade, "SCROLL_Y")
+    adjusted = yield from pointer.drag_control("toe_lift_ev", grade, (0, 12), cancel=True)
+    assert adjusted.tone.toe_lift_ev > baseline.tone.toe_lift_ev
+    assert adjusted.tone.merged_black_level == baseline.tone.merged_black_level
+    assert adjusted.tone.input_ev[1:] == baseline.tone.input_ev[1:]
+    index, control, contrast = 1, "input_midtones_ev", "midtone_contrast"
+    yield from pointer.hover_tone_control(control, grade, "SCROLL_XY")
+    for dx, dy in ((8, 0), (0, 15), (8, 15)):
+        adjusted = yield from pointer.drag_control(control, grade, (dx, dy), cancel=True)
+        levels = list(baseline.tone.input_ev)
+        levels[index] = adjusted.tone.input_ev[index]
+        value = getattr(adjusted.tone, contrast)
+        assert (levels[index] > baseline.tone.input_ev[index]) == bool(dx)
+        assert (value > getattr(baseline.tone, contrast)) == bool(dy)
+        assert adjusted == replace(baseline, tone=replace(baseline.tone, input_ev=tuple(levels),
+                                                          **{contrast: value}))
     for field in ("white_contrast", "merged_black_level"):
         assert field not in box
-        horizontal = field == "merged_black_level"
-        start = yield from pointer.hover_tone_control(field, grade, "SCROLL_X" if horizontal else "SCROLL_Y")
-        delta = (15, 0) if horizontal else (0, 15)
+        start = yield from pointer.hover_tone_control(field, grade, "SCROLL_Y")
+        delta = (0, 15)
         adjusted = yield from pointer.drag_control(field, grade, delta, cancel=True, start=start)
         value = getattr(adjusted.tone, field)
         assert value > getattr(baseline.tone, field)
-        if horizontal:
+        if field == "merged_black_level":
             moved = pointer.tone_point(box, field, adjusted)
             travel = [round(v + d) - round(v) for v, d in zip(start, delta)]
             np.testing.assert_allclose(np.subtract(moved, start), travel, atol=1e-4)
@@ -1151,7 +1154,7 @@ def exercise_regional_handles():
     grade.cr_balance = .125
     grade.merged_black_level = .5
     grade.white_contrast = .75
-    grade.input_low_midtones_ev = -.25
+    grade.toe_lift_ev = -.25
     grade.toning_a_0 = 1.
     grade.warp_neutral_protection = .5
     grade.warp_exposure_stops_0 = -.5
@@ -1311,12 +1314,11 @@ def exercise_drags():
             ("saturation_stops", (12, 0), ("saturation_stops",)),
             ("shadow_saturation", (12, 0), ("shadow_saturation",)),
             ("highlight_saturation", (12, 0), ("highlight_saturation",)),
-            ("input_low_midtones_ev", (0, 12), ("shadow_contrast",)),
+            ("toe_lift_ev", (0, 12), ("toe_lift_ev",)),
             ("input_midtones_ev", (0, 12), ("midtone_contrast",)),
-            ("input_low_midtones_ev", (8, 12), ("input_low_midtones_ev", "shadow_contrast")),
             ("input_midtones_ev", (8, 12), ("input_midtones_ev", "midtone_contrast")),
             ("white_contrast", (0, 12), ("white_contrast",)),
-            ("merged_black_level", (12, 0), ("merged_black_level",))):
+            ("merged_black_level", (0, 12), ("merged_black_level",))):
         tone_node = restored_tree.nodes[NODE_NAME]
         before = pointer.settings(tone_node)
         previous = {field: getattr(tone_node, field) for field in fields}

@@ -1,100 +1,103 @@
 # Tone and Black Level
 
-Tone maps the nonnegative H–K magnitude \(M=\sqrt{J_A^2+66C}\).
-Its five destination knots in neutral nits are 0, 203 × 2⁻⁸·⁵, 50.75, 203 and 1,000.
-Black and White are fixed. Each editable source is its destination
-multiplied by \(2^{\mathrm{EV}}\). A source of 2,000 nits at Highlights,
-for instance, maps to 1,000 nits when the input offset is +1 EV.
+Tone maps absolute lightness \(j=|J|\). Its five destination knots in
+neutral nits are 0, 203 × 2⁻¹³·²⁵, 36.54, 203 and 1,000. The middle
+destination is 18% grey. Black and White stay fixed in this spline.
+A separate Black Level operation lifts the floor after regional saturation.
+
+**Toe Lift EV** \(e\) places the first interior source at
+\(203\cdot2^{-13.25-e}\) nits. Raising Toe Lift therefore moves the
+input left and brightens the shadows. Input Midtones and Input Highlights
+use the opposite convention, multiplying their destinations by
+\(2^{\mathrm{EV}}\). A +1 EV Highlights setting maps 2,000 nits to 1,000.
 
 ## Build a monotone curve
 
-Convert source and destination nits to neutral \(J_A\), which equals \(M\)
-on positive neutrals. Keep the Midtones source at least 0.1 lightness units
-above Low Midtones. Write \(x_i,y_i\) for the resulting knots and
-\(d_i=(y_{i+1}-y_i)/(x_{i+1}-x_i)\) for the four positive secant slopes.
-The outer derivatives equal the adjacent secants. At Low Midtones and Midtones,
-let \(a,b\) be the neighboring secant slopes and \(p,q\) the left and right
-source interval widths. The weighted harmonic tangent with local adjustment
-\(s\) in stops is
+Convert nits to [neutral lightness](structure.md). Write \(x_i,y_i\)
+for source and destination and \(d_i=(y_{i+1}-y_i)/(x_{i+1}-x_i)\)
+for the four positive secants, starting at index zero. The two editable
+sources below White must be separated by at least 0.1 J. Endpoint
+derivatives equal their adjacent secants.
+
+Write \(x=x_1,\ m=x_2,\ y=y_1,\ Y=y_2\).
+The low tangent follows the toe automatically. With
+\(u=x/m,\ u_0=y/Y,\ t=\max(0,(u_0-u)/(u_0+u))\),
 
 $$
-m_i=\frac{3(p+q)}{(p+2q)/a+(2p+q)/b}\,2^s.
+B=\left(\frac{1}{1-u_0}-\frac78u_0\right)
+  \frac{1/8+u_0}{1/8+u},\qquad
+m_1=\frac{Y-y}{m}\left[B(1+t^2)+\frac78u\right].
 $$
 
-Use Shadow Contrast at Low Midtones and Midtone Contrast at Midtones.
-At White the tangent is \(\sqrt{ab}\,2^s\) using White Contrast.
-All derivatives remain positive. On interval \(i\) put
-\(u=(M-x_i)/(x_{i+1}-x_i)\) and \(v=1-u\). The exact spline is
+For the Midtones derivative, use the unshifted low fraction \(u_0\)
+so that Toe Lift cannot change the tangent at Midtones.
+Put \(p=(1-u_0)m,\ q=100-m\). For Midtone Contrast \(s\)
+and White Contrast \(w\) in stops,
 
 $$
-F(M)=y_i+(y_{i+1}-y_i)
-\frac{u(d_i u+m_i v)}{d_i(u^2+v^2)+(m_i+m_{i+1})uv}.
+m_2=\frac{3(p+q)}{(p+2q)/(Y/m)+(2p+q)/d_2}\,2^s,
+\qquad m_3=\sqrt{d_2 d_3}\,2^w .
 $$
 
-Adjacent segments share their knot and derivative. The tail above
-Highlights continues linearly at the final secant. The inverse locates
-the destination interval and solves one quadratic for its source fraction.
+On interval \(i\), let \(v=(j-x_i)/(x_{i+1}-x_i)\) and \(z=1-v\).
+The rational quadratic is
+
+$$
+F(j)=y_i+(y_{i+1}-y_i)
+\frac{v(d_i v+m_i z)}{d_i(v^2+z^2)+(m_i+m_{i+1})vz}.
+$$
+
+Adjacent segments share their knot and positive derivative. The tail
+above Highlights continues linearly at the final secant. The inverse
+selects the destination interval and solves one quadratic for its source
+fraction.
 
 ![Tone curves at several White Contrast settings](../assets/figures/tone-curves.svg)
 
-<p class="figure-caption">Four curves pass through the same five anchors. The example uses source luminances of 0.5, 85 and 1,400 nits for Low Midtones, Midtones and Highlights.</p>
+<p class="figure-caption">Four curves pass through the same five anchors. The three editable source luminances are 0.5, 85 and 1,400 nits.</p>
 
-## Preserve saturation through the H–K relation
+## Preserve saturation along a ray
 
-For this fixed dark surround, signed modCAM16 saturation is \(s=75C/J_A\), defined when \(J_A\ne0\). The positive-branch H–K relation is:
+For \(j>0\) multiply \((J,a,b)\) by \(F(j)/j\). The gain preserves
+hue, the sign of lightness and \(M/|J|\). At zero lightness use the
+limiting gain \(d_0\), including on nonzero opponent coordinates.
+Black remains black. The inverse at zero uses \(1/d_0\).
 
-$$
-s=75\frac{C}{J_A},\qquad H^2=J_A^2+66C.
-$$
+![Tone remaps chroma while preserving saturation](../assets/figures/tone-saturation.svg)
 
-On the positive branch, to reach a desired \(H_2\) while preserving \(k=C_1/J_{A,1}\), solve the positive quadratic root:
-
-$$
-J_{A,2}=\sqrt{H_2^2+(33k)^2}-33k,
-\qquad C_2=kJ_{A,2},\qquad h_2=h_1.
-$$
-
-The implementation evaluates a rationalized, scaled version to avoid cancellation and division by tiny \(J_A\). Its equivalent form scales the pair by a single gain rather than recomputing \(J_A\):
-
-$$
-g=\frac{2H_2^2}{\operatorname{hypot}(66C_1,\ 2J_{A,1}H_2)+66C_1},
-\qquad J_{A,2}=gJ_{A,1},\qquad C_2=gC_1.
-$$
-
-Both expressions select the same root on this branch; the second keeps \(C/J_A\) exact by construction. A neutral naturally keeps \(C=0\). Black uses the zero output limit.
-
-The signed reference applies the same saturation-preserving scale to either sign. Let \(M_1=\sqrt{J_{A,1}^2+66C_1}\) and let the curve map it to \(M_2\). Then
-
-$$
-g=\frac{2M_2^2}{\operatorname{hypot}(66C_1,\ 2J_{A,1}M_2)+66C_1},\qquad
-J_{A,2}=gJ_{A,1},\qquad (a_2,b_2)=g(a_1,b_1),\qquad C_2=gC_1.
-$$
-
-The gain is positive for a nonblack output, preserving the sign of \(J_A\), hue and \(C/|J_A|\) when defined. Black maps to the zero output, including the zero-denominator limit. The open chart retains signed \(J_A\) and its opponent pair.
-
-![Tone remaps chroma while preserving saturation across a chroma sweep](../assets/figures/tone-saturation.svg)
-
-<p class="figure-caption">With fixed \(J_A=50\), input chroma sweeps from 0 to 160. Tone remaps chroma while preserving \(C/|J_A|\) along the ray.</p>
+<p class="figure-caption">At input J of 50 the chroma sweep runs from 0 to 160. Both saturation traces coincide.</p>
 
 ## Regional saturation
 
-Tone preserves the ray. The next stage changes saturation independently in
-shadows and highlights, using the mapped H–K magnitude. This separates
-curve steepness from [regional color adjustments](color.md#regional-saturation).
+[Regional saturation](color.md#regional-saturation) reads the mapped
+lightness and changes only the opponent coordinates. This leaves the
+neutral lightness curve unchanged.
 
 ## Black Level
 
-Let \(P=55\) in lightness units, \(t=J_A/P\), \(L\) the lift
-in chart units, \(b=L/P\), and \(k=2-b\). Leave \(|t|\ge1\) unchanged.
-Inside the fade interval, add the following lift to \(J_A\).
+Let \(L\) be the lift in J, \(L_{\max}=45(1-\sqrt{0.1})\),
+and \(E=36+9L/L_{\max}\). The fade endpoint expands from 36 to 45 J.
+For \(t=J/E\) and \(b=L/E\), leave \(|t|\ge1\) unchanged. Inside
+the interval add this amount to signed lightness, keeping both opponent
+coordinates fixed.
 
 $$
-\Delta J_A=L\begin{cases}
-(1+t)^2(1-(2+k)t),&-1<t<0,\\
+\Delta J=L\begin{cases}
+(1+t)^2(1-(4-b)t),&-1<t<0,\\
 (1-t)^2/(1-bt),&0\le t<1.
 \end{cases}
 $$
 
-At black the full lift applies. Its upper limit \(P(1-\sqrt{0.1})\)
-keeps the minimum slope at least 0.1. The opponent coordinates stay
-unchanged. [Toning](color.md#toning) reads the resulting lightness.
+At zero the full lift applies. The minimum slope \((1-b)^2\) stays
+at least 0.1. The inverse splits at the lifted floor \(J'=L\).
+Below it the inverse uses the real root of the monotone cubic. Above it,
+write \(z=(J'-L)/E\) and recover \(t=z/((1-b)^2+bz)\) inside the fade.
+
+![Combined Tone and Black Level curves](../assets/figures/toe-lift.svg)
+
+<p class="figure-caption">Left, Toe Lift shapes the shadows while keeping the floor fixed. Right, Black Level raises the left endpoint and extends its fade as lift grows.</p>
+
+Both host plots show Black Level applied to the Tone result. In Blender
+drag the shadow arc vertically for Toe Lift, or move the left endpoint
+vertically for Black Level. The arc marker is a gesture cue on the
+curve. Its location is independent of the very dark first interior knot.

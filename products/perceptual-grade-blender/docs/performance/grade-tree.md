@@ -7,7 +7,36 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## PG 0.1 in Blender 5.2.6
+## PG 0.1.1 native graphs
+
+The generated template report counts every live node, including Output
+and validity checks. Pixel operations count scalar work downstream of
+the pixel input before backend optimization. The CPU and GPU columns
+are cost estimates. They do not measure rendering time.
+
+| Native Grade graph | Nodes | Pixel operations | CPU weight | GPU weight |
+| --- | ---: | ---: | ---: | ---: |
+| Compositor | 607 | 716 | 1,355 | 1,069 |
+| Shader | 635 | 756 | 1,403 | 1,133 |
+
+The first signed JMh implementation used 698 and 726 nodes respectively.
+Reusing the post-Exposure coordinates at Output, evaluating the cone
+continuation as vector operations and preparing regional gain in the
+existing parameter bank remove 91 nodes in each editor. The two
+capacity lookups together still read six texels. The complete Stack
+graphs use 556 and 519 nodes. A Stack encodes its interpolated RGB
+before applying Output.
+
+Reproduce the counts from the repository root.
+
+```sh
+buck2 build --remote-only '//products/perceptual-grade-blender:node_templates[report]' --show-output
+```
+
+## Historical PG 0.1 in Blender 5.2.6
+
+The node counts, timings and saved baseline below predate PG 0.1.1.
+Use the current structure report to measure the signed JMh templates.
 
 | Native graph | Nodes | Pixel operations | CPU weight | GPU weight |
 | --- | ---: | ---: | ---: | ---: |
@@ -81,8 +110,7 @@ in each graph, leaving 82 or 87 for all other stages under that target.
 | Bank binding, endpoints and alpha | 8 | 0 | 3 | 0 |
 
 The previous model shared one rescaling between Warp and Tone because Warp
-preserved the magnitude that Tone read. The [real-number proof](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
-establishes this equivalence in `fused_matches_stages`. The direction after Toning
+preserved the magnitude that Tone read. The direction after Toning
 stayed fixed through Saturation, Compression and Exposure. The previous graph
 reused this direction and its eccentricity through decode. Its Output stage
 chose the positive or negative shoulder width in each channel and

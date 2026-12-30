@@ -1,33 +1,83 @@
-"""Shared screen geometry for the PG 0.1 Tone spline and Black Level."""
+"""Shared screen geometry for the PG 0.1.1 Tone spline and Black Level."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 import math
 
 import numpy as np
 
-from ...kernel.pg01_spec import LIMITS, neutral, nits
+from ...kernel.pg011_spec import LIMITS, TONE_J, black_endpoint, neutral, nits
+from ...kernel.prepare import black_level, rational, toe_tangent
 from ...kernel.settings import TONE_DESTINATIONS
-from ...kernel.tone_ui import TONE_CONTRAST_FIELDS, TONE_LEVEL_FIELDS, TONE_LIMITS
+from ...kernel.tone_ui import TONE_CONTRAST_FIELDS, TONE_LEVEL_FIELDS, TONE_LIMITS, clamp_tone_anchor
 from . import geometry
 
 
-# Each knot is exactly one gesture. The first two edit both coordinates,
-# White only edits slope and Highlights only edits the source landmark.
 KNOT_FIELDS = (
-    (TONE_LEVEL_FIELDS[0], TONE_CONTRAST_FIELDS[0]),
-    (TONE_LEVEL_FIELDS[1], TONE_CONTRAST_FIELDS[1]),
-    (TONE_CONTRAST_FIELDS[2],),
+    (TONE_LEVEL_FIELDS[0],),
+    (TONE_LEVEL_FIELDS[1], TONE_CONTRAST_FIELDS[0]),
+    (TONE_CONTRAST_FIELDS[1],),
     (TONE_LEVEL_FIELDS[2],),
 )
 KNOTS = {fields[0]: fields for fields in KNOT_FIELDS}
 FIELDS = {*KNOTS, "merged_black_level", "exposure"}
-_BLACK_TRAVEL = .25
 
 
 def black_point(rect, value):
-    x, y, width, height = rect
-    fraction = value / LIMITS["merged_black_level"][1]
-    return x + width * _BLACK_TRAVEL * fraction, y + .75 * height
+    x, y, _, height = rect
+    return x, y + height * value / TONE_J[-1]
+
+
+def initial_slope(model):
+    lift = model.settings.merged_black_level
+    return model.slopes[0] * (1. - lift / black_endpoint(lift))**2
+
+
+def toe_limits(tone):
+    return tuple(clamp_tone_anchor(tone.input_ev, 0, v) for v in TONE_LIMITS[0])
+
+
+@dataclass(frozen=True, eq=False)
+class ToeDrag:
+    """A response table at the grabbed input, held fixed until release or reset."""
+    source: float
+    values: np.ndarray
+    outputs: np.ndarray
+
+    def value(self, dy, height):
+        target = self.outputs[200] + dy * TONE_J[-1] / height
+        if dy == 0.:
+            return float(self.values[200])
+        return float(self.values[np.argmin(np.abs(self.outputs - target))])
+
+
+def toe_drag(tone, rect, point=None, *, source=None):
+    """Sample each side of the exact starting slope in equal log steps."""
+    model = geometry.tone_model(tone)
+    m = model.source[2] * 100.
+    if source is None:
+        source = (point[0] - rect[0]) / rect[2] * TONE_J[-1]
+        if not 0. < source < m:
+            source = .45 * m
+    lower, upper = toe_limits(tone)
+    low, mid = TONE_J[:2]
+    first = model.source[1] * 100.
+    def position(ev):
+        return neutral(TONE_DESTINATIONS[0] * 2.**-ev)
+    x = np.r_[np.geomspace(position(lower), first, 201)[:-1],
+              np.geomspace(first, position(upper), 201)]
+    ev = np.array([math.log2(TONE_DESTINATIONS[0] / nits(j)) for j in x])
+    ev[0], ev[200], ev[-1] = lower, tone.toe_lift_ev, upper
+    slope = toe_tangent(x, m)
+    # Only the first two intervals move. The Midtones tangent stays fixed.
+    start = low / x
+    end = (mid - low) / (m - x)
+    left = low * rational(np.minimum(1., source / x), start, start, slope)
+    right = low + (mid - low) * rational(np.maximum(0., (source - x)/(m - x)), end, slope, model.slopes[2])
+    outputs = black_level(np.where(source <= x, left, right), tone.merged_black_level)
+    ev.setflags(write=False)
+    outputs.setflags(write=False)
+    return ToeDrag(source, ev, outputs)
 
 
 @lru_cache(maxsize=8)
@@ -41,7 +91,7 @@ def segments(rect, tone):
     knots = np.minimum(model.source, peak)
     t = .5 - .5 * np.cos(np.linspace(0., np.pi, 97))
     source = knots[:-1, None] + np.diff(knots)[:, None] * t
-    target = model.remap(source * 100.) / 100.
+    target = black_level(model.remap(source * 100.), tone.merged_black_level) / 100.
     points = np.stack((x + width * source / peak, y + height * target / peak), axis=-1)
     points.setflags(write=False)
     return points
@@ -62,10 +112,10 @@ def control_at(box, tone, selected, point):
     rect = box["curve"]
     x, y, width, height = rect
     bx, by = black_point(rect, tone.merged_black_level)
-    if abs(point[0] - bx) <= 15 * scale and abs(point[1] - by) <= 10 * scale:
-        return "merged_black_level"
+    floor_distance = math.dist(point, (bx, by))
     pad = 7 * scale
-    if not geometry.contains((x - pad, y - pad, width + 2 * pad, height + 2 * pad), point):
+    if floor_distance > 8 * scale and not geometry.contains(
+            (x - pad, y - pad, width + 2 * pad, height + 2 * pad), point):
         return None
     model = geometry.tone_model(tone)
     peak = geometry.tone_peak_j(tone)
@@ -74,13 +124,24 @@ def control_at(box, tone, selected, point):
         (math.dist(point, geometry.curve_point(rect, source, target, peak)), i != selected, i)
         for i, (source, target) in enumerate(zip(sources, targets))
     )
+    # A high floor and a dark Midtones input can put the toe diamond
+    # inside the endpoint's hit radius. Keep both centers reachable.
+    if floor_distance <= 8 * scale and (floor_distance <= distance or distance > pad):
+        return "merged_black_level"
     if distance <= pad:
         return KNOT_FIELDS[index][0]
+    j = (point[0] - x) / width * peak * 100.
+    if 0. < j < model.source[2] * 100.:
+        output = black_level(model.remap(j), tone.merged_black_level)
+        if abs(point[1] - (y + height * output / (100. * peak))) <= 9. * scale:
+            return "toe_lift_ev"
     return "exposure" if geometry.contains(rect, point) else None
 
 
 def drag_value(field, value, dx, dy, rect, tone):
     """Use the drawn J axis for source levels and independent vertical slope travel."""
+    if field == "toe_lift_ev":
+        raise ValueError("Toe Lift requires the press-time curve")
     if field in TONE_LEVEL_FIELDS:
         if dx == 0:
             return value
@@ -92,7 +153,7 @@ def drag_value(field, value, dx, dy, rect, tone):
         return min(high, max(low, math.log2(nits(level) / dest)))
     low, high = LIMITS[field]
     if field == "merged_black_level":
-        fraction = dx / (rect[2] * _BLACK_TRAVEL)
+        return min(high, max(low, value + dy * TONE_J[-1] / rect[3]))
     elif field in TONE_CONTRAST_FIELDS:
         fraction = dy / rect[3]
     elif field == "exposure":

@@ -1,4 +1,4 @@
-"""Three independent PG 0.1 compression controls beside the xy chart."""
+"""Three independent PG 0.1.1 compression controls beside the xy chart."""
 
 from ...kernel.settings import OUTPUT_LIMITS
 

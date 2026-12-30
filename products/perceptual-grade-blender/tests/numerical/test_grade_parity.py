@@ -1,44 +1,44 @@
-"""Parity with current lut-fit PG 0.1, including all supported RGB bases."""
+"""Parity with current lut-fit PG 0.1.1, including all supported RGB bases."""
 from importlib.resources import files
 import json
 import unittest
 
 import numpy as np
 
-from color_tools.kernel import pg01_spec, output_rgb, prepare, Settings, OutputSettings
-from color_tools.kernel.settings import from_pg01, SPACES
+from color_tools.kernel import pg011_spec, output_rgb, prepare, Settings, OutputSettings
+from color_tools.kernel.settings import from_pg011, SPACES
 
 
 class GradeParityTests(unittest.TestCase):
     def test_flat_slider_contract(self):
-        grade, output = from_pg01(pg01_spec.DEFAULTS)
-        self.assertEqual(len(pg01_spec.GRADE_NAMES), 61)
-        self.assertEqual(len(pg01_spec.OUTPUT_NAMES), 3)
+        grade, output = from_pg011(pg011_spec.DEFAULTS)
+        self.assertEqual(len(pg011_spec.GRADE_NAMES), 60)
+        self.assertEqual(len(pg011_spec.OUTPUT_NAMES), 3)
         self.assertEqual(grade, Settings(space='ACEScg'))
         self.assertEqual(output, OutputSettings())
         with self.assertRaises(ValueError):
-            from_pg01({'exposure': 1.})
+            from_pg011({'exposure': 1.})
         for value in (42., True, '1', None, np.nan):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                from_pg01(pg01_spec.DEFAULTS | {'cr_balance': value})
+                from_pg011(pg011_spec.DEFAULTS | {'cr_balance': value})
 
     def test_density_slider_contract(self):
         name = 'compression_density'
-        slider = next(c for c in pg01_spec.controls() if c['name'] == name)
+        slider = next(c for c in pg011_spec.controls() if c['name'] == name)
         self.assertEqual((slider['min'], slider['default'], slider['max'], slider['step']),
                          (-.6, 0., 1., .001))
         for value in (-.6, -.599, 0., .001, 1.):
             with self.subTest(value=value):
-                grade, output = from_pg01(pg01_spec.DEFAULTS | {name: value})
+                grade, output = from_pg011(pg011_spec.DEFAULTS | {name: value})
                 self.assertEqual(output, OutputSettings(compression_density=value))
-                self.assertEqual(grade.pg01_controls(output)[name], value)
+                self.assertEqual(grade.pg011_controls(output)[name], value)
         for value in (float(np.float32(-.6)), -.601, 1.001, np.nan, True):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                from_pg01(pg01_spec.DEFAULTS | {name: value})
+                from_pg011(pg011_spec.DEFAULTS | {name: value})
 
-    def test_live_pg01_fixtures(self):
-        report = json.loads((files('tests.perceptual_grade_blender') / 'pg01-fixtures.json').read_text())
-        self.assertEqual(report['model'], 'PG 0.1')
+    def test_live_pg011_fixtures(self):
+        report = json.loads((files('tests.perceptual_grade_blender') / 'pg011-fixtures.json').read_text())
+        self.assertEqual(report['model'], 'PG 0.1.1')
         spaces = {'rec709': 'Linear Rec.709', 'rec2020': 'Linear Rec.2020', 'ap1': 'ACEScg'}
         self.assertTrue({'reset', 'mixed', 'inverse', 'linear', 'hue_seams', 'tone', 'black',
                          'toning', 'saturation', 'regional_saturation', 'exposure',
@@ -47,8 +47,8 @@ class GradeParityTests(unittest.TestCase):
             gamut = case['gamut']
             for space in ((spaces[gamut],) if gamut else SPACES):
                 with self.subTest(name=case['name'], space=space):
-                    settings, output = from_pg01(case['controls'], space=space)
-                    self.assertEqual(settings.pg01_controls(output), case['controls'])
+                    settings, output = from_pg011(case['controls'], space=space)
+                    self.assertEqual(settings.pg011_controls(output), case['controls'])
                     grade = prepare(settings)
                     rgb = np.asarray(case['xyz']) @ grade.linear.xyz_to_rgb.T
                     alpha = np.linspace(0., 1., len(rgb))

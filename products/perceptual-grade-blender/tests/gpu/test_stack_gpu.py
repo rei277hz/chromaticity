@@ -54,7 +54,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             np.testing.assert_array_equal(cube.edge_values[axis][tuple(selected)],
                                           np.diff(cube.values, axis=axis))
 
-    def test_pg01_grade_matches_cpu_in_non_native_basis(self):
+    def test_pg011_grade_matches_cpu_in_non_native_basis(self):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),
@@ -64,7 +64,7 @@ class LUTGPUComputeTests(unittest.TestCase):
                                radial_density=(5., -10., -20., 0., 10., 25.),
                                radial_hue_offset=(4., -3., 1., 0., -2., 3.)),
             tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15,
-                              white_contrast=.5, midtone_contrast=.7, shadow_contrast=.25),
+                              white_contrast=.5, midtone_contrast=.7),
             toning=ToningSettings(targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15), (-.2, .3))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           saturation_stops=.2,
@@ -106,7 +106,7 @@ class LUTGPUComputeTests(unittest.TestCase):
                                exposure_stops=(.5, -.25, .375, -.5, .125, .25),
                                neutral_protection=.125),
             tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15,
-                              white_contrast=.5, midtone_contrast=.7, shadow_contrast=.25),
+                              white_contrast=.5, midtone_contrast=.7),
             toning=ToningSettings(targets=((2., -3.), (-4., 2.), (3., -2.), (4., 1.), (5., -.2))),
             appearance=AppearanceSettings(saturation_contrast=.9,
                                           saturation_stops=-.2,

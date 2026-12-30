@@ -11,8 +11,8 @@ import numpy as np
 
 from color_tools.color_core import linear as color
 from color_tools.perceptual_grade_lut_fit import (
-    pg01_linear, pg01_reference as ref, pg01_spec as spec, pg01_model,
-    chart, control_protection, f9_model, linear, warp_kernels, warp_pipeline,
+    pg01_linear, pg011_reference as ref, pg011_spec as spec, pg011_model,
+    ok_jmh, control_protection, f9_model, linear, warp_kernels, warp_pipeline,
 )
 from color_tools.kernel import lut
 from pg_book_generators.figure_common import manifest, write_json
@@ -110,6 +110,7 @@ def numeric_figures(author):
     example = [.5, 85., 1400.]
     tone_edits = {"input_" + key + "_ev": np.log2(nits / dest)
                   for (key, dest), nits in zip(spec.DESTINATIONS.items(), example, strict=True)}
+    tone_edits["toe_lift_ev"] = -tone_edits.pop("input_low_midtones_ev")
     sources = np.array([0., *(spec.neutral(x) for x in example[:2]), 100., spec.neutral(example[2])])
     targets = np.array([0., *spec.TONE_J[:2], 100., spec.TONE_J[2]])
     H = np.unique(np.r_[np.linspace(0., spec.neutral(4000.), 600), sources])
@@ -119,8 +120,8 @@ def numeric_figures(author):
         columns[f"fit{index}"] = ref.evaluate_stage("tone", axis(H), controls)[:, 0] / 100.
     curves = author.table("tone-curves", **columns)
     landmarks = author.table("tone-landmarks", x=sources / 100., y=targets / 100.)
-    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input $H/100$},"
-            r"ylabel={Output $H/100$},title={Monotone tone curve and White Contrast},"
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input $J/100$},"
+            r"ylabel={Output $J/100$},title={Monotone tone curve and White Contrast},"
             r"legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]"]
     body.extend(line(curves, f"fit{index}", f"White Contrast {fit}", SERIES[index]) for index, fit in enumerate(FIT_VALUES))
     body.extend((line(curves, "identity", "Identity", "bookgray,dashed"),
@@ -129,6 +130,24 @@ def numeric_figures(author):
                  coordinates(((0, 1), (float(max(H / 100)), 1)), "bookgray,dotted,no marks,forget plot"), r"\end{axis}"))
     author.plot("tone-curves", "Monotone tone curves and White Contrast",
                 "Four White Contrast settings pass through the same anchors. Dashed identity and unit reference lines show the tone remapping.", body)
+
+    # Both panels render the combined neutral curve that appears in the hosts.
+    levels = np.linspace(0., spec.TONE_J[1], 401)
+    columns = {"x": levels}
+    for i, (ev, lift) in enumerate(((-4., 0.), (0., 0.), (2., 0.), (0., 6.), (0., 12.))):
+        controls = {"toe_lift_ev": ev, "merged_black_level": lift}
+        spline = ref.evaluate_stage("tone", axis(levels), controls)
+        columns[f"curve{i}"] = ref.evaluate_stage("black", spline, controls)[:, 0]
+    shadows = author.table("toe-lift", **columns)
+    body = [GROUP_BEGIN]
+    for title, choices in (("Toe Lift", ((0, "-4 EV"), (1, "Reset"), (2, "+2 EV"))),
+                           ("Black Level", ((1, "Reset"), (3, "6 J"), (4, "12 J")))):
+        body.append(panel("xlabel={Input $J$},ylabel={Output $J$},title={" + title + "}," + LEGEND_BELOW))
+        for i, label in choices:
+            body.append(line(shadows, f"curve{i}", label, "bookgray,dashed" if i == 1 else COLORS[i % 4]))
+    body.append(GROUP_END)
+    author.plot("toe-lift", "Toe Lift and Black Level",
+                "Toe Lift changes the shadow arc with black pinned. Black Level raises the floor. Both panels end at 18 percent grey.", body)
 
     chroma = np.linspace(0, 160, 400)
     input_ja = 50.0
@@ -139,14 +158,14 @@ def numeric_figures(author):
     saturation = author.table("tone-saturation", x=chroma, output_chroma=output_chroma,
                                input_saturation=input_saturation,
                                output_saturation=output_saturation)
-    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $C$},ylabel={Output chroma $C$},title={$|J_A|=50$}," + LEGEND_BELOW),
+    body = [GROUP_BEGIN, panel(r"xlabel={Input chroma $M$},ylabel={Output chroma $M$},title={$|J|=50$}," + LEGEND_BELOW),
             line(saturation, "output_chroma", "Output chroma", "bookblue"),
             line(saturation, "x", "Input chroma", "bookgray,dashed"),
-            panel(r"xlabel={Input chroma $C$},ylabel={Saturation $C/|J_A|$},title={Tone ray response}"),
+            panel(r"xlabel={Input chroma $M$},ylabel={Saturation $M/|J|$},title={Tone ray response}"),
             line(saturation, "input_saturation", "Input", "bookgray,dashed"),
             line(saturation, "output_saturation", "Output", "bookorange"), GROUP_END]
     author.plot("tone-saturation", "Tone ray chroma and saturation response",
-                "Tone remaps H-K magnitude and scales signed J_A and opponent chroma together along each ray, preserving C/|J_A|.", body)
+                "Tone remaps absolute J and scales signed J and opponent chroma together along each ray, preserving M/|J|.", body)
 
     anchors = np.asarray(spec.TONING_J)
     pairs = [(-12., -6.), (-8., -4.), (-5., -2.), (6., 3.), (12., 6.)]
@@ -156,9 +175,9 @@ def numeric_figures(author):
     heights = np.unique(np.r_[np.linspace(0., anchors[-1] + 20., 400), anchors])
     shifted = ref.evaluate_stage("toning", axis(heights), settings)
     adaptation = author.table("toning-targets", x=heights, a=shifted[:, 1], b=shifted[:, 2])
-    body = [GROUP_BEGIN, panel(r"xlabel={$|J_A|$},ylabel={Target $a$},title={Neutral targets}," + LEGEND_BELOW),
+    body = [GROUP_BEGIN, panel(r"xlabel={$|J|$},ylabel={Target $a$},title={Neutral targets}," + LEGEND_BELOW),
             line(adaptation, "a", "$a$ target", "bookblue"),
-            panel(r"xlabel={$|J_A|$},ylabel={Target $b$},title={Five Toning anchors}," + LEGEND_BELOW),
+            panel(r"xlabel={$|J|$},ylabel={Target $b$},title={Five Toning anchors}," + LEGEND_BELOW),
             line(adaptation, "b", "$b$ target", "bookorange"), GROUP_END]
     author.plot("toning-targets", "Toning across five lightness anchors",
                 "Toning fades smoothly from black and continues the last segment above Highlights.", body)
@@ -171,12 +190,12 @@ def numeric_figures(author):
         mapped = ref.evaluate_stage("saturation", adjusted, appearance)
         appearance_columns[f"height{int(height)}"] = np.hypot(mapped[:, 1], mapped[:, 2])
     appearance_table = author.table("appearance-chroma", **appearance_columns)
-    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $C$},ylabel={Output chroma $C$},"
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Input chroma $M$},ylabel={Output chroma $M$},"
             r"title={Appearance chroma controls},legend style={at={(0.5,-0.22)},anchor=north,legend columns=3}]",
             line(appearance_table, "x", "Identity", "bookgray,dashed"),
-            line(appearance_table, "height25", "$|J_A|=25$", "bookblue"),
-            line(appearance_table, "height100", "$|J_A|=100$", "bookorange"),
-            line(appearance_table, "height180", "$|J_A|=180$", "bookgreen"), r"\end{axis}"]
+            line(appearance_table, "height25", "$|J|=25$", "bookblue"),
+            line(appearance_table, "height100", "$|J|=100$", "bookorange"),
+            line(appearance_table, "height180", "$|J|=180$", "bookgreen"), r"\end{axis}"]
     author.plot("appearance-chroma", "Regional and global saturation",
                 "Shadow Saturation followed by Saturation Contrast at three absolute lightness values.", body)
 
@@ -186,7 +205,7 @@ def numeric_figures(author):
     effectiveness = np.log2(gain) / .5
     warp_table = author.table("warp-exposure-effectiveness", saturation=saturation,
                               effectiveness=effectiveness)
-    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $C/|J_A|$},"
+    body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $M/|J|$},"
             r"ylabel={Exposure effectiveness},title={Warp Exposure Effectiveness},xmin=0,xmax=2,ymin=0,ymax=1.05]",
             line(warp_table, "effectiveness", "Neutral Protection = 0.25", "bookblue", x="saturation"),
             coordinates(((0.25, 0), (0.25, 0.5)), "bookgray,dashed,no marks"),
@@ -285,9 +304,9 @@ def main(argv=None):
     manifest(args.output_dir,
              [args.style, Path(__file__),
               *(Path(module.__file__) for module in (
-                  ref, spec, linear, pg01_linear, f9_model, pg01_model, chart,
+                  ref, spec, linear, pg01_linear, f9_model, pg011_model, ok_jmh,
                   control_protection, warp_kernels, warp_pipeline, color, lut))],
-             "PG 0.1 and Blender LUT figures and PGFPlots sources",
+             "PG 0.1.1 and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "lut-fit": Path(ref.__file__).parent,
               "color-core": Path(color.__file__).parent,

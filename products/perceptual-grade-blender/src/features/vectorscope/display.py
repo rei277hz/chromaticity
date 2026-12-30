@@ -7,8 +7,8 @@ import numpy as np
 from ... import localization
 from ...color_core import linear as color_linear
 from ...kernel.settings import OutputSettings
-from ...kernel.pg01_spec import HUES, LIMITS, TONING_NAMES
-from ...kernel.tone_ui import TONE_CONTRAST_FIELDS, TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
+from ...kernel.pg011_spec import HUES, LIMITS, TONING_NAMES
+from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
 from . import (appearance_scope, distribution_geometry, geometry, output_geometry,
                output_scope, tone_geometry, warp_geometry)
@@ -304,16 +304,9 @@ def _regional_icon(center, color, scale):
         _circle(point, 2. * scale, color, 1.5 * scale)
 
 
-def _black_disc(center, color, scale):
-    x, y = center
-    ink = _PALETTE["ink"]
-    _fill_polygon(tuple((x + 8 * scale * dx, y + 8 * scale * dy)
-                        for dx, dy in _CIRCLE[:-1:4]), ink)
-    _circle(center, 6 * scale, color, 2 * scale)
-    for dx in (-scale, scale):
-        for base, tip, half, tint in ((8, 15, 5, ink), (9, 14, 3.5, color)):
-            _fill_polygon(((x + base * dx, y - half * scale), (x + tip * dx, y),
-                           (x + base * dx, y + half * scale)), tint)
+def _floor_marker(center, color, scale):
+    _circle(center, 4.5 * scale, _PALETTE["ink"], 7. * scale)
+    _circle(center, 5.5 * scale, color, 2. * scale)
 
 
 def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_control):
@@ -360,22 +353,32 @@ def _draw_tone_curve(rect, model, histogram, selected, scale, peak_j, active_con
             level = peak_j * tick / 36
             identity.append(_curve_point(rect, level, level, peak_j))
     _lines(identity, _PALETTE["reference"], scale, cache=("curve identity", rect))
-    _black_disc(tone_geometry.black_point(rect, model.settings.merged_black_level),
-                _PALETTE["orange" if active_control == "merged_black_level" else "ivory"], scale)
-
     curves = tone_geometry.segments(rect, model.settings)
     strokes = np.stack((curves[:, :-1], curves[:, 1:]), axis=2)
     _lines(strokes.reshape(-1, 2), _PALETTE["orange"], 1.6 * scale)
+    floor = tone_geometry.black_point(rect, model.settings.merged_black_level)
+    if active_control == "toe_lift_ev":
+        _lines(strokes[:2].reshape(-1, 2), _PALETTE["text"], 2.4 * scale)
+    if active_control in {"toe_lift_ev", "merged_black_level"}:
+        _lines(tone_geometry.tangent(rect, floor, tone_geometry.initial_slope(model), 2. * scale),
+               _PALETTE["ivory"], 1.6 * scale)
+    _floor_marker(floor, _PALETTE["orange" if active_control == "merged_black_level" else "ivory"], scale)
     sources, targets = _tone_anchor_levels(model)
     for index, (source_j, target_j) in enumerate(zip(sources, targets, strict=True)):
         hovered = tone_geometry.KNOT_FIELDS[index][0] == active_control
         color = _PALETTE["text" if hovered else ("orange" if index == selected else "ivory")]
         center = _curve_point(rect, source_j, target_j, peak_j)
-        if index < len(TONE_CONTRAST_FIELDS):
+        if index in (1, 2):
             tangent = tone_geometry.tangent(rect, center, model.slopes[index + 1], scale)
             _lines(tangent, _PALETTE["ink"], 4 * scale)
             _lines(tangent, color, (2. if hovered else 1.4) * scale)
-        if index == 2:
+        if index == 0:
+            # A diamond on the arc is a grab cue rather than a movable knot.
+            cx, cy = center
+            for size, tint in ((6., _PALETTE["ink"]), (4., color)):
+                r = size * scale
+                _fill_polygon(((cx-r, cy), (cx, cy+r), (cx+r, cy), (cx, cy-r)), tint)
+        elif index == 2:
             # A square distinguishes the slope-only reference white.
             r = 4 * scale
             x0, y0 = center[0] - r, center[1] - r
@@ -523,6 +526,11 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control)
 
 def _tone_readout(mode, linear, tone, appearance, *, compact=False):
     tr = localization.tr
+    if mode == "toe_lift_ev":
+        value = tone.toe_lift_ev
+        label = tr("gizmo.toe_lift_ev" if compact else "property.toe_lift_ev")
+        limit = min(abs(value - v) for v in tone_geometry.toe_limits(tone)) < 1.e-5
+        return f"↕ {label}  {value:+.2f}" + (" · " + tr("gizmo.limit") if limit else "")
     if mode in tone_geometry.KNOTS:
         fields = tone_geometry.KNOTS[mode]
         labels = []
@@ -541,7 +549,7 @@ def _tone_readout(mode, linear, tone, appearance, *, compact=False):
     if mode == "exposure":
         return f"{tr('property.exposure')}  {linear.exposure:+.2f} EV"
     if mode == "merged_black_level":
-        return f"{tr('property.merged_black_level')}  {tone.merged_black_level:.3f} Jₐ"
+        return f"{tr('property.merged_black_level')}  {tone.merged_black_level:.3f} J"
     return None
 
 
@@ -575,7 +583,7 @@ def _draw_tone_legend(rect, scale):
     span = 8 * scale
     _contrast_caps(((pivot[0] - span, cy), pivot, (pivot[0] + span, cy)), tint, .6 * scale)
     _regional_icon(regional, tint, scale)
-    _black_disc(black, tint, .6 * scale)
+    _floor_marker(black, tint, .6 * scale)
 
 
 def _draw_tone(box, state, key, linear, tone, appearance, selected, active_control):

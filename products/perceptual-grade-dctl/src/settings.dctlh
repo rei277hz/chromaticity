@@ -24,7 +24,7 @@ typedef struct {
     float exposure, sourceX, sourceY;
     float redBalance, blueBalance, redSpread, blueSpread, redHeading, blueHeading;
     float3 sourceEV;
-    float contrastMid, contrastShadow, contrastWhite, lift;
+    float contrastMid, contrastWhite, lift;
     float3 tint[5];
     float contrastSat, saturationEV, shadowSat, highlightSat;
     PGAnchor anchors[6];

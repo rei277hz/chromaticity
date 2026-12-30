@@ -3,42 +3,55 @@
 For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
 Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
 Distribution. A Grade Stack opens directly on Output, its only tab.
-The sidebar and the Gizmo edit the same PG 0.1 controls. Warp Hue and
+The sidebar and the Gizmo edit the same PG 0.1.1 controls. Warp Hue and
 Density run before Tone. Warp Exposure uses the hue after Toning and
 Saturation. Output runs once at the end of the consuming node.
 
 The circular arrow next to Close resets the current page in one undo
 step. Linear owns Exposure, including edits made on the Tone background.
 Warp owns Toning and the Warp controls. Tone owns all Tone landmarks,
-the three contrasts, Black Level and Appearance. Output owns Strength,
+the two contrasts, Black Level and Appearance. Output owns Strength,
 Knee, Density and Clip Negative.
 
 ## Tone Curve
 
-The square plot shows the prepared rational quadratic spline in normalized
-H–K lightness. Each knot stays at its fixed output level. Short tangents
-show how steeply the curve rises through Low Midtones, Midtones and White.
-Drag a knot up to increase its local contrast or down to decrease it.
-A change of +1 stop doubles the slope. On either midtone circle a
-diagonal gesture adjusts the source EV and contrast in one undo step.
+The square plot shows the rational quadratic Tone spline followed by
+Black Level. Both axes cover 0 to 1,000 equivalent nits in normalized
+JMh lightness J/100. Short tangents show the slopes at Midtones and
+White. Drag up to increase contrast or down to decrease it. A change
+of +1 stop doubles the slope. A diagonal gesture on Midtones adjusts
+the source EV and contrast in one undo step.
 
-| Knot | Destination in nits | Horizontal drag | Vertical drag |
+| Handle | Tone destination in nits | Horizontal drag | Vertical drag |
 | --- | ---: | --- | --- |
-| Low Midtones | 203 × 2⁻⁸·⁵ | Input from 0.00125 to 50 nits | Shadow Contrast |
-| Midtones | 50.75 | Input from 0.1 to 202.4 nits | Midtone Contrast |
+| Left endpoint | 0 before lift | Fixed | Black Level |
+| Shadow arc or diamond | 203 × 2⁻¹³·²⁵ at the low knot | Fixed | Toe Lift EV |
+| Midtones | 36.54 | Input from 0.1 to 202.4 nits | Midtone Contrast |
 | White (square) | 203 | Fixed | White Contrast |
 | Highlights | 1,000 | Input from 203.6 to 10,000 nits | Fixed |
 
-Low Midtones and Midtones must remain at least 0.1 apart in raw J.
+The low knot stays at least 0.1 J below the Midtones input.
 The graph ends at the neutral lightness of 1,000 nits. Higher source
 values keep their EV offset and appear at the right edge. The SDR/HDR
 bars split at input lightness 1. The histogram shows alpha-weighted
 lightness from the final Grade result.
 
-Drag the background horizontally to adjust Linear Exposure. The curve
-segments are guides. The black disc between two arrows controls Black
-Level. Drag right to raise it or left to lower it. The disc travels from
-the left edge to a quarter of the way across the plot.
+Drag the background horizontally for Linear Exposure. Drag the ring
+on the left edge vertically to move the black floor. The short tangent
+there includes the slope change from the lift.
+
+Drag the shadow arc vertically to control Toe Lift. Its diamond marks
+45% of the horizontal distance from zero to the Midtones input. The
+underlying low knot moves within 0.00125–50 nits. Positive Toe Lift
+halves the input luminance per EV. The automatic low tangent follows,
+leaving the Midtones anchor, Midtones tangent and black floor fixed.
+
+At press time the Gizmo samples 200 legal Toe positions on each side
+of the starting value, including both limits. For the grabbed input J
+it records the output of Tone followed by Black Level. Each pointer
+move selects the closest sampled output to the requested height. A
+return to the starting height restores the exact original value.
+These samples control the gesture only. The Grade evaluates the spline.
 
 Hovering over a handle replaces the legend with its name and value.
 The handle stays active throughout the drag. Use the sidebar for numeric
@@ -132,8 +145,9 @@ Capture failures and unavailable contexts appear in the scope.
 
 ## Warp saturation scope
 
-The Warp chart places neutral at the center, with positive modCAM16 a upward
-and positive b to the left. It projects raw saturation using the same
+The Warp chart places neutral at the center, with positive JMh opponent
+`a = M cos h` upward and positive `b = M sin h` to the left. It
+projects raw saturation using the same
 spacing as Appearance Distribution. Infinite saturation lies on the rim.
 The six outlined targets lie at 30°, 90°, 150°, 210°, 270° and 330°.
 All six primary handles and six midpoint handles share a circle at reset.
@@ -143,14 +157,14 @@ comes from measured RGB, and intensity shows alpha-weighted pixel density.
 **All** opens with the full trace. Select **S** (Shadows), **LM** (Low
 Midtones), **M** (Midtones), **W** (White) or **H** (Highlights) to see
 one band and edit its Toning center. The bands use the nearest Toning
-anchor in final `|J_A|`, breaking ties toward the higher anchor. Switching
+anchor in final `|J|`, breaking ties toward the higher anchor. Switching
 bands reuses the capture.
 
 A circle edits one of Red, Yellow, Green, Cyan, Blue and Magenta. Drag it
 outward to increase Density or around the center to change Hue. Each hue
 must stay between its immediate neighbors. The edit stops before a sector
-can fold, including across the Magenta–Red seam. Density scales chroma
-while preserving H–K brightness.
+can fold, including across the Magenta–Red seam. Density scales M
+while preserving J.
 
 A diamond edits the transition between two consecutive circles. Drag it
 inward to desaturate the intermediate color while keeping both endpoints.
@@ -173,9 +187,9 @@ of Exposure near neutral. The slider is available in every band and **All**.
 Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.
 
 The cyan center edits the selected Toning a/b pair. Toning uses five fixed
-levels at `203 × 2^−9.5`, `203 × 2^−4.25`, 101.5, 203 and 1,000 nits. After Black
-Level, the Grade interpolates offsets in raw opponent coordinates by
-absolute achromatic lightness. The offset fades smoothly from black to
+levels at −16.5, −5, −1.75 and 0 EV relative to 203 nits, then 1,000 nits.
+After Black Level, the Grade interpolates offsets in the JMh opponent
+plane by absolute lightness. The offset fades smoothly from black to
 Shadows and continues linearly beyond Highlights.
 
 ## Tone Appearance Distribution
@@ -187,15 +201,15 @@ context as the other Gizmo scopes. With **Use Bake** active it samples the
 displayed baked RGB output directly.
 
 The vertical axis is Lightness with normalized J ticks. The 1,000-nit
-neutral is at the top, while \(J_\mathrm{HK}/100=1\) remains at 80% of the
+neutral is at the top, while \(J/100=1\) remains at 80% of the
 height and uses the regular grid style. The horizontal axis displays raw
-modCAM16 saturation \(s=C/|J_A|\), from 0 at neutral to ∞ at the right
+JMh saturation \(s=M/|J|\), from 0 at neutral to ∞ at the right
 edge. For a chromatic sample with zero achromatic lightness the trace
 uses the last bin. Black stays at zero.
 
 For drawing and dragging only, the horizontal position is
-\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.36\).
-The labels 0.18, 0.36 and 0.72 mark the quarter points and center.
+\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.59\).
+The labels 0.295, 0.59 and 1.18 mark the quarter points and center.
 The grading kernels consume raw values directly.
 
 Drag the plot background right to increase **Saturation** or left to
@@ -209,13 +223,13 @@ different distances from the diamond.
 Two circles on the ivory contour control **Shadow Saturation** and
 **Highlight Saturation** independently. Drag the lower circle to edit
 shadows and the upper one to edit highlights. Right increases saturation
-and left decreases it. Both adjustments fade to zero at 52.5% of the
+and left decreases it. Both adjustments fade to zero at 37.5% of the
 chart height. Hovering reveals the corresponding responses for the two
 outer samples and dashed guides for all three samples at zero regional
 adjustment.
 
 The contours multiply raw saturation by the regional stop gain at each
-post-Tone H–K brightness, then apply global contrast and gain. Dragging
+post-Tone lightness, then apply global contrast and gain. Dragging
 undoes the screen projection and both global controls before recovering
 regional stops. The measured trace includes Black Level, Toning, Warp Exposure
 and node-local Output as well. These can move it away from the guides.

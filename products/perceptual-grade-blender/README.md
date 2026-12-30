@@ -8,14 +8,14 @@ or open its [Gizmo](docs/GIZMO_DESIGN.md). The supported scene working spaces
 are Linear Rec.709, Linear Rec.2020 and ACEScg.
 
 Blender and the [Resolve DCTL](../perceptual-grade-dctl/README.md)
-implement [PG 0.1](../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py).
+implement [PG 0.1.1](../../libraries/perceptual-grade-lut-fit/src/pg011_reference.py).
 The product version remains 0.2.0. This is a breaking model change with no
 automatic conversion of earlier settings or animation paths.
-Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
+Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg011_spec.py)
 in the extension. Blender evaluates the Grade with native Shader and Compositor
 nodes. The extension needs no fitter, training images or private LUTs at runtime.
 
-- Use a **Grade** datablock to share the same 61 numeric controls across nodes.
+- Use a **Grade** datablock to share the same 60 numeric controls across nodes.
   Right-click a Grade node and choose **Convert to Node-Owned Grade** for
   [independent settings and animation](#animated-grades).
 - Use **Grade Stack** to compose forward and inverse entries. Each entry
@@ -35,6 +35,9 @@ for workflows and implementation details. For links to source files, open
 The [kernel](docs/kernel/README.md) runs Linear → Warp Hue and Density →
 Tone → Regional Saturation → Black Level → Toning → Saturation → Warp
 Exposure → Output. Warp Exposure uses the final hue of the open Grade.
+Between the Linear and Output stages the Grade works in a signed extension
+of ACES 2 JMh. Lightness J is 100 at reference white. Each color has
+colorfulness M and hue h. The chart preserves nonzero M even at J = 0.
 
 ### Linear
 
@@ -67,11 +70,11 @@ desaturate orange while leaving Red and Yellow unchanged.
 | Control | Range | Effect |
 | --- | --- | --- |
 | Hue | ±180° | Rotate the anchor while keeping the six destinations in circular order. |
-| Density | −95% to +150% | Scale chroma while preserving H–K brightness. |
+| Density | −95% to +150% | Scale M while preserving lightness J. |
 | Midpoint Hue | ±90% | Shift the midpoint by this fraction of half the destination gap. |
 | Midpoint Density | ±1 stop | Adjust the geometric mean of the two neighboring gains. |
 | Exposure | ±2 stops | Interpolate stops between the six fixed hues using the final hue. |
-| Neutral Protection | 0.008–1.5 | Set the raw saturation `C / \|J_A\|` at which half the interpolated Exposure applies. |
+| Neutral Protection | 0.008–1.5 | Set the raw saturation `M / \|J\|` at which half the interpolated Exposure applies. |
 
 Hue follows a monotone rational quadratic spline. Density gain varies
 linearly on each side of a midpoint. **Neutral Protection** defaults to
@@ -80,44 +83,50 @@ low-saturation colors. Neutrals receive zero Warp Exposure.
 
 ### Tone and Black Level
 
-Drag Low Midtones or Midtones horizontally to move its input in EV and
-vertically to change local contrast. White moves vertically and Highlights
-moves horizontally. Each destination stays fixed. A +1 EV edit doubles the
-source nits mapped to that destination.
+Drag the diamond or the curve between black and Midtones vertically to
+adjust **Toe Lift EV**. Drag up to lighten the shadows and down to deepen
+them. The floor and the curve from Midtones upward stay fixed. A +1 EV
+edit halves the input luminance that maps to the Toe destination.
+
+Drag Midtones horizontally to change its input and vertically to change
+contrast. White moves vertically and Highlights moves horizontally. For
+Midtones and Highlights, +1 input EV doubles the source nits.
 
 | Anchor | Destination in nits | Source range in nits | Slope control |
 | --- | ---: | ---: | --- |
-| Low Midtones | 203 × 2⁻⁸·⁵ | 0.00125–50 | Shadow Contrast |
-| Midtones | 50.75 | 0.1–202.4 | Midtone Contrast |
+| Toe | 203 × 2⁻¹³·²⁵ | 0.00125–50 | Automatic |
+| Midtones | 36.54 | 0.1–202.4 | Midtone Contrast |
 | White | 203 | 203 | White Contrast |
 | Highlights | 1,000 | 203.6–10,000 | Fixed by the spline |
 
-The first two inputs must stay at least 0.1 J_A apart. Each contrast
-control spans ±3 stops. +1 doubles the local slope. Drag the background
-for Exposure or the black disc for Black Level. Black Level fades out
-at 55 J_A. Reset on the Tone page leaves Linear Exposure unchanged.
+The first two inputs must stay at least 0.1 J apart. Both contrast
+controls span ±3 stops. +1 doubles the local slope. Drag the background
+horizontally for Exposure or the curve's left endpoint vertically for
+**Black Level**. As Black Level rises from 0 to about 30.77 J its
+influence extends from 36 to 45 J. Both axes show 0 to 1,000 equivalent
+nits, spaced in J. Reset on the Tone page leaves Linear Exposure unchanged.
 
 ### Toning and Appearance
 
 The Warp page includes five a/b Toning targets. Shadows, Low Midtones,
-Midtones and White sit at −9.5, −4.25, −1 and 0 EV relative to 203 nits.
+Midtones and White sit at −16.5, −5, −1.75 and 0 EV relative to 203 nits.
 Highlights sits at 1,000 nits. The color offset fades smoothly to zero at
 black and continues linearly beyond Highlights.
 
-Appearance Distribution shows raw modCAM16 saturation `C / |J_A|` from 0 to ∞.
+Appearance Distribution shows raw JMh saturation `M / |J|` from 0 to ∞.
 Use the two regional handles to adjust Shadow Saturation and Highlight
 Saturation independently by up to two stops either way. At full effect,
-+1 stop doubles raw saturation while preserving hue and H–K brightness.
++1 stop doubles M while preserving hue and lightness J. Shadow Saturation
+also acts on signed colors at J = 0. True black remains black.
 This adjustment precedes Black Level and Toning. The contours show regional
 and global saturation together. The measured trace includes later edits.
 Use either contrast handle to change Saturation Contrast from 0.1 to 4
-around the raw pivot of 0.36. Drag the background to adjust global
+around the raw pivot of 0.59. Drag the background to adjust global
 Saturation by up to three stops in either direction.
 Reset on this page restores Tone, Black Level and Appearance.
 
-The Gizmo compresses the horizontal scale for display only. Existing
-grades with regional saturation or contrast edits can render differently
-because the stop controls and raw contrast pivot replace the old response.
+The Gizmo compresses the horizontal scale for display only. The Grade
+uses the raw saturation pivot directly.
 
 ### Output
 
@@ -261,7 +270,7 @@ compare the prose with the implementation. The audit tooling is build-only.
 
 Add a regular Grade node, then right-click it and choose **Convert to Node-Owned
 Grade** in either the Shader or Compositor editor. This copies the selected
-Grade's 61 controls. An empty Grade node starts with their defaults. The
+Grade's 60 controls. An empty Grade node starts with their defaults. The
 converted node and the original Grade datablock can then be edited independently.
 
 To return to shared settings, right-click the node and choose **Convert to
@@ -577,10 +586,21 @@ extension with:
 buck2 test --remote-only //products/perceptual-grade-blender/tests:compositor_gui
 ```
 
-This test uses a varying image and the live Viewer; final renders alone do not
-exercise Auto's half-precision path. It checks CPU, GPU Full, and GPU Auto,
-including signed/HDR colors and alpha. Auto uses the pixel-normalized error
-`max(abs(actual - expected)) / (1 + max(abs(expected)))` with a 0.01 limit.
+This test uses a varying image and the live Viewer to exercise the GPU
+Compositor's half-precision Auto path. It checks signed and HDR colors
+against CPU Full using the RGB error
+`max(abs(actual - expected)) / (1 + max(abs(expected)))` per pixel.
+Alpha is checked separately. GPU Full has a limit of 0.0001. GPU Auto has
+a limit of 0.02 within half-float range, with a tighter 0.01 check on
+neutral exposure. The test checks out-of-range channels separately because
+Auto can clip at ±65,504. Choose **Full** for critical highlight evaluation.
+
+On the PG 0.1.1 Viewer probes, the largest in-range Auto error was 1.24%
+in Blender 5.3.1 and 1.74% in 5.2.6 LTS. GPU Full peaked at 0.00050%
+or less on both. The steep Highlights test expands a neutral input of
+2,048 to about 4.75 million in CPU Full. Auto clipped this to 65,504
+on both versions. These are measurements of the tested backends and
+settings. They do not bound every GPU or Grade.
 
 Measure continuous Input Midtones EV edits on a three-Grade Stack. The
 report tracks preview and full LUT computation, helper submission, and
@@ -634,7 +654,7 @@ buck2 build --remote-only //products/perceptual-grade-blender:node_templates
 
 For a policy change, follow the [Grade proof workflow](POLICY.md#working-on-a-grade-proof)
 to check one claim and review any changes to the required proof inventory.
-Build the ZIP and run the full policy and PG 0.1 proof checks from the
+Build the ZIP and run the full policy and PG 0.1.1 proof checks from the
 repository root. The tests below cover packaging, installed behavior,
 numerical agreement with LUT-fit and the standard DCTL parity report.
 

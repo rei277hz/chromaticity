@@ -67,7 +67,7 @@ from ...kernel.grade_parameters import (
 from .stack.lut_gpu import PreparedStack as _PreparedStack
 from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
-from ...kernel.pg01_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
+from ...kernel.pg011_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (
     TONE_SHAPE_LIMITS, TONE_DEFAULTS, TONE_FIELDS,
@@ -188,7 +188,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 33
+_KERNEL_SCHEMA = 34
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"
@@ -4433,8 +4433,7 @@ def _begin_gizmo_gesture(window_key, node, fields):
                   ("cr_spread", "cr_heading"), ("yb_spread", "yb_heading")}:
         get_controls = _linear_controls
     elif ((len(fields) == 1 and fields[0] in _GIZMO_TONE_FIELDS)
-          or fields in {("input_low_midtones_ev", "shadow_contrast"),
-                        ("input_midtones_ev", "midtone_contrast")}):
+          or fields == ("input_midtones_ev", "midtone_contrast")):
         get_controls = _tone_controls
     elif fields in _GIZMO_COLOR_FIELDS:
         if not _is_output_node(node):

@@ -250,9 +250,10 @@ class ScopePointer:
         rect = box["curve"]
         x, y, width, height = rect
         if control in curve.KNOTS:
-            index = curve.KNOT_FIELDS.index(curve.KNOTS[control]) + 1
+            index = curve.KNOT_FIELDS.index(curve.KNOTS[control])
             model = geometry.tone_model(tone)
-            return geometry.curve_point(rect, model.source[index], model.target[index], geometry.tone_peak_j(tone))
+            sources, targets = geometry.tone_anchor_levels(model)
+            return geometry.curve_point(rect, sources[index], targets[index], geometry.tone_peak_j(tone))
         if control == "exposure":
             return x + .2 * width, y + .8 * height
         if control == "merged_black_level":

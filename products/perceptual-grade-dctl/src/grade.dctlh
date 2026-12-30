@@ -6,7 +6,7 @@ __DEVICE__ int pg_settings_valid(PGSettings s) {
         !pg_inside(s.sourceEV.y, PG_MIN_MID_EV, PG_MAX_MID_EV) ||
         !pg_inside(s.sourceEV.z, PG_MIN_HIGH_EV, PG_MAX_HIGH_EV) ||
         !pg_tone_inputs_valid(s) || !pg_inside(s.contrastMid, -3.0f, 3.0f) ||
-        !pg_inside(s.contrastShadow, -3.0f, 3.0f) || !pg_inside(s.lift, 0.0f, PG_MAX_BLACK))
+        !pg_inside(s.lift, 0.0f, PG_MAX_BLACK))
         return 0;
     for (int i = 0; i < 5; ++i)
         if (!color_finite3(s.tint[i]) || pg_maximum(s.tint[i]) > 100.0f) return 0;

@@ -21,7 +21,7 @@ def ui(locale="en"):
     return controls(source(locale))
 
 
-def run(values, settings=None, *, x=0, y=10, width=1920, height=1080, enter_only=False):
+def run(values, settings=None, *, x=0, y=10, width=1920, height=1080, enter_only=False, shadow_only=False):
     layout = ui()
     values = np.asarray(values, dtype=np.float32).reshape(-1, 3)
     settings = settings or {}
@@ -44,7 +44,11 @@ def run(values, settings=None, *, x=0, y=10, width=1920, height=1080, enter_only
         channels = " ".join(format(channel, ".9g") for channel in pixel)
         lines.append(f"{channels} {width} {height} {px} {py}")
     command = [str(RESOURCES / "oracle")]
-    if enter_only:
+    if shadow_only:
+        if enter_only or settings.keys() - {"ui_mode", "ui_shadow_saturation", "ui_toe_lift_ev"}:
+            raise ValueError("Shadow probe accepts only Toe Lift and Shadow Saturation")
+        command.append("--shadow")
+    elif enter_only:
         command.append("--enter")
     result = subprocess.run(command,
                             input="\n".join(lines) + "\n", text=True,

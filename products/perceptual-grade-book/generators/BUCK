@@ -37,7 +37,7 @@ export_file(
 
 TOOLS = {
     "figures": [
-        "//libraries/perceptual-grade-lut-fit:pg01_reference",
+        "//libraries/perceptual-grade-lut-fit:pg011_reference",
         "//libraries/perceptual-grade-lut-fit:pg01_linear",
         "//products/perceptual-grade-blender:kernel_code",
     ],
@@ -64,6 +64,7 @@ TOOLS = {
 FIGURES = [
     "linear-basis",
     "tone-curves",
+    "toe-lift",
     "tone-saturation",
     "toning-targets",
     "appearance-chroma",

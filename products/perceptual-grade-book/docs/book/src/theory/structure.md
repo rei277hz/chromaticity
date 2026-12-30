@@ -1,47 +1,74 @@
 # Appearance coordinates and grading
 
-Linear correction precedes modCAM16 cone encoding. Hue and Density, Tone, Regional Saturation, Black Level, Toning, Saturation and Warp Exposure operate in the opened appearance chart. Optional Output compression uses the same coordinates to reduce chroma relative to the destination gamut's capacity. Clip Negative acts on decoded linear RGB. This chapter introduces the coordinates used by those stages.
+PG 0.1.1 grades in a signed version of the ACES 2 JMh input coordinates.
+Lightness \(J\) measures the achromatic response. Colorfulness \(M\) is the
+radius in the opponent plane and hue \(h\) is its direction. In Cartesian
+form the Grade stores \(a=M\cos h\) and \(b=M\sin h\). Throughout this report,
+“chroma” means that radius. Saturation is \(M/|J|\) wherever the ratio exists.
 
-This chapter describes the analytic model in `libraries/perceptual-grade-lut-fit`. Product adapters organize controls and execution around their host boundaries. Their stage placement is documented separately in [Architecture and runtime](../development/architecture.md).
+The model uses the Academy's
+[JMh conversion](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
+with a signed extension for grading. There is no additional lightness
+correction for chroma. The Grade can be used independently of any ACES
+display transform. In particular, the open chart preserves negative
+values and colors with \(J=0\) and nonzero \(M\).
 
-modCAM16 is a revised color appearance model in the CAM16 family. It describes how a color looks under specified viewing conditions, separating lightness, chromatic strength and hue. Perceptual Grade uses its revised relationships and Helmholtz–Kohlrausch compensation, which accounts for chroma’s contribution to perceived lightness.
+## From linear light to cone response
 
-![Published modCAM16 model flow](../assets/illustrations/modcam16-model-flow.png)
+After [Linear](linear.md), convert the pixel to the adapted cone basis.
+In ACEScg the matrix comes from the three sharpened primaries
+\((0.8336,0.1735)\), \((2.3854,-1.4659)\) and \((0.087,-0.125)\).
+Form a matrix with columns \((x,y,1-x-y)\), apply its inverse to the
+AP1-to-XYZ matrix and normalize each row to sum to one. The XYZ D65
+interface includes white adaptation. A neutral with scene value one
+represents 203 nits and maps to \(J=100\).
 
-<p class="figure-caption">Reference illustration: Agahian and Stolitzka, “Modeling Perceived Brightness in HDR Displays” (2025), Figure 2. XYZ and viewing conditions lead to relative lightness/chroma/hue or absolute brightness/colorfulness/hue. The figure describes their model framework, not this tool's node graph. <a href="https://doi.org/10.2352/CIC.2025.33.1.7">Source</a>.</p>
-
-The signed lightness coordinate is \(H\), also written \(J_{\mathrm{HK}}\). It includes the H–K contribution. Tone uses the nonnegative magnitude \(M=\sqrt{J_A^2+66C}\), which equals \(H\) when \(J_A\ge0\). The achromatic component, \(J_A\), enters the saturation calculation.
-
-Chroma \(C\) measures distance from neutral in the grading opponent plane; hue \(h\) gives the angle around it. The corresponding Cartesian coordinates are \(a=C\cos h\) and \(b=C\sin h\). Appearance changes the radius, Warp transforms the plane, and Toning uses signed \(a\) and \(b\) destinations.
-
-In the chroma plane, moving outward at fixed \(h\) increases \(C\); moving around the plane changes \(h\). Moving \(a\) or \(b\) can change both. Toning moves the opponent pair toward a tonal destination while leaving \(J_A\) fixed. The current controls are described in [Warp, Toning and Appearance](color.md).
+The fixed viewing parameters are adapting luminance 100, background 20
+on a reference scale of 100, and dim surround with \(c=0.59\) and
+\(N_c=0.9\). Define
 
 $$
-H=J_{\mathrm{HK}}=\sqrt{J_A^2+66C}\quad (J_A\ge0),\qquad
-C=\sqrt{a^2+b^2},\qquad h=\operatorname{atan2}(b,a).
+k=(1+500)^{-4},\quad F_L=0.2k\,500+0.1(1-k)^2\,500^{1/3},
+\quad \gamma=0.59(1.48+\sqrt{0.2}).
 $$
 
-The identity holds on the nonnegative achromatic branch. Negative achromatic values use a reflected branch. Write \(B=\sqrt{66C}\), distinct from the opponent coordinate \(b\):
+For each signed cone value \(v\), put \(t=(F_L|v|)^{0.42}/27.13\).
+At half response the function continues along its tangent in \(t\).
 
 $$
-H=2B-\sqrt{J_A^2+B^2}=2B-M\quad (J_A<0).
+q(v)=\operatorname{sgn}(v)
+\begin{cases}t/(1+t),&t\le1,\\(1+t)/4,&t>1.\end{cases}
 $$
 
-The branches meet continuously at \(J_A=0\), where \(H=B\). A chromatic point there is still nonblack; only \(M=0\) identifies black. With \(u=H-B\), the exact inverse is \(E=u(|u|+2B)=J_A|J_A|\). PG 0.1 carries signed \(J_A\) in the open chart so it survives even when rounded \(H\) equals \(B\).
+The continuation gives an inverse for arbitrarily large response values.
+Recover \(t=|q|/(1-|q|)\) below or at half response and \(t=4|q|-1\)
+above it. Then \(v=\operatorname{sgn}(q)(27.13t)^{1/0.42}/F_L\).
 
-![Published relationship between modCAM16 lightness, chroma and hue](../assets/illustrations/modcam16-lightness-chroma.png)
+## Separate lightness and color
 
-<p class="figure-caption">Reference illustration: the same paper, Figure 3. The markers compare chroma and H–K-compensated lightness for several hues at two achromatic-lightness levels. This is a published model example, not a measurement of the running SDR/HDR grades. <a href="https://doi.org/10.2352/CIC.2025.33.1.7">Source</a>.</p>
+Let \(r,g,b_c\) be the three responses, \(x=r-g\), \(z=b_c-g\),
+\(A=g+(2x+0.05z)/3.05\) and \(A_w=q(1)\). With \(K=400\cdot43\cdot0.9\),
 
-The grading plane uses actual \(C\) as its radius. Do not substitute textbook CAM16-UCS \(M'\) or other compressed uniform-space coordinates for these \((a,b)\) values. The shared vocabulary does not make the numerical scales interchangeable.
+$$
+J=100\operatorname{sgn}(A)|A/A_w|^\gamma,\qquad
+a=K(x+z/11),\quad b=K(x-2z)/9.
+$$
 
-On the nonnegative branch, normalized lightness is \(j=H/100=M/100\). A reference-white neutral has \(H=100\); HDR lightness can continue above it. Defaults are Reference Nits = 203 and adapting luminance \(L_A=20.3\) nits, with dark-surround constants \(c=0.525\) and \(N_c=0.8\). Encode and decode share the same hue-eccentricity expression, including \(-0.1475\sin h\).
+Normalized lightness is \(j=J/100\). Recover \(M=\sqrt{a^2+b^2}\) and
+\(h=\operatorname{atan2}(b,a)\) for a chromatic point. A neutral has
+zero radius and needs no hue. To decode, recover \(A\) by signed reciprocal
+power, invert the linear response combinations, expand each cone and
+return to the requested working space.
 
-The reference fixes \(Y_b=10\) on Colour's scale where the test white has \(Y_w=100\), with the illuminant discounted. Internally, XYZ and the white \(W\) use \(Y=1\) units; normalized cone inputs are \((A\,XYZ)/(A\,W)\), with \(A\) the CAT16 matrix. The background setting is distinct from the adapting luminance of 20.3 nits.
+## How the stages use the coordinates
 
-PG 0.1 fixes D65 and the 203-nit reference. Tone remaps \(M\)
-and preserves the sign of \(J_A\). Regional Saturation precedes Black Level. Toning uses
-absolute achromatic lightness after Black Level. Global saturation then scales
-chroma before Warp Exposure reads the resulting hue and saturation.
+[Warp](color.md) changes direction and radius at fixed lightness.
+[Tone](tone.md) maps absolute lightness and scales the opponent pair
+with it. Regional Saturation then adjusts radius. Black Level changes only
+lightness. Toning adds a lightness-dependent opponent offset, global
+saturation remaps radius and Warp Exposure scales the entire triple.
 
-The [Tone model](tone.md) describes the exact spline and its chroma response. [Warp, Toning and Appearance](color.md) covers the surrounding color operations. The [Output chapter](hk-guard.md) explains RGB gamut compression, and [Evaluation and interpolation](evaluation.md) follows analytic and sampled execution.
+[Output](hk-guard.md) can compress the result into a destination gamut.
+[Evaluation and interpolation](evaluation.md) describes how these operations
+run in the hosts and [Architecture and runtime](../development/architecture.md)
+identifies the reference and product implementations.

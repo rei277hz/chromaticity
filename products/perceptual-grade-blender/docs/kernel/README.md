@@ -1,41 +1,48 @@
-# PG 0.1 native Grade
+# PG 0.1.1 native Grade
 
-The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py)
-defines the PG 0.1 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
+The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg011_reference.py)
+defines the PG 0.1.1 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg011_spec.py)
 with the extension. [Grade settings](../../src/kernel/settings.py) remain
-authoritative for each edit. Convert a full slider record with `from_pg01`
-and export a snapshot with `Settings.pg01_controls(output)`.
+authoritative for each edit. Convert a full slider record with `from_pg011`
+and export a snapshot with `Settings.pg011_controls(output)`.
 
 ## Open processing order
 
-1. Apply the Linear matrix and enter the signed modCAM16 chart `(J_A, a, b)`.
+1. Apply the Linear matrix and enter signed JMh as `(J, M cos h, M sin h)`.
    The Linear basis uses D65 and the red and blue rays of Rec.709 color
    bars, all normalized to unit XYZ luminance Y. These CR and YB references
    stay fixed across working spaces. Spread and Heading scale and rotate
    the two linear Cb/Cr offsets at fixed Y. Balance then scales each
    resulting XYZ reference by `2^(−balance)`. The Gizmo uses the 75% bar
    amplitude only to place its encoded signal targets.
-2. Apply Warp Hue and Density on the input hue sectors. Density restores
-   H–K brightness after changing chroma.
-3. Map H–K brightness with a rational quadratic spline. Shadow and
-   Midtone Contrast scale the first two shape-preserving tangents. White
-   Contrast scales the geometric mean of adjacent secants at white.
-4. Multiply raw saturation by `2^(regional stops × fade)` at fixed hue and
-   H–K brightness. The inverse negates the stops at the same brightness.
-   Lift black with the signed curve up to 55 J_A.
-5. Select Toning offsets by post-lift `|J_A|`. Convert the five a/b targets to
-   raw opponents. Smoothstep from zero to Shadows, interpolate linearly
-   through Low Midtones, Midtones, White and Highlights, then continue the
-   final line. Add the offset in raw opponent coordinates and restore the
-   eccentricity correction. The inverse subtracts the same offset.
-6. Apply Saturation Contrast about the raw pivot `C / |J_A| = 0.36`, then
+2. Apply Warp Hue and Density on the input hue sectors at fixed J.
+   Both linear halves of the density interpolation use a single
+   midpoint, avoiding inconsistent half-sector rounding.
+3. Map `|J|` with a monotone rational quadratic spline. Scale J and M
+   by the ratio of mapped to input lightness. At J = 0 use the initial
+   slope, with its reciprocal for the inverse. Toe Lift shifts the
+   first positive input in negative EV and sets its tangent automatically.
+   The Midtones tangent depends on the neutral Toe proportion, so a
+   Toe edit leaves it fixed. Midtone and White Contrast multiply the
+   respective tangents in stops.
+4. Multiply M by `2^(regional stops × fade)` at fixed hue and J,
+   including the full shadow gain at J = 0. The inverse negates the stops.
+   Black Level then maps signed J with a moving fade endpoint
+   `E = 36 + 9 × lift / max_lift`, where `max_lift = 45 × (1 − √0.1)`.
+5. Select Toning offsets by post-lift `|J|`. Smoothstep from zero to
+   Shadows, interpolate linearly through Low Midtones, Midtones, White
+   and Highlights, then continue the final line. Add the interpolated
+   offset to the native M opponents. The inverse subtracts it.
+6. Apply Saturation Contrast about the raw pivot `M / |J| = 0.59`, then
    multiply chroma by the global Saturation gain. Only Gizmo drawing
    and pointer handling convert saturation to a screen position.
 7. Apply Warp Exposure on the final hue and decode back to working RGB.
 
-The chart opens cone response magnitudes above 200. For an opened magnitude
-`r > 200`, the decoder recovers cone power as `27.13 × (0.01 r − 1)`.
-This avoids subtracting a nearly saturated response from 400.
+The chart uses the ACES 2 JMh cone basis. For
+`t = (FL × |cone|)^0.42 / 27.13`, response magnitude is `t/(1+t)`
+through t = 1 and `(1+t)/4` above it. The decoder therefore recovers
+t as `4r−1` for response magnitudes r above 0.5. Both directions
+restore the original sign. Reference white at 203 nits maps to J = 100.
 
 Stack entries exchange open color in either direction. An inverse entry
 undoes the operations in reverse order. The consuming node applies
@@ -52,11 +59,12 @@ rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Manifest schema 21, marker v25, kernel schema 33
-and parameter schema 28 identify the current graphs. Private Output inputs
+topology and owned resources. Preparation schema 10, manifest schema 22,
+marker v26, kernel schema 34 and parameter schema 29 identify the current
+model and graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups. Stack composition
-schema 22, inverse schema 17 and Bake fingerprint schema 14 invalidate
-LUTs and images prepared with the previous Linear axes.
+schema 23, inverse schema 18 and Bake fingerprint schema 15 invalidate
+LUTs and images prepared under the previous model.
 
 ## Verification
 
@@ -81,7 +89,12 @@ proves that relative chroma decreases or stays fixed as Strength increases,
 full Strength bounds it by the sampled capacity, and clipping is idempotent.
 Clipping loses information, so Output is excluded from this inverse claim.
 
-The proof concerns the equations. Numerical tests separately check the
+The [Warp and Tone](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
+proofs include positive centered gains and Tone's limiting gain at J = 0.
+[Regional saturation](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Regional.lean)
+retains the shadow gain on that plane. The proofs concern real arithmetic.
+Stored FP32 colors near a zero cone response can still have substantial
+inverse error, especially for extreme signed colors. Numerical tests check the
 finite-precision implementations, control preparation and sampling. The
 analytic inverse uses no numerical root search. The Stack still approximates
 the composed mapping by tetrahedral interpolation.

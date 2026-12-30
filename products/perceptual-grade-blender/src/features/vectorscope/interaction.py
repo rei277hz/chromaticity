@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ...kernel.pg01_spec import LIMITS
+from ...kernel.pg011_spec import LIMITS
 from ...kernel.settings import AppearanceSettings, D65, OUTPUT_LIMITS, OutputSettings
 from ...kernel.tone_ui import TONE_DEFAULTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings
@@ -87,6 +87,7 @@ class _Drag:
     chart_origin: tuple | None = None
     warp_origin: object | None = None
     output_space: str | None = None
+    toe: tone_geometry.ToeDrag | None = None
 
 
 def _tone_hit(box, tone, appearance, selected, point):
@@ -101,7 +102,7 @@ def _tone_hit(box, tone, appearance, selected, point):
 
 
 def _vertical_control(stage, mode):
-    return (mode.startswith("balance_") or mode == "white_contrast"
+    return (mode.startswith("balance_") or mode in {"white_contrast", "toe_lift_ev", "merged_black_level"}
             or (mode == "exposure" and stage == "LINEAR"))
 
 
@@ -468,6 +469,8 @@ class Interaction:
                      self.editors[key].stage,
                      fields, values, white, chart_origin=chart_origin,
                      output_space=output_space,
+                     toe=(tone_geometry.toe_drag(self.callbacks.tone_settings(node), rect, point)
+                          if mode == "toe_lift_ev" else None),
                      warp_origin=self.callbacks.warp_origin(node) if self._warp_shape(mode, fields) else None,
                      panel_position=self.editors[key].position if mode == "header" or resizing else None,
                      panel_size=self.editors[key].sizes.get(self.editors[key].stage) if resizing else None)
@@ -540,6 +543,8 @@ class Interaction:
 
     def _drag_values(self, drag, node, mouse):
         dx, dy = mouse[0] - drag.origin[0], mouse[1] - drag.origin[1]
+        if drag.toe is not None:
+            return (drag.toe.value(dy, drag.rect[3]),)
         if drag.output_space is not None:
             return (output_geometry.drag_value(drag.rect, drag.mode, drag.values[0], dx),)
         if drag.white is not None:
@@ -653,6 +658,8 @@ class Interaction:
             if not self._edit_drag(drag, node, values, rebase=rebase):
                 return
             drag.values = self._control_values(drag.mode, node, drag.fields)
+            if drag.toe is not None:
+                drag.toe = tone_geometry.toe_drag(self.callbacks.tone_settings(node), drag.rect, source=drag.toe.source)
             if drag.chart_origin is not None:
                 index = int(drag.fields[0].rsplit("_", 1)[1])
                 drag.chart_origin = self._chart_origin(node, drag.mode, index)

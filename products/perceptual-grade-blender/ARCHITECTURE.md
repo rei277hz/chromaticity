@@ -2,12 +2,20 @@
 
 ## Runtime Ownership
 
-The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py)
-defines PG 0.1. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
-as `kernel/pg01_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
+The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/pg011_reference.py)
+defines PG 0.1.1. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/pg011_spec.py)
+as `kernel/pg011_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
 from a snapshot of authored Grade settings. The node owns Output and applies
 it after the open Grade or Stack. The extension can run independently of
 the fitter and its training data.
+
+The native Shader and Compositor templates, NumPy kernel and Stack
+shader use the same signed JMh coordinates. [Grade parameters](docs/kernel/COLOR_TABLES.md)
+encode the automatic Toe tangent and moving Black Level endpoint. The
+scene image supplies the JMh gamut capacity and matrix coefficients for
+[Output](docs/kernel/OUTPUT.md). Model-dependent receipts invalidate old
+graphs, Stack LUTs and bakes. The [kernel guide](docs/kernel/README.md)
+lists the schema versions and numerical verification boundaries.
 
 | Area | Owner | Responsibility |
 |---|---|---|

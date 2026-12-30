@@ -1,11 +1,11 @@
-"""PG 0.1 Output is per consuming node, separate from the open Grade."""
+"""PG 0.1.1 Output is per consuming node, separate from the open Grade."""
 import unittest
 
 import numpy as np
 
 from color_tools.kernel import Settings, OutputSettings, prepare, output_rgb, inspect_output_rgb
 from color_tools.kernel.output import GAMUTS, _capacity, _compress_chart, capacity_pixels
-from color_tools.kernel.pg01_capacity import TABLE
+from color_tools.kernel.pg011_capacity import TABLE
 
 
 class OutputTests(unittest.TestCase):

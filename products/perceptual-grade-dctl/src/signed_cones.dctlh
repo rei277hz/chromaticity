@@ -8,10 +8,8 @@ __DEVICE__ float pg_cone_dot(float3 row, float3 xyz) {
     return _fmaf(row.z, xyz.z, sum) + err;
 }
 
-__DEVICE__ float3 pg_signed_cones(float3 xyz, float3 white) {
-    // CAT16 has six decimal places. A common scale makes all nine
-    // coefficients exact in float32 and cancels during normalization.
-    ColorMat m = PG_SCALED_CAT16;
+__DEVICE__ float3 pg_signed_cones(ColorMat m, float3 xyz) {
+    // Restore the part of each JMh coefficient lost when storing the FP32 matrix.
     return make_float3(pg_cone_dot(m.a, xyz), pg_cone_dot(m.b, xyz), pg_cone_dot(m.c, xyz))
-           / color_mv(m, white);
+           + color_mv(PG_CONE_RESIDUAL, xyz);
 }

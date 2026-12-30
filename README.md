@@ -22,11 +22,11 @@ extensions bundle private dependencies and have independent lifecycles.
 | [Perceptual Grade LUT Editor](products/perceptual-grade-lut-editor/README.md) | Fit and edit the editor’s Open Forward grade in the browser |
 | [HDR Color Picker for Blender](products/hdr-color-picker-blender/README.md) | HDR color authoring for Grease Pencil |
 | [HDR Color Picker for the web](products/hdr-color-picker-web/README.md) | Browser picker and image processing with WebGPU/Wasm |
-| [Perceptual Grade DCTL](products/perceptual-grade-dctl/README.md) | Single-node PG 0.1 grading with cone gamut compression for DaVinci Resolve |
+| [Perceptual Grade DCTL](products/perceptual-grade-dctl/README.md) | Single-node PG 0.1.1 grading with cone gamut compression for DaVinci Resolve |
 | [Perceptual Grade handbook](products/perceptual-grade-book/README.md) | Maintained English/Chinese handbook for the latest reference model, with identified historical and lagging material; HTML, PDF, and EPUB |
 
 Blender, the Resolve DCTL and [Perceptual Grade LUT Fit](libraries/perceptual-grade-lut-fit/README.md)
-share **PG 0.1**. The LUT Editor retains its existing browser model.
+share **PG 0.1.1**. The LUT Editor retains its existing browser model.
 The Blender product owns its state-machine policies,
 proofs and installed tests.
 
@@ -41,7 +41,7 @@ behavior and installed acceptance remain with the products.
 | [Blender runtime](libraries/blender-runtime/README.md) | App lifecycles, execution helpers, native ownership, and registration |
 | [Color core](libraries/color-core/README.md) | Shared Python color mathematics, ACES 2, and Grade modCAM16 |
 | [Color DCTL](libraries/color-dctl/README.md) | Reusable DCTL matrix, chromaticity, and transfer helpers |
-| [Perceptual Grade LUT Fit](libraries/perceptual-grade-lut-fit/README.md) | PG 0.1 fitter, photographic weights and historical studies |
+| [Perceptual Grade LUT Fit](libraries/perceptual-grade-lut-fit/README.md) | PG 0.1.1 fitter, photographic weights and historical studies |
 | [Perceptual Grade kernel](products/perceptual-grade-blender/docs/kernel/README.md) | Native Blender graphs and parameter preparation |
 | [Grading image study](libraries/grading-image-study/README.md) | Study image changes across a series of grading control values |
 | [HDR Color Picker core](libraries/hdr-color-picker-core/README.md) | Picker coordinates, controls, and authoring rules |

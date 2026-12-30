@@ -1,9 +1,9 @@
-"""Check the PG 0.1 model and the three public Output sliders."""
+"""Check the PG 0.1.1 model and the three public Output sliders."""
 from collections import Counter
 import re
 import unittest
 
-from color_tools.perceptual_grade_lut_fit import pg01_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg011_spec as spec
 from tests.support import oracle
 from tests.support.dctl import LOCALES, body, entry, filename
 
@@ -33,6 +33,11 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertIn("Rec.709 75%", source)
             self.assertIn("Rec.709 Cb/Cr", source)
             self.assertNotIn("pg_decode_saturation", source)
+            self.assertNotIn("ui_shadow_contrast", source)
+            self.assertNotIn("ui_input_low_midtones_ev", source)
+            self.assertIn("ui_toe_lift_ev", source)
+            self.assertNotIn("J_A", source)
+            self.assertNotIn("PG_HK", source)
             self.assertIn("PG_SATURATION_PIVOT", source)
             output = source.split("float3 pg_output_chart(", 1)[1].split("float3 pg_output_clip(", 1)[0]
             self.assertEqual(output.count("pg_gamut_capacity("), 2)
@@ -56,8 +61,9 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             source = oracle.source(locale)
             for nits in (*spec.DESTINATIONS.values(), *spec.TONING_NITS):
                 self.assertIn(f"{nits:.6g} " + ("nits" if locale == "en" else "尼特"), source)
-            self.assertIn(f"{spec.BLACK_ENDPOINT:.6g} J_A", source)
-            self.assertIn(f"C/|J_A| = {spec.SATURATION_PIVOT:.4g}", source)
+            self.assertIn(f"{spec.BLACK_ENDPOINT:.6g} J", source)
+            self.assertIn(f"{spec.BLACK_START:.6g} J", source)
+            self.assertIn(f"M/|J| = {spec.SATURATION_PIVOT:.4g}", source)
             for key in ("ui_shadow_saturation", "ui_highlight_saturation"):
                 slider = next(r for r in rows if r["name"] == key)
                 self.assertEqual((slider["min"], slider["max"]), (-2., 2.))
@@ -66,7 +72,7 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertEqual((rows[-3]["min"], rows[-3]["max"]), (-.6, 1.))
             self.assertEqual(re.findall(r"\bui_\w+", entry(oracle.source(locale))), names)
             self.assertEqual(Counter(r["type"] for r in rows), {
-                "DCTLUI_COMBO_BOX": 1, "DCTLUI_SLIDER_FLOAT": 64,
+                "DCTLUI_COMBO_BOX": 1, "DCTLUI_SLIDER_FLOAT": 63,
                 "DCTLUI_CHECK_BOX": 2,
             })
             self.assertEqual(rows[0]["options"][0], ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE",

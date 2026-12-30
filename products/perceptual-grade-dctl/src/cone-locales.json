@@ -47,19 +47,15 @@
     ],
     "input_midtones_ev": [
       "Input Midtones EV",
-      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Midtones at least 0.1 J_A above Low Midtones and below reference white."
+      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Midtones at least 0.1 J above the toe input and below reference white."
     ],
     "input_highlights_ev": [
       "Input Highlights EV",
       "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Reference white stays fixed at 203 nits."
     ],
-    "shadow_contrast": [
-      "Shadow Contrast",
-      "Adjust the tone curve slope at Low Midtones in stops. +1 doubles the slope and −1 halves it."
-    ],
     "merged_black_level": [
       "Black Level",
-      "Raise black in J_A units. The lift fades to zero at {value:.6g} J_A, independently of the Midtones anchor."
+      "Raise the black floor in J units. As you raise it, the point where the lift fades to zero moves from {start:.6g} J to {value:.6g} J."
     ],
     "toning": {
       "shadows": "Shadows",
@@ -69,10 +65,10 @@
       "highlights": "Highlights"
     },
     "toning_label": "{level} {axis}",
-    "toning_tip": "Shift the {axis} opponent coordinate at {nits} nits while preserving J_A. Toning fades smoothly near black and extends linearly beyond its Highlights anchor.",
+    "toning_tip": "Shift the {axis} opponent coordinate at {nits} nits while preserving J. Toning fades smoothly near black and extends linearly beyond its Highlights anchor.",
     "saturation_contrast": [
       "Saturation Contrast",
-      "The pivot is raw saturation C/|J_A| = {value:.4g}. Values above 1 lower saturation below the pivot and raise it above the pivot."
+      "The pivot is raw saturation M/|J| = {value:.4g}. Values above 1 lower saturation below the pivot and raise it above the pivot."
     ],
     "saturation_stops": [
       "Saturation",
@@ -92,7 +88,7 @@
     ],
     "radial_density": [
       "{color} Density",
-      "Change chroma gain in percent at the input hue while preserving H–K brightness."
+      "Change colorfulness M in percent at the input hue while preserving lightness J."
     ],
     "exposure_stops": [
       "{color} Exposure",
@@ -108,11 +104,11 @@
     ],
     "warp_neutral_protection": [
       "Neutral Protection",
-      "Set the raw saturation C/|J_A| where half the interpolated Warp Exposure applies. Higher values protect more colors near gray."
+      "Set the raw saturation M/|J| where half the interpolated Warp Exposure applies. Higher values protect more colors near gray."
     ],
-    "input_low_midtones_ev": [
-      "Input Low Midtones EV",
-      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Low Midtones at least 0.1 J_A below Midtones."
+    "toe_lift_ev": [
+      "Toe Lift EV",
+      "Raise the darkest tones without moving black or Midtones. +1 EV halves the input luminance mapped to {nits} nits. Keep the toe input at least 0.1 J below Midtones."
     ],
     "midtone_contrast": [
       "Midtone Contrast",
@@ -124,11 +120,11 @@
     ],
     "shadow_saturation": [
       "Shadow Saturation · stops",
-      "Adjust raw saturation C/|J_A| by up to ±2 stops in the shadows at fixed hue and H–K brightness. The effect fades toward the midtones."
+      "Adjust raw saturation M/|J| by up to ±2 stops in the shadows at fixed hue and lightness J. The effect fades toward the midtones."
     ],
     "highlight_saturation": [
       "Highlight Saturation · stops",
-      "Adjust raw saturation C/|J_A| by up to ±2 stops in the highlights at fixed hue and H–K brightness. The effect fades toward the midtones."
+      "Adjust raw saturation M/|J| by up to ±2 stops in the highlights at fixed hue and lightness J. The effect fades toward the midtones."
     ],
     "compression_knee": [
       "Compression Knee",
@@ -144,7 +140,7 @@
     ],
     "tone_curve_overlay": [
       "Tone Curve Overlay",
-      "Draw the Tone curve from 0 to 1000 equivalent nits on both axes, spaced in J_A. Turn off before rendering a clean image."
+      "Draw Tone and Black Level from 0 to 1000 equivalent nits on both axes, spaced in J. Turn off before rendering a clean image."
     ],
     "compression_strength": [
       "Compression Strength",
@@ -199,19 +195,15 @@
     ],
     "input_midtones_ev": [
       "中间调输入 EV",
-      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。中间调输入须比低中间调输入高至少 0.1 J_A，且低于参考白。"
+      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。中间调输入须比趾部输入高至少 0.1 J，且低于参考白。"
     ],
     "input_highlights_ev": [
       "高光输入 EV",
       "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。参考白固定为 203 尼特。"
     ],
-    "shadow_contrast": [
-      "阴影对比度",
-      "以档为单位调整低中间调锚点处的影调曲线斜率。+1 使斜率翻倍，−1 使斜率减半。"
-    ],
     "merged_black_level": [
       "黑电平",
-      "以 J_A 为单位抬升黑位。抬升效果在 {value:.6g} J_A 处消退至零，与中间调锚点无关。"
+      "以 J 为单位抬升黑位。随着黑位升高，抬升效果消退至零的位置从 {start:.6g} J 移到 {value:.6g} J。"
     ],
     "toning": {
       "shadows": "阴影",
@@ -221,10 +213,10 @@
       "highlights": "高光"
     },
     "toning_label": "{level} {axis}",
-    "toning_tip": "在 {nits} 尼特处偏移对立色坐标 {axis}，保持 J_A 不变。偏移在黑位附近平滑消退，超过调色的高光锚点后线性延伸。",
+    "toning_tip": "在 {nits} 尼特处偏移对立色坐标 {axis}，保持 J 不变。偏移在黑位附近平滑消退，超过调色的高光锚点后线性延伸。",
     "saturation_contrast": [
       "饱和度对比度",
-      "枢轴设在原始饱和度 C/|J_A| = {value:.4g}。值大于 1 时，降低枢轴以下的饱和度，提高枢轴以上的饱和度。"
+      "枢轴设在原始饱和度 M/|J| = {value:.4g}。值大于 1 时，降低枢轴以下的饱和度，提高枢轴以上的饱和度。"
     ],
     "saturation_stops": [
       "饱和度",
@@ -244,7 +236,7 @@
     ],
     "radial_density": [
       "{color} 密度",
-      "按百分比调整输入色相处的彩度增益，同时保持 H–K 亮度。"
+      "按百分比调整输入色相处的彩度 M，同时保持明度 J。"
     ],
     "exposure_stops": [
       "{color} 曝光",
@@ -260,11 +252,11 @@
     ],
     "warp_neutral_protection": [
       "中性色保护",
-      "当原始饱和度 C/|J_A| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
+      "当原始饱和度 M/|J| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
     ],
-    "input_low_midtones_ev": [
-      "低中间调输入 EV",
-      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。低中间调输入须比中间调输入低至少 0.1 J_A。"
+    "toe_lift_ev": [
+      "趾部提亮 EV",
+      "提亮最暗的影调，保持黑位和中间调锚点不变。+1 EV 使映射到 {nits} 尼特的输入亮度减半。趾部输入须比中间调输入低至少 0.1 J。"
     ],
     "midtone_contrast": [
       "中间调对比度",
@@ -276,11 +268,11 @@
     ],
     "shadow_saturation": [
       "阴影饱和度 · 档",
-      "在 ±2 档范围内调整阴影的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "在 ±2 档范围内调整阴影的原始饱和度 M/|J|，保持色相和 明度 J不变。效果向中间调逐渐减弱。"
     ],
     "highlight_saturation": [
       "高光饱和度 · 档",
-      "在 ±2 档范围内调整高光的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "在 ±2 档范围内调整高光的原始饱和度 M/|J|，保持色相和 明度 J不变。效果向中间调逐渐减弱。"
     ],
     "compression_knee": [
       "压缩膝点",
@@ -296,7 +288,7 @@
     ],
     "tone_curve_overlay": [
       "叠加影调曲线",
-      "在画面上绘制影调曲线。两轴的范围均为 0 至 1000 等效尼特，并按 J_A 等距排列。渲染无叠加线的画面前请关闭此选项。"
+      "在画面上绘制包含黑电平的影调曲线。两轴的范围均为 0 至 1000 等效尼特，并按 J 等距排列。渲染无叠加线的画面前请关闭此选项。"
     ],
     "compression_strength": [
       "压缩强度",

@@ -20,25 +20,25 @@ class PackageTests(unittest.TestCase):
         """Bound node and scalar costs including the forward cone lookup."""
         report = files("tests.perceptual_grade_blender") / "grade-work.json"
         data = json.loads(report.read_text())
-        # Keep the open graph below its earlier budget and bound the two
-        # capacity evaluations separately from open grading.
+        # The Grade reuses post-Exposure JMh for Output and reads regional
+        # gain from one bank slot per pixel. Keep both savings in the budget.
         for tree, nodes, ops, cpu, gpu, output_nodes in (
-                ("CompositorNodeTree", 779, 758, 1641, 1211, 358),
-                ("ShaderNodeTree", 834, 768, 1653, 1227, 355)):
+                ("CompositorNodeTree", 354, 401, 818, 628, 253),
+                ("ShaderNodeTree", 385, 441, 866, 692, 250)):
             with self.subTest(tree=tree):
                 work = data["grade_work"][tree]
                 self.assertEqual(work["nodes"], sum(map(len, data["grade_node_attribution"][tree].values())))
-                self.assertLess(work["nodes"], 1000)
+                self.assertLessEqual(work["nodes"], nodes + output_nodes)
                 output_count = len(data["grade_node_attribution"][tree]["output"])
-                self.assertLess(work["nodes"] - output_count, nodes)
+                self.assertLessEqual(work["nodes"] - output_count, nodes)
                 self.assertLessEqual(output_count, output_nodes)
                 output = work["per_pixel_by_stage"]["output"]
                 self.assertLessEqual(output["counts"]["lookup"], 6)
                 pixel = work["per_pixel"]
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
-                for key, limit, extra in (("scalar_ops", ops, 456), ("cpu", cpu, 887), ("gpu", gpu, 687)):
+                for key, limit, extra in (("scalar_ops", ops, 315), ("cpu", cpu, 537), ("gpu", gpu, 441)):
                     self.assertGreater(pixel[key], 0)
-                    self.assertLess(pixel[key] - output[key], limit)
+                    self.assertLessEqual(pixel[key] - output[key], limit)
                     self.assertLessEqual(output[key], extra)
 
 
@@ -129,8 +129,8 @@ class PackageTests(unittest.TestCase):
                 "features/grade/policy/conversion.py",
                 "features/grade/policy/node.py",
                 "kernel/__init__.py",
-                "kernel/pg01_spec.py",
-                "kernel/pg01_capacity.py",
+                "kernel/pg011_spec.py",
+                "kernel/pg011_capacity.py",
                 "kernel/prepare.py",
                 "kernel/lut.py",
                 "kernel/grade_bindings.py",

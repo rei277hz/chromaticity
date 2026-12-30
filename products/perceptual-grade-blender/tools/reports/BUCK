@@ -235,7 +235,7 @@ python_library(
     name = "reference_grade",
     srcs = ["reference_grade.py"],
     base_module = "tools.perceptual_grade.reports",
-    deps = ["//libraries/perceptual-grade-lut-fit:pg01_reference"],
+    deps = ["//libraries/perceptual-grade-lut-fit:pg011_reference"],
 )
 
 python_library(

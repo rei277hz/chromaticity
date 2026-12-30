@@ -95,11 +95,13 @@ __DEVICE__ float3 pg_warp(float3 q, PGSettings s, PGWarp wheel, int inverse) {
     float left = 1.0f + .01f*s.anchors[i].density;
     float right = 1.0f + .01f*s.anchors[(i+1)%6].density;
     float mid = _sqrtf(left*right) * _exp2f(s.anchors[i].midpointDensity);
-    float gain = t < .5f ? left + 2.0f*t*(mid-left) : mid + (2.0f*t-1.0f)*(right-mid);
+    // A single centered coordinate keeps both half-segments on the same midpoint.
+    float x = 2.0f*t-1.0f;
+    float gain = mid + _fmaxf(-x, 0.0f)*(left-mid) + _fmaxf(x, 0.0f)*(right-mid);
     if (inverse) gain = 1.0f/gain;
     result.y *= gain;
     result.z *= gain;
-    return pg_ray(result, pg_brightness(q));
+    return result;
 }
 
 __DEVICE__ float3 pg_expose(float3 q, PGSettings s) {

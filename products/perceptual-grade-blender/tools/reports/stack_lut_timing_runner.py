@@ -534,7 +534,7 @@ def main():
         exposure = -0.75 + 1.5 * fraction + 0.2 * current_sample_index
         grade = node.pg_stack_entries[node.pg_active_index].grade
         if config.get("stage", "tone") == "tone":
-            grade.pg_tone.input_midtones_ev = math.log2((22. + 28. * fraction + current_sample_index) / 50.75)
+            grade.pg_tone.input_midtones_ev = math.log2((22. + 28. * fraction + current_sample_index) / 36.54)
         else:
             grade.pg_linear.exposure = exposure
         sample["updates"] += 1

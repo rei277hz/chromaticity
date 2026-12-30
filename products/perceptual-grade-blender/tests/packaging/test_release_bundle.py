@@ -94,10 +94,10 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_blender_and_dctl_metadata_share_the_registry_version(self):
         with (self.release / BLENDER_ZIP).open("rb") as bundle, zipfile.ZipFile(bundle) as archive:
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode("utf-8"))
-            self.assertIn(b'MODEL = "PG 0.1"', archive.read("kernel/pg01_spec.py"))
+            self.assertIn(b'MODEL = "PG 0.1.1"', archive.read("kernel/pg011_spec.py"))
         self.assertEqual(manifest["version"], PRODUCT_VERSION)
 
         generated = self.resources / "dctl"
         for filename in DCTL_FILES.values():
             first_line = (generated / filename).read_text(encoding="utf-8").splitlines()[0]
-            self.assertTrue(first_line.startswith(f"// Perceptual Grade {PRODUCT_VERSION} | PG 0.1 |"), first_line)
+            self.assertTrue(first_line.startswith(f"// Perceptual Grade {PRODUCT_VERSION} | PG 0.1.1 |"), first_line)

@@ -4,7 +4,7 @@ The benchmark measures the installed Shader Grade in Blender's rendered Eevee
 viewport on the pinned Linux Xvfb/Mesa llvmpipe fixture. Exposure and Input Midtones EV
 exercise the Linear and Tone update paths. llvmpipe executes GPU work on the CPU.
 
-## previous model drag sample
+## Historical drag sample before PG 0.1.1
 
 One three-second drag per control on the Blender 5.3.1 llvmpipe worker
 produced these acceptance-to-capture times. Both final palettes matched

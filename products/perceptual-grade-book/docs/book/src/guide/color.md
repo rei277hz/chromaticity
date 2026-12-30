@@ -3,7 +3,8 @@
 ## Move a hue or its midpoint
 
 Before [Tone](tone.md), **Warp** rotates hues and changes their density while
-preserving H–K brightness. The six anchors are Red, Yellow, Green, Cyan,
+preserving JMh lightness J. Density scales colorfulness M. The six
+anchors are Red, Yellow, Green, Cyan,
 Blue and Magenta. Keep them distinct and in circular order. To desaturate
 orange while keeping red and yellow fixed, reduce **Red–Yellow Midpoint Density**.
 **Midpoint Hue** moves the intermediate color toward either neighbor.
@@ -21,14 +22,15 @@ center. Check both grays and saturated colors. The tint fades to zero
 at black and continues the final slope above Highlights.
 
 The Toning anchors use 203 nits as their reference. Shadows and Low Midtones
-sit at −9.5 and −4.25 stops. Midtones, White and Highlights sit at 101.5,
-203 and 1,000 nits. Moving a Tone input leaves these levels fixed.
+sit at −16.5 and −5 stops. Midtones sits at −1.75 stops. White and
+Highlights sit at 203 and 1,000 nits. These positions stay fixed when
+you adjust Toe Lift or move an input on the Tone curve.
 
 ## Set global and regional saturation
 
 Use **Saturation** to change overall color intensity. At +1 it doubles
 chroma. **Saturation Contrast** separates stronger colors from weaker ones
-around a fixed raw saturation of \(C/|J_A| = 0.36\).
+around a fixed raw saturation of \(M/|J| = 0.59\).
 
 In Blender, Appearance Distribution shows raw saturation from 0 to ∞.
 Drag the background horizontally to change Saturation. Pull either cap
@@ -39,11 +41,12 @@ Global Saturation moves all three.
 The lower circle on the ivory contour adjusts **Shadow Saturation**. The
 upper circle adjusts **Highlight Saturation**. Drag right for more color or
 left for less. Both controls range from −2 to +2 stops. Where the effect
-is strongest, +1 doubles raw saturation before global contrast while
-preserving H–K brightness. Drag the lower circle left to quiet colorful
+is strongest, +1 doubles M before global contrast while preserving
+lightness J. The shadow adjustment also applies to signed colors with
+nonzero M at J = 0. Drag the lower circle left to quiet colorful
 noise in dark areas without taking color out of a sunlit sky.
 
-The contour shows the regional response at each brightness after Tone,
+The contour shows the regional response at each lightness after Tone,
 including both global saturation controls. The density trace shows the
 actual result, which also includes Black Level, Toning, Warp Exposure and
 Output. Hover over either circle to compare additional saturation samples.
@@ -51,7 +54,7 @@ Output. Hover over either circle to compare additional saturation samples.
 ## Refine exposure by final hue
 
 The six Warp **Exposure** values apply just before Output. **Neutral
-Protection** sets the raw saturation, `C / |J_A|`, at which half the
+Protection** sets the raw saturation, `M / |J|`, at which half the
 interpolated stops apply. Its default is 0.25. Raise it to protect more
 low-saturation colors. Exact neutrals stay unchanged.
 

@@ -71,17 +71,19 @@ class WarpRnaTests(unittest.TestCase):
 
     def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
         expected = {
-            "input_low_midtones_ev": (.00125, 50., 203. * 2.**-8.5),
-            "input_midtones_ev": (.1, 202.4, 50.75),
+            "toe_lift_ev": (.00125, 50., 203. * 2.**-13.25),
+            "input_midtones_ev": (.1, 202.4, 36.54),
             "input_highlights_ev": (203.6, 10000., 1000.),
         }
         for field, (lo, hi, dest) in expected.items():
             bounds = (math.log2(lo / dest), math.log2(hi / dest))
+            if field == "toe_lift_ev":
+                bounds = -bounds[1], -bounds[0]
             prop = self.settings.bl_rna.properties[field]
             with self.subTest(field=field):
                 self.assertAlmostEqual(prop.hard_min, bounds[0], places=4)
                 self.assertAlmostEqual(prop.hard_max, bounds[1], places=4)
-                setattr(self.settings, field, bounds[0])
+                setattr(self.settings, field, bounds[1 if field == "toe_lift_ev" else 0])
         for value, nits in zip(self.host._tone_settings(self.settings).input_nits, (.00125, .1, 203.6)):
             self.assertAlmostEqual(value, nits)
 

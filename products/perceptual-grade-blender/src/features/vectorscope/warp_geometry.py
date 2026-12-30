@@ -1,4 +1,4 @@
-"""Handle geometry on the modCAM16 saturation disk."""
+"""Handle geometry on the JMh saturation disk."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from ...kernel.pg01_spec import TONING_J
+from ...kernel.pg011_spec import TONING_J
 from ...kernel.warp6 import ANCHOR_DEGREES, FIELD_RANGES, project, project_pair
 from .appearance_scope import saturation_coordinates, saturation_position, saturation_value
 

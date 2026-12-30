@@ -22,7 +22,7 @@ from color_tools.kernel.grade_parameters import (
     GRADE_FLAGS_SLOT,
     LAST_PARAMETER_SLOT,
     OUTPUT_MATRIX_ROW_SLOTS,
-    WARP_APPEARANCE_SLOT,
+    REGIONAL_SLOT, REGIONAL_CELLS,
     PARAMETER_BUNDLE_SIGNATURE,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_IMAGE,
@@ -31,7 +31,7 @@ from color_tools.kernel.grade_parameters import (
     PARAMETER_SHAPE,
     PARAMETER_ROLES,
     PreparedParameters,
-    WARP_ANCHOR_SLOTS, WARP_DENSITY_SLOTS, WARP_EXPOSURE_SLOTS, WARP_SEGMENT_SLOTS,
+    WARP_ANCHOR_SLOTS, WARP_EXPOSURE_SLOTS, WARP_SEGMENT_SLOTS,
     bind_parameter_bank,
     parameter_bank_images,
     parameter_bank_pair_images,
@@ -43,14 +43,14 @@ from color_tools.kernel.grade_parameters import (
 )
 from color_tools.kernel.settings import SPACES
 from color_tools.kernel.warp6 import rational, sectors
-from color_tools.kernel.prepare import raw_opponents
-from color_tools.kernel.pg01_spec import SATURATION_PIVOT
+from color_tools.kernel.pg011_spec import REGIONAL_PEAK, SATURATION_PIVOT, black_endpoint
+from color_tools.kernel.prepare import regional_gain, regional_position
 
 
 def _settings():
     return Settings(
         linear=LinearSettings(exposure=.35),
-        tone=ToneSettings(input_ev=(1., -1., .4), merged_black_level=2., shadow_contrast=.4),
+        tone=ToneSettings(input_ev=(1., -1., .4), merged_black_level=2., midtone_contrast=.4),
         warp=Warp6Settings(
             exposure_stops=(.1, -.2, .3, -.4, .5, -.5),
             neutral_protection=.625,
@@ -114,15 +114,13 @@ class GradeParameterTests(unittest.TestCase):
         appearance = self.settings.appearance
         np.testing.assert_allclose(pixels[APPEARANCE_SCALARS_SLOT],
                                    (appearance.saturation_contrast, 2.**appearance.saturation_stops,
-                                    SATURATION_PIVOT, 1.))
-        np.testing.assert_allclose(pixels[WARP_APPEARANCE_SLOT],
-                                   (self.settings.warp.neutral_protection, 1.3, -.4, 1.))
-        np.testing.assert_allclose(pixels[TONE_SCALARS_SLOT], (2., .4, 0., 0.))
+                                    SATURATION_PIVOT, self.settings.warp.neutral_protection))
         tone = self.prepared.tone
+        np.testing.assert_allclose(pixels[TONE_SCALARS_SLOT], (2., black_endpoint(2.), tone.slopes[0], 1.))
         np.testing.assert_allclose(pixels[TONE_DOMAIN_SLOT], tone.source[1:] * 100.)
         np.testing.assert_allclose(pixels[TONE_SEGMENT_SLOTS, :3],
                                    np.column_stack((tone.rates, tone.slopes[:-1], tone.slopes[1:])))
-        np.testing.assert_allclose(pixels[TONING_TARGET_SLOTS, :2], raw_opponents(self.settings.toning.targets))
+        np.testing.assert_allclose(pixels[TONING_TARGET_SLOTS, :2], self.settings.toning.targets)
         np.testing.assert_allclose(pixels[list(WARP_ANCHOR_SLOTS)], sectors(self.settings.warp).reshape(-1, 4))
         np.testing.assert_array_equal(pixels[GRADE_FLAGS_SLOT], (1., 1., 0., 1.))
         np.testing.assert_array_equal(pixels[LAST_PARAMETER_SLOT + 1], (0., 0., 0., 1.))
@@ -144,17 +142,39 @@ class GradeParameterTests(unittest.TestCase):
                 f = rational(t, gap*width / 30., tangent[half], tangent[half+1])
                 expected = offset + gap*(half*split + width*f) - 30.*(half + t)
                 np.testing.assert_allclose(actual, np.deg2rad(expected), atol=1e-7)
-                base, delta = pixels[WARP_DENSITY_SLOTS[k], :2]
+                a, center, b = pixels[WARP_ANCHOR_SLOTS[3 * i + 2], :3]
+                x = t + half - 1.
+                gain = center + np.maximum(-x, 0.) * (a - center) + np.maximum(x, 0.) * (b - center)
                 expected = (1.-t)*density[half] + t*density[half+1]
-                np.testing.assert_allclose(base + t*delta, expected, atol=1e-7)
+                np.testing.assert_allclose(gain, expected, atol=1e-7)
 
     def test_each_regional_control_enables_appearance_independently(self):
-        for field, channel in (("shadow_saturation", 1), ("highlight_saturation", 2)):
+        for field in ("shadow_saturation", "highlight_saturation"):
             for amount in (-2., 0., 2.):
                 prepared = prepare(Settings(appearance=AppearanceSettings(**{field: amount})))
                 pixels = prepare_parameters(prepared).pixels[0]
-                self.assertEqual(pixels[WARP_APPEARANCE_SLOT, channel], np.float32(amount))
+                cells = pixels[REGIONAL_SLOT:LAST_PARAMETER_SLOT + 1]
+                self.assertEqual(cells[0, 0], 2.**prepared.appearance.shadow_saturation)
+                self.assertAlmostEqual(cells[-1].sum(), 2.**prepared.appearance.highlight_saturation, places=5)
                 self.assertEqual(prepared.identity_grade, amount == 0.)
+
+    def test_regional_table_at_extreme_slider_settings(self):
+        h = np.linspace(0., 1.1 * REGIONAL_PEAK, 32769, dtype=np.float32)
+        x = np.minimum(h * np.float32(REGIONAL_CELLS / REGIONAL_PEAK), np.float32(REGIONAL_CELLS))
+        i = np.minimum(x.astype(np.int32), REGIONAL_CELLS - 1)
+        t = (x - i).astype(np.float32)
+        maximum = 0.
+        for shadow in (-2., 2.):
+            for highlight in (-2., 2.):
+                appearance = AppearanceSettings(shadow_saturation=shadow, highlight_saturation=highlight)
+                pixels = prepare_parameters(prepare(Settings(appearance=appearance))).pixels[0]
+                a, b, c, d = pixels[REGIONAL_SLOT + i].T
+                gain = a + t * (b + t * (c + t * d))
+                expected = regional_gain(regional_position(h.astype(np.float64)), appearance)
+                maximum = max(maximum, np.max(np.abs(gain / expected - 1.)),
+                              np.max(np.abs((1. / gain) * expected - 1.)))
+        print(f"Maximum relative regional gain error across {4 * len(h)} probes in both directions = {maximum:.6g}")
+        self.assertLess(maximum, 5.e-6)
 
     def test_decode_matrix_is_packed_for_each_working_space(self):
         for index, space in enumerate(SPACES):
@@ -172,7 +192,7 @@ class GradeParameterTests(unittest.TestCase):
     def test_reject_invalid_packed_appearance(self):
         for slot, channel, value in (
             (APPEARANCE_SCALARS_SLOT, 3, -1.), (APPEARANCE_SCALARS_SLOT, 1, 0.),
-            (WARP_APPEARANCE_SLOT, 1, 2.01), (WARP_APPEARANCE_SLOT, 2, -2.01),
+            (REGIONAL_SLOT, 0, 0.), (LAST_PARAMETER_SLOT, 2, 10.),
         ):
             with self.subTest(slot=slot, channel=channel, value=value):
                 values = self.parameters.pixels.copy()
@@ -180,17 +200,18 @@ class GradeParameterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Appearance"):
                     PreparedParameters(values)
         values = self.parameters.pixels.copy()
-        values[0, WARP_APPEARANCE_SLOT, 0] = 1.51
+        values[0, APPEARANCE_SCALARS_SLOT, 3] = 1.51
         with self.assertRaisesRegex(ValueError, "Appearance"):
             PreparedParameters(values)
 
     def test_reject_invalid_warp_and_grade_flags(self):
         for slot, channel, value in (
             (WARP_ANCHOR_SLOTS[0], 1, 0.), (WARP_ANCHOR_SLOTS[2], 0, -1.),
-            (WARP_DENSITY_SLOTS[0], 0, 0.), (WARP_EXPOSURE_SLOTS[3], 3, 0.),
+            (WARP_ANCHOR_SLOTS[2], 1, 0.), (WARP_EXPOSURE_SLOTS[3], 3, 0.),
+            (TONE_SCALARS_SLOT, 1, 0.), (TONE_SCALARS_SLOT, 2, 0.),
             (WARP_SEGMENT_SLOTS[9], 3, -2.), (WARP_SEGMENT_SLOTS[11], 1, 0.),
             (TONE_SEGMENT_SLOTS[0], 1, 0.), (TONE_DOMAIN_SLOT, 0, 0.),
-            (WARP_APPEARANCE_SLOT, 0, -.1), (WARP_APPEARANCE_SLOT, 3, 0.), (GRADE_FLAGS_SLOT, 0, .5),
+            (APPEARANCE_SCALARS_SLOT, 3, -.1), (GRADE_FLAGS_SLOT, 0, .5),
         ):
             with self.subTest(slot=slot, channel=channel, value=value):
                 values = self.parameters.pixels.copy()

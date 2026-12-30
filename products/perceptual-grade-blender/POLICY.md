@@ -393,7 +393,7 @@ buck2 test //products/perceptual-grade-blender/tests:policy_helper //products/pe
 ```
 
 On pushes and pull requests, [CI](../../tools/ci/README.md#product-builds-proofs-and-tests)
-checks this product's policies, PG 0.1 equations and extension package.
+checks this product's policies, PG 0.1.1 equations and extension package.
 The selected tests include numerical comparisons with LUT-fit, GPU checks,
 installed Blender behavior and native UI acceptance. All selected targets
 belong to this product. They can build shared sources and tools as prerequisites.

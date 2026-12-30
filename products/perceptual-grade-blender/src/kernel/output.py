@@ -1,10 +1,10 @@
-"""PG 0.1 forward-only Output in the consuming node's scene gamut."""
+"""PG 0.1.1 forward-only Output in the consuming node's scene gamut."""
 from functools import lru_cache
 
 import numpy as np
 
-from . import pg01_spec as spec
-from .pg01_capacity import TABLE
+from . import pg011_spec as spec
+from .pg011_capacity import TABLE
 from .settings import OutputSettings, Settings
 
 
@@ -39,8 +39,8 @@ def capacity_pixels(space):
 
 
 def _capacity(table, hue, height):
-    r = (spec.AW / 3.05) * (.01 * height)**(1. / spec.GAMMA)
-    d = r / (r + 200.) - .5
+    r = spec.WHITE_RESPONSE * (.01 * height)**(1. / spec.GAMMA)
+    d = r / (r + .5) - .5
     a = abs(d)
     y = 16. + np.sign(d) * np.minimum(96.*a, np.minimum(4. + 32.*a, 8. + 16.*a))
     j = np.minimum(y.astype(np.int32), 31)

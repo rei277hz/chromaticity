@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 id = "perceptual_grade"
 # The build inserts the shared version from products/versions.toml.
 name = "Perceptual Grade"
-tagline = "Perceptual color grading in modCAM16-UCS"
+tagline = "Perceptual color grading in signed JMh"
 maintainer = "Rei277Hz <361081089@qq.com>"
 type = "add-on"
 tags = ["Node", "Compositing"]

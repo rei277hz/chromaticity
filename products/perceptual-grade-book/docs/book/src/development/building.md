@@ -11,8 +11,8 @@ builds and validation with remote execution from the monorepo root.
 | `//products/perceptual-grade-blender:extension` | Packaged Blender extension. |
 | `//products/perceptual-grade-blender:node_templates` | Generated native node templates and runtime indexes. |
 | `//products/perceptual-grade-dctl:dctl` | One standalone Resolve DCTL per language, English and Simplified Chinese. |
-| `//libraries/perceptual-grade-lut-fit:pg01_fixtures[json]` | Public PG 0.1 reference samples. |
-| `//libraries/perceptual-grade-lut-fit:pg01_capacity[table]` | Calibrated chroma capacity table for Output. |
+| `//libraries/perceptual-grade-lut-fit:pg011_fixtures[json]` | Public PG 0.1.1 reference samples. |
+| `//libraries/perceptual-grade-lut-fit:pg011_capacity[table]` | Calibrated chroma capacity table for Output. |
 | `//products/perceptual-grade-blender:pg01_proof` | Lean checks of the grading model. |
 | `//products/perceptual-grade-book:site[html]` | Deployable manual and Technical Report site. |
 | `//products/perceptual-grade-book:archive[zip]` | Deterministic site archive and checksum report. |
@@ -34,7 +34,7 @@ resources declared by its Buck graph.
 
 ## Source ownership
 
-Blender and Resolve use the same PG 0.1 model in `libraries/perceptual-grade-lut-fit`.
+Blender and Resolve use the same PG 0.1.1 model in `libraries/perceptual-grade-lut-fit`.
 Blender runtime features live in
 `products/perceptual-grade-blender/src/features/`, with host-neutral
 primitives in `src/runtime/` and numerical preparation in `src/kernel/`.

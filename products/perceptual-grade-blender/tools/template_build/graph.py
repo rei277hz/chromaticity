@@ -4,17 +4,19 @@ Blender evaluates every pixel. Python prepares constants and coefficient images
 only. Importing this module does not import bpy or register any Blender state.
 """
 from dataclasses import dataclass
-from functools import cached_property
 import math
 from numbers import Real
 
+from ..kernel import pg011_spec as spec
+
 
 FLOAT_MAX = 3.4028234663852886e38
+# Keep the normalized ACES responses scaled by 400 in native graphs.
+# This avoids tiny coefficient values in half-precision compositing.
 RESPONSE_LIMIT = 400.0
 TREE_TYPES = ("ShaderNodeTree", "CompositorNodeTree")
-INVERSE_OPPONENT = ((460/1403, 451/1403, 288/1403),
-                    (460/1403, -891/1403, -261/1403),
-                    (460/1403, -220/1403, -6300/1403))
+_WHITE = RESPONSE_LIMIT * spec.WHITE_RESPONSE
+_OPPONENT_GAIN = spec.OPPONENT_GAIN / RESPONSE_LIMIT
 
 
 def _socket(value):
@@ -27,44 +29,11 @@ def _key(value):
 
 @dataclass(frozen=True)
 class AppearanceSockets:
-    """Signed open chart with lazy H-K and energy diagnostics."""
-    graph: object
-    J_A: object
+    """Signed J and the Cartesian components and magnitude of native M."""
+    j: object
     a: object
     b: object
     chroma: object
-
-    @cached_property
-    def magnitude(self):
-        g = self.graph
-        if getattr(g, '_color_energy_scale', 1.) != 1.:
-            return g.hypot(self.J_A, g.mul(math.sqrt(66.), g.sqrt(self.chroma)))
-        return g.sqrt(g.madd(self.J_A, self.J_A, g.mul(66, self.chroma)))
-
-    @cached_property
-    def H(self):
-        g = self.graph
-        if getattr(g, '_color_energy_scale', 1.) == 1.:
-            base = g.sqrt(g.mul(66, self.chroma))
-        else:
-            base = g.mul(math.sqrt(66.), g.sqrt(self.chroma))
-        return g.select(g.lt(self.J_A, 0), g.sub(g.mul(2, base), self.magnitude), self.magnitude)
-
-    @cached_property
-    def energy(self):
-        scale = getattr(self.graph, "_color_energy_scale", 1.0)
-        if scale == 1.0:
-            return self.graph.mul(self.J_A, self.graph.abs(self.J_A))
-        normalized = self.graph.div(self.J_A, math.sqrt(scale))
-        return self.graph.mul(normalized, self.graph.abs(normalized))
-
-    @cached_property
-    def q(self):
-        return self.graph.vector((self.H, self.a, self.b))
-
-    @property
-    def ja(self):
-        return self.J_A
 
 
 @dataclass(frozen=True)
@@ -298,21 +267,6 @@ class Graph:
             self.cache[cache_key] = node.outputs[1]
         return self.cache[cache_key]
 
-    def vselect_components(self, condition, yes, no):
-        """Select independent vector lanes with one native Mix node."""
-        def key(v): return _key(v) if _socket(v) else tuple(map(float, v))
-        cache_key = ('vector_select_components', key(condition), key(yes), key(no))
-        if cache_key not in self.cache:
-            node = self.node('ShaderNodeMix', 'Select vector components')
-            node.data_type = 'VECTOR'
-            node.factor_mode = 'NON_UNIFORM'
-            node.clamp_factor = True
-            self.connect(condition, node.inputs[1])
-            self.connect(no, node.inputs[4])
-            self.connect(yes, node.inputs[5])
-            self.cache[cache_key] = node.outputs[1]
-        return self.cache[cache_key]
-
     def vector(self, values):
         key = ("vector", *map(_key, values))
         if key not in self.cache:
@@ -356,59 +310,32 @@ class Graph:
         neutral = self.vscale(tuple(math.fsum(float(x) for x in row) for row in matrix), green)
         return self.vadd(self.vadd(red_delta, blue_delta), neutral)
 
-    def _direction_radius(self, a, b):
-        scale = self.maximum(self.abs(a), self.abs(b))
-        # Both Blender Math and the Stack emitter define zero / zero as
-        # zero. Scaling first avoids squaring unbounded chart coordinates.
-        an, bn = self.div(a, scale), self.div(b, scale)
-        norm = self.sqrt(self.madd(an, an, self.mul(bn, bn)))
-        c, s = self.div(an, norm), self.div(bn, norm)
-        radius = self.mul(scale, norm)
-        return c, s, radius
-
-    def _eccentricity(self, a, b):
-        c, s, radius = self._direction_radius(a, b)
-        return self._hue_eccentricity(c, s), radius
-
-    def _hue_eccentricity(self, c, s):
-        p = self.madd(self.madd(self.madd(self.madd(.2312, c, -.5388), c, -.2828), c, .3459), c, 1.0547)
-        q = self.madd(self.madd(self.madd(.0768, c, .154), c, -.1), c, -.186)
-        return self.madd(s, q, p)
-
     def _response_state(self, responses):
         red, green, blue = responses
-        ach = self.madd(2., red, self.madd(.05, blue, green))
-        ja = self.mul(100., self.mul(self.sign(ach), self.power(
-            self.div(self.abs(ach), self.prepared.aw), self.prepared.gamma)))
-        a = self.madd(1/11, self.sub(blue, green), self.sub(red, green))
-        b = self.div(self.add(self.sub(red, blue), self.sub(green, blue)), 9.)
-        eccentricity, radius = self._eccentricity(a, b)
-        factor = self.mul(1204 / self.prepared.aw, eccentricity)
-        return AppearanceSockets(self, ja, self.mul(a, factor), self.mul(b, factor),
-                                 self.mul(radius, factor))
+        x, z = self.sub(red, green), self.sub(blue, green)
+        ach = self.madd(1. / 3.05, self.madd(.05, z, self.mul(2., x)), green)
+        j = self.mul(100., self.mul(self.sign(ach), self.power(self.div(self.abs(ach), _WHITE), spec.GAMMA)))
+        a = self.mul(_OPPONENT_GAIN, self.madd(1. / 11., z, x))
+        b = self.mul(_OPPONENT_GAIN / 9., self.madd(-2., z, x))
+        return AppearanceSockets(j, a, b, self.hypot(a, b))
 
     def encode_open_cones(self, cones):
         """Enter the grading chart directly from signed linear cones."""
-        powers = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), self.prepared.fl), (.42,) * 3)
-        denominator = self.vadd(powers, (27.13,) * 3)
-        magnitudes = self.vdiv(self.vscale(powers, 400.), denominator)
-        signs = self.vop('SIGN', cones)
-        # The continuation is linear in the same denominator as the
-        # low branch. Keep three independent tests at the join.
-        high = self.vscale(denominator, 40000./10852.)
-        mask = self.vector(tuple(self.lt(27.13, p) for p in self.split(powers)))
-        responses = self.vmul(signs, self.vselect_components(mask, high, magnitudes))
+        powers = self.vop('POWER', self.vscale(self.vop('ABSOLUTE', cones), spec.FL), (.42,) * 3)
+        # As in _expand_responses, continue each lane at the tangent.
+        low = self.vop('MINIMUM', powers, (27.13,) * 3)
+        high = self.vsub(powers, low)
+        r = self.vdiv(self.vscale(low, 400.), self.vadd(low, (27.13,) * 3))
+        r = self.vop('MULTIPLY_ADD', high, (100./27.13,) * 3, r)
+        responses = self.vmul(self.vop('SIGN', cones), r)
         return self._response_state(self.split(responses))
 
-    def chart_responses(self, ja, a, b, *, opponent_gain=None):
-        factor = opponent_gain
-        if factor is None:
-            eccentricity, _ = self._eccentricity(a, b)
-            factor = self.mul(1204 / self.prepared.aw, eccentricity)
-        ach = self.mul(self.mul(self.prepared.aw, self.sign(ja)),
-                       self.power(self.mul(.01, self.abs(ja)), 1/self.prepared.gamma))
-        components = self.vector((ach, self.div(a, factor), self.div(b, factor)))
-        return tuple(self.dot(components, row) for row in INVERSE_OPPONENT)
+    def chart_responses(self, j, a, b):
+        ach = self.mul(self.mul(_WHITE, self.sign(j)),
+                       self.power(self.mul(.01, self.abs(j)), 1. / spec.GAMMA))
+        components = self.vector((ach, a, b))
+        return tuple(self.dot(components, (1., x * RESPONSE_LIMIT, z * RESPONSE_LIMIT))
+                     for x, z in spec.AB_TO_RESPONSE)
 
     def _packed_image(self, pixels, *, key=None, label='Perceptual Grade coefficients'):
         """Create one caller-owned RGBA32F image per immutable table identity."""
@@ -541,11 +468,11 @@ class Graph:
         p = self.vop('MULTIPLY_ADD', hi, (.2713,)*3, p)
         cones = self.vop('POWER', p, (1/.42,)*3)
         return self.vmul(self.vop('SIGN', self.vector(responses)),
-                         self.vscale(cones, 1. / self.prepared.fl))
+                         self.vscale(cones, 1. / spec.FL))
 
-    def decode_chart(self, ja, a, b, *, cones_only=False, opponent_gain=None):
+    def decode_chart(self, j, a, b, *, cones_only=False):
         """Expand opened responses directly, avoiding a rounded pole at 400."""
-        responses = self.chart_responses(ja, a, b, opponent_gain=opponent_gain)
+        responses = self.chart_responses(j, a, b)
         absolute = tuple(self.abs(r) for r in responses)
         maximum = self.maximum(absolute[0], self.maximum(absolute[1], absolute[2]))
         margin = self.select(self.lt(200., maximum), self.div(40000., maximum),
@@ -598,7 +525,7 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
-    """Build the complete PG 0.1 Grade node group."""
+    """Build the complete PG 0.1.1 Grade node group."""
     from .grade_graph import build_grade_group
 
     return build_grade_group(prepared, tree_type, name=name)

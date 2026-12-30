@@ -1,6 +1,6 @@
 # Technical Report
 
-This report documents Perceptual Grade's PG 0.1 model, host adapters
+This report documents Perceptual Grade's PG 0.1.1 model, host adapters
 and development contracts. The reference in `libraries/perceptual-grade-lut-fit`
 evaluates the same signed scene-linear transform used for fitting. The
 [Resolve DCTL](development/architecture.md#resolve-dctl-product) and

@@ -6,7 +6,7 @@ Exposure and Input Midtones EV widgets, source colors, Tone anchors, native slid
 recipes and latency definitions. The Compositor evaluates a 438 × 841 image.
 The Shader fixture shades a plane in a viewport.
 
-## previous model drag sample
+## Historical drag sample before PG 0.1.1
 
 One three-second drag per control on the Blender 5.3.1 llvmpipe worker
 produced these acceptance-to-capture times. Both final palettes matched

@@ -1,6 +1,6 @@
 # Perceptual Grade for DaVinci Resolve
 
-Use **PG 0.1** in a single Resolve DCTL node. This is the grading model
+Use **PG 0.1.1** in a single Resolve DCTL node. This is the grading model
 in product version **0.2.0**. The node accepts signed scene-linear XYZ D65
 and HDR values, with 203-nit reference white at Y = 1, and returns linear
 XYZ D65. Apply any display transform separately.
@@ -27,14 +27,20 @@ XYZ D65. Apply any display transform separately.
 
 ## Open Grade
 
-The 61 open sliders cover Linear (9), Tone (6), Black Level (1), Toning
+The 60 open sliders cover Linear (9), Tone (5), Black Level (1), Toning
 (10), Appearance (4) and Warp (31). The three Output sliders bring the
-total to 64. Mode, Clip Negative and Tone Curve Overlay use separate
+total to 63. Mode, Clip Negative and Tone Curve Overlay use separate
 controls.
 
 The processing order is Linear → Warp Hue and Density → Tone → regional
 saturation → Black Level → Toning → global saturation → Warp Exposure.
 Open Inverse reverses the order and undoes each operation.
+
+After Linear, the grade works in a signed extension of the ACES 2 JMh
+model. Lightness J is 100 at reference white. Colorfulness M and hue h
+are stored as the pair M cos h, M sin h. The cone response continues
+smoothly past its half-response point so HDR edits have an algebraic
+inverse. The ACES display transform is separate.
 
 ### Linear
 
@@ -59,15 +65,21 @@ become collinear.
 
 ### Tone and Black Level
 
-Tone maps H–K brightness along the signed color ray with a monotone
-rational quadratic spline. Each source slider sets an EV offset from
-its own destination. For example, Input Highlights EV at +1 maps 2,000
-nits to 1,000. The curve extends linearly beyond Highlights.
+Tone maps the magnitude of J along each signed color ray with a
+monotone rational quadratic spline. Its linear tail starts at
+Highlights. At J = 0 the initial slope scales M.
+
+**Toe Lift EV** raises the darkest tones while keeping black, Midtones
+and everything above Midtones fixed. At +1 EV it halves the input
+luminance mapped to the Toe destination. The low tangent follows
+automatically. **Input Midtones EV** and **Input Highlights EV** move
+their inputs in the other direction. For example, Input Highlights EV
+at +1 maps 2,000 nits to 1,000.
 
 | Landmark | Destination | Source range | Slope control |
 |---|---:|---:|---|
-| Low Midtones | 0.5607 nits | 0.00125–50 nits | Shadow Contrast |
-| Midtones | 50.75 nits | 0.1–202.4 nits | Midtone Contrast |
+| Toe | 13.25 stops below White | 0.00125–50 nits | Automatic |
+| Midtones | 36.54 nits (18% grey) | 0.1–202.4 nits | Midtone Contrast |
 | White | 203 nits | Fixed | White Contrast |
 | Highlights | 1,000 nits | 203.6–10,000 nits | Automatic |
 
@@ -76,28 +88,31 @@ without moving the knot. For example, White Contrast at +1 darkens tones
 just below White and brightens tones just above White. At zero, White
 uses the geometric mean of the slopes of its two neighboring intervals.
 
-**Tone Curve Overlay** draws the selected forward or inverse Tone curve.
-Both axes cover 0 to 1,000 equivalent nits in equal J_A steps. Disable
+**Tone Curve Overlay** draws Tone and Black Level in the selected
+direction. Both axes cover 0 to 1,000 equivalent nits in equal J steps. Disable
 the overlay before rendering a clean image.
 
-**Black Level** lifts black by up to 37.60747 J_A. Its influence fades
-to zero at ±55 J_A. The minimum slope is 0.1.
+**Black Level** sets the floor after Tone. As the lift rises from zero
+to its maximum of approximately 30.77 J, the magnitude of J where the
+effect fades to zero increases linearly from 36 to 45. The minimum
+slope of the Black Level stage is 0.1.
 
 ### Toning and Appearance
 
 **Shadow Saturation · stops** and **Highlight Saturation · stops** each
-adjust raw modCAM16 saturation `C / |J_A|` by up to ±2 stops. Where the
-effect is strongest, +1 doubles this ratio and −1 halves it. The number
-of stops fades smoothly to zero toward the midtones. Both controls
-preserve hue and H–K brightness and leave neutrals and zero `J_A`
-unchanged. They act before Black Level, Toning and global saturation.
+adjust colorfulness M by up to ±2 stops while preserving J and hue.
+Where the effect is strongest, +1 doubles M and −1 halves it. The
+adjustment fades smoothly to zero toward the midtones. A signed color
+with J = 0 and nonzero M receives the full shadow adjustment. Neutrals
+remain neutral. These controls act before Black Level, Toning and
+global saturation.
 
-Toning adds an a/b pair at Shadows (−9.5 EV), Low Midtones (−4.25 EV),
-Midtones (−1 EV), White (203 nits) and Highlights (1,000 nits). The EV
+Toning adds an a/b pair at Shadows (−16.5 EV), Low Midtones (−5 EV),
+Midtones (−1.75 EV), White (203 nits) and Highlights (1,000 nits). The EV
 positions are relative to reference white. Toning fades to neutral at
 black and extends the last interval above Highlights.
 
-**Saturation Contrast** uses the fixed raw pivot `C / |J_A| = 0.36`. Raising
+**Saturation Contrast** uses the fixed raw pivot `M / |J| = 0.59`. Raising
 contrast above 1 increases saturation above the pivot and decreases it below.
 **Saturation** then scales chroma in stops.
 
@@ -116,11 +131,12 @@ contrast above 1 increases saturation above the pivot and decreases it below.
   circular order. **Midpoint Hue** shifts the transition between two
   destinations by up to ±90% of their half-gap. A monotone rational
   quadratic spline interpolates hue between the anchors and midpoints.
-- **Density** adjusts chroma gain by −95% to +150% while retaining H–K
-  brightness. **Midpoint Density** trims the geometric mean of neighboring
-  gains by ±1 stop. Gain interpolates linearly between these twelve knots.
+- **Density** adjusts M by −95% to +150% while retaining J.
+  **Midpoint Density** trims the geometric mean of neighboring gains by
+  ±1 stop. The two linear halves in each sector share a single midpoint
+  to avoid rounding errors when switching halves.
 - **Exposure** interpolates ±2 stops on the final hue. **Neutral Protection**
-  sets the raw saturation `C / |J_A|` at which half the interpolated stops
+  sets the raw saturation `M / |J|` at which half the interpolated stops
   apply. The default is 0.25. Neutrals receive zero Warp Exposure.
 
 ## Output
@@ -138,8 +154,8 @@ results before any downstream clipping.
 | Compression Density | 0 | −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 
 **Relative Chroma** is the fraction of the selected gamut's estimated
-chroma capacity at the current hue and `|J_A|`. Output uses the same
-curve for both signs of `J_A` without a peak ceiling.
+chroma capacity at the current hue and `|J|`. Output uses the same
+curve for both signs of `J` without a peak ceiling.
 
 The fixed shoulder leaves chroma below Knee unchanged. Above Knee,
 measure excess chroma in units of the
@@ -154,7 +170,7 @@ relative or absolute chroma before clipping in the current capacity
 table model. The −0.6 limit keeps brightening from offsetting the
 chroma reduction. Float32 rounding can affect very small changes.
 
-Moving Density itself changes the magnitude of `J_A` while preserving its
+Moving Density itself changes the magnitude of `J` while preserving its
 sign, the knee and the compressed relative chroma. Lowering Density can
 therefore increase absolute chroma. The DCTL looks up capacity once at the input
 lightness. When Density moves a compressed color, a second lookup at the
@@ -168,7 +184,7 @@ highlights before enabling clipping.
 
 ### Signed lightness and saturated blues
 
-At negative `J_A`, preserving the sign leaves the result outside the
+At negative `J`, preserving the sign leaves the result outside the
 nonnegative RGB gamut, even at full Strength. Clipping or display
 rendering can turn saturated blue highlights very dark or black.
 Open Forward and Open Inverse ignore Output,
@@ -183,7 +199,8 @@ returns linear Rec.709 RGB `(1, 0, 1)` converted to XYZ D65.
 
 If the whole frame turns magenta, undo the last edit. Keep destination
 hues in circular order with at least 0.0001° between neighbors. Keep
-the Low Midtones input at least 0.1 J_A below Midtones. In Open Inverse,
+the Toe input at least 0.1 J below Midtones. Increase Toe Lift if its
+input is too high. In Open Inverse,
 the two Linear axes must be noncollinear and have nonzero spread factors.
 
 ## Build and verify
@@ -199,7 +216,7 @@ The `:dctl[en]` and `:dctl[zh_HANS]` subtargets each contain one standalone
 file. Buck2 validates and embeds the shared frozen capacity table.
 The installed files require no JAX or private grades. Numerical tests
 and the quality report compare the compiled float32 transform with
-live FP64 JAX evaluations of the fitter’s PG 0.1 model on synthetic colors.
+live FP64 JAX evaluations of the fitter’s PG 0.1.1 model on synthetic colors.
 
 For the FP32 DCTL, the maximum absolute XYZ error per pixel must stay
 within 0.1% of the largest absolute expected channel, with an absolute
@@ -210,8 +227,11 @@ is exactly at the limit.
 The numerical tests probe signed and HDR colors across all three output
 gamuts, including both Density limits. They compare the full transform
 and the isolated Output stage with the matching FP64 model. Where signed
-XYZ nearly cancels a CAT16 cone response, the DCTL recomputes that dot
-product with compensated arithmetic.
+XYZ nearly cancels a JMh cone response, the DCTL recomputes that dot
+product with compensated arithmetic. A stored FP32 color near a zero
+cone response can still lose enough precision to produce a large
+inverse error. The synthetic checks cannot guarantee recovery for
+every signed color.
 
 The report also runs the FP64 model forward and backward in AP1 on the
 same synthetic colors. Its limit is 2 × 10⁻⁸ on `abs(recovered − input) /

@@ -5,7 +5,7 @@
 在 Blender 的扩展偏好设置中选择**从磁盘安装**，然后选取最新已发布的
 [Blender 扩展 ZIP](../downloads/perceptual_grade-v0.1.0-alpha.zip)。
 本手册按当前源代码介绍操作，部分控件可能在该软件包快照之后加入。
-请先备份旧版本制作的项目，再构建当前扩展以使用 PG 0.1。
+请先备份旧版本制作的项目，再构建当前扩展以使用 PG 0.1.1。新模型不会迁移旧版调色设置。
 
 在着色器或合成器编辑器中选择 **添加 → 颜色 → 调色** 或**调色栈**。
 选中节点后，打开编辑器 N 面板中的**感知调色**侧栏，即可访问线性、扭曲、色调、
@@ -17,7 +17,7 @@ Grade 节点或节点自有 Grade，然后在线性面板中打开**调色面板
 ## DaVinci Resolve DCTL
 
 [已发布的 DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip) 是较早的快照。
-要使用单节点 PG 0.1 调色，请按[构建说明](https://rei277hz.github.io/perceptual-grade/technical/en/development/building.html)
+要使用单节点 PG 0.1.1 调色，请按[构建说明](https://rei277hz.github.io/perceptual-grade/technical/en/development/building.html)
 生成当前版本。简体中文选择 `Perceptual-Grade-zh-HANS.dctl`，英文选择
 `Perceptual-Grade.dctl`。旧项目仍需用到的文件请保留。
 

@@ -1,15 +1,15 @@
-"""Compare the PG 0.1 DCTL with the public float64 evaluator."""
+"""Compare the PG 0.1.1 DCTL with the public float64 evaluator."""
 import unittest
 
 import jax
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import ap1_guard, chart, linear, pg01_model, pg01_spec
+from color_tools.perceptual_grade_lut_fit import ap1_guard, pg011_model, pg011_spec
 from tests.support import oracle, reference as ref
 from tests.support.reference import ui
 
 
-COMPRESS = jax.jit(pg01_model.compress, static_argnames=("gamut",))
+COMPRESS = jax.jit(pg011_model.compress, static_argnames=("gamut",))
 PIXELS = np.array([
     [.25, .18, .04], [-.09, -.07, -.04], [-.16, .23, .63], [0., -0., 0.],
     [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.], [2., 1., .05],
@@ -29,12 +29,11 @@ class GradeNumericalTests(unittest.TestCase):
     def test_full_grade_agrees_with_fitter(self):
         # Exercise all open Grade controls followed by the forward AP1 stage in one operation.
         settings = ref.mixed() | ref.OUTPUT | ui(mode=2, compression_density=-.193)
-        controls = pg01_model.controls(ref.DESIGN, ref.parameters(settings), "aces")
-        advertised = controls["grade"] | controls["output"]
-        self.assertEqual(len(controls["grade"]), 61)
-        self.assertEqual(set(controls["output"]), {"compression_strength", "compression_knee", "compression_density"})
+        advertised = ref.slider_values(ref.parameters(settings))
+        self.assertEqual(len(pg011_spec.GRADE_NAMES), 60)
+        self.assertEqual(set(advertised), {"ui_" + key for key in pg011_spec.CONTROL_NAMES})
         for name, value in advertised.items():
-            self.assertAlmostEqual(value, np.float32(settings["ui_" + name]), delta=1.e-7)
+            self.assertAlmostEqual(value, np.float32(settings[name]), delta=1.e-7)
         self.assert_xyz_close(oracle.run(PIXELS, settings), ref.apply(PIXELS, settings), PIXELS)
 
     def test_linear_balance_at_75_percent_bars(self):
@@ -48,6 +47,15 @@ class GradeNumericalTests(unittest.TestCase):
                 np.testing.assert_allclose(actual, expected, rtol=1.e-5, atol=1.e-6)
                 recovered = oracle.run(actual, settings | ui(mode=1))
                 np.testing.assert_allclose(recovered, xyz, rtol=1.e-5, atol=1.e-6)
+
+    def test_warp_density_midpoint_near_cyan_blue(self):
+        hue = np.array([239.999641, 239.99999, 240., 240.00001, 240.0004])
+        xyz = ref.polar(38., 21., hue).astype("f4")
+        settings = ui(warp_radial_density_cyan=-23., warp_radial_density_blue=100.936,
+                      warp_midpoint_density_cyan_blue=.25)
+        actual = oracle.run(xyz, settings)
+        self.assert_xyz_close(actual, ref.apply(xyz, settings), xyz)
+        self.assert_xyz_close(oracle.run(actual, settings | ui(mode=1)), xyz, xyz)
 
     def test_linear_heading_and_spread_in_linear_cb_cr(self):
         def chroma(rgb):
@@ -78,18 +86,20 @@ class GradeNumericalTests(unittest.TestCase):
                 np.testing.assert_allclose(oracle.run(actual, settings | ui(mode=1)), error, rtol=1.e-6)
 
     def test_frozen_landmarks(self):
-        layout = pg01_spec
+        layout = pg011_spec
         np.testing.assert_allclose(list(layout.DESTINATIONS.values()), ref.DESIGN.reset[9:12], rtol=1.e-10)
-        np.testing.assert_allclose(layout.SATURATION, ref.DESIGN.saturation, rtol=1.e-12)
-        self.assertEqual(layout.SATURATION_PIVOT, ref.DESIGN.saturation_pivot)
-        self.assertEqual(layout.REGIONAL_PEAK, ref.DESIGN.regional_peak)
+        self.assertEqual(layout.SATURATION, (.1, .175, .375, .525, 1.))
+        self.assertEqual(layout.SATURATION_PIVOT, .59)
+        self.assertEqual(layout.REGIONAL_PEAK, layout.neutral(1000.))
         # Sample the neutral knots, their signed extensions and chromatic
         # rays around the Toning, Black Level and regional boundaries.
-        anchors = np.r_[layout.TONE_J, layout.TONING_J, layout.BLACK_ENDPOINT, layout.REGIONAL_PEAK]
+        anchors = np.r_[layout.TONE_J, layout.TONING_J, layout.BLACK_START, layout.BLACK_ENDPOINT,
+                        layout.black_endpoint(layout.MAX_BLACK / 2.), layout.REGIONAL_PEAK]
         samples = np.r_[anchors, -anchors, np.linspace(1., layout.REGIONAL_PEAK, 50)]
         xyz = ref.polar(samples[:, None], [0., 8., 42.], [0., 45., 210.]).astype("f4")
         edits = (
             ui(merged_black_level=layout.MAX_BLACK),
+            ui(merged_black_level=layout.MAX_BLACK / 2.),
             ui(shadow_saturation=1.5, highlight_saturation=-1.5, saturation_contrast=1.55),
             ref.mixed(),
         )
@@ -100,17 +110,14 @@ class GradeNumericalTests(unittest.TestCase):
 
     def test_regional_stop_endpoints_and_inverse(self):
         # The two groups lie on the full shadow and highlight plateaus.
-        # Independently restore H-K after scaling C/|J_A| by four or one quarter.
+        # Both controls scale M without changing J.
         j = np.array([2., -2., 350., -350.])
         c = np.array([.125, .125, 15., 15.])
-        h2 = j*j + pg01_spec.HK*c
         pixels = ref.polar(j, c, 32.).astype("f4")
         for direction in (-1., 1.):
             settings = ui(shadow_saturation=2.*direction, highlight_saturation=-2.*direction)
             gain = np.exp2(direction*np.array([2., 2., -2., -2.]))
-            k = pg01_spec.HK*c*gain
-            ray = 2.*h2/(k + np.sqrt(k*k + 4.*j*j*h2))
-            expected = ref.polar(j*ray, c*gain*ray, 32.)
+            expected = ref.polar(j, c*gain, 32.)
             moved = oracle.run(pixels, settings)
             self.assert_xyz_close(moved, expected, pixels)
             self.assert_xyz_close(oracle.run(moved, settings | ui(mode=1)), pixels, moved)
@@ -128,18 +135,18 @@ class GradeNumericalTests(unittest.TestCase):
         ratios = np.array([.15, .55, .65, .8, .9999, 1., 1.0001, 1.5, 3., 20.])
         worst_full = worst_output = 0.
         for mode, gamut in ref.GAMUTS.items():
-            b = pg01_model.capacity(hue, j, gamut)
+            b = pg011_model.capacity(hue, j, gamut)
             xyz = ref.polar(j, ratios*b, hue).astype("f4")
-            points = chart.reference_enter(xyz @ linear.XYZ_D65_TO_AP1.T)
-            # At millions of linear units, cancellation in the signed CAT16
+            points = ref.enter(xyz)
+            # At millions of linear units, cancellation in the signed JMh
             # transform can dominate the shoulder error. Also compare Output
             # in isolation using the exact FP32 chart inputs.
             entered = oracle.run(xyz, enter_only=True)
             for knee, strength, density in (
                 (.65, .6, 0.), (.55, .72, -.35), (.55, .72, .35),
                 (.45, .95, -.213), (.65, .3, .157),
-                (0., 1., pg01_spec.DENSITY_MIN), (.65, .25, pg01_spec.DENSITY_MAX),
-                (pg01_spec.KNEE_MAX, 1., pg01_spec.DENSITY_MIN),
+                (0., 1., pg011_spec.DENSITY_MIN), (.65, .25, pg011_spec.DENSITY_MAX),
+                (pg011_spec.KNEE_MAX, 1., pg011_spec.DENSITY_MIN),
             ):
                 with self.subTest(gamut=gamut, knee=knee, strength=strength, density=density):
                     settings = ui(mode=mode, compression_strength=strength, compression_knee=knee,
@@ -161,16 +168,16 @@ class GradeNumericalTests(unittest.TestCase):
         y = x/(1.+2.*np.sqrt(x)+x)
         target = np.where(ratio > knee, knee + (1.-knee)*y, ratio)
         for mode, gamut in ref.GAMUTS.items():
-            b = pg01_model.capacity(32., 75., gamut)
+            b = pg011_model.capacity(32., 75., gamut)
             pixels = ref.polar(j, ratio*b, 32.).astype("f4")
             below = np.tile(ratio < knee, len(j))
             for strength in (.72, 1.):
                 compressed = (1.-strength)*ratio + strength*target
                 delta = compressed/(compressed+1.) - ratio/(ratio+1.)
-                for density in (pg01_spec.DENSITY_MIN, 0., pg01_spec.DENSITY_MAX):
+                for density in (pg011_spec.DENSITY_MIN, 0., pg011_spec.DENSITY_MAX):
                     with self.subTest(gamut=gamut, strength=strength, density=density):
                         moved = j*np.exp2(4.*density*delta)
-                        limit = pg01_model.capacity(32., abs(moved), gamut)
+                        limit = pg011_model.capacity(32., abs(moved), gamut)
                         expected = ref.polar(moved, compressed*limit, 32.)
                         settings = ui(mode=mode, compression_knee=knee, compression_strength=strength,
                                       compression_density=density)
@@ -185,8 +192,8 @@ class GradeNumericalTests(unittest.TestCase):
 
         j, hue, ratio = np.meshgrid([-75., 75., 500.], [32., 138., 265., 270.], [.9, 1., 1.25, 2.])
         for mode, gamut in ref.GAMUTS.items():
-            pixels = ref.polar(j, ratio*pg01_model.capacity(hue, j, gamut), hue).astype("f4")
-            for density in np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX]):
+            pixels = ref.polar(j, ratio*pg011_model.capacity(hue, j, gamut), hue).astype("f4")
+            for density in np.float32([pg011_spec.DENSITY_MIN, pg011_spec.DENSITY_MAX]):
                 with self.subTest(gamut=gamut, density=density):
                     previous = chroma(pixels)
                     for strength in (.25, .5, .75, 1.):
@@ -202,7 +209,7 @@ class GradeNumericalTests(unittest.TestCase):
         error = np.tile(ref.REC709 @ [1., 0., 1.], (len(PIXELS), 1))
         # Resolve materializes both slider endpoints as float32. Reject the
         # adjacent values beyond those endpoints, even at zero Strength.
-        lower, upper = np.float32([pg01_spec.DENSITY_MIN, pg01_spec.DENSITY_MAX])
+        lower, upper = np.float32([pg011_spec.DENSITY_MIN, pg011_spec.DENSITY_MAX])
         invalid = (ui(compression_strength=np.nan), ui(compression_strength=1.01),
                    ui(compression_knee=1.), ui(compression_knee=-.01),
                    ui(compression_density=np.nextafter(lower, np.float32(-np.inf))),

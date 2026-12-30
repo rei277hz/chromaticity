@@ -7,8 +7,8 @@ domains cannot drift apart when the editor is resized or scaled.
 from functools import lru_cache
 import math
 
-from ...kernel.prepare import prepare_tone
-from ...kernel.pg01_spec import LIMITS
+from ...kernel.prepare import black_level, prepare_tone
+from ...kernel.pg011_spec import LIMITS
 from ...kernel.warp6 import FIELD_RANGES
 from ...kernel.settings import OUTPUT_LIMITS
 from . import output_scope
@@ -71,8 +71,12 @@ def curve_point(rect, source, target, peak_j):
 
 
 def tone_anchor_levels(model):
-    # The graph shows all four landmarks, including fixed White.
-    return model.source[1:], model.target[1:]
+    # The Toe cue sits on the editable arc. The low knot itself can be
+    # indistinguishable from black at the default zoom.
+    source = model.source[1:].copy()
+    source[0] = .45 * source[1]
+    target = black_level(model.remap(100. * source), model.settings.merged_black_level)
+    return source, target / 100.
 
 
 def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):

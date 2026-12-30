@@ -23,9 +23,8 @@ NODE_BUCKETS = (
 def _reference_values():
     return {
         "linear.exposure": (0., .5),
-        "tone.input_low_midtones_ev": (0, .5),
+        "tone.toe_lift_ev": (0, .5),
         "tone.input_midtones_ev": (0, 1),
-        "tone.shadow_contrast": (0., .5),
         "tone.midtone_contrast": (0., -.5),
         "tone.white_contrast": (0., .5),
         "grade.warp_exposure_stops_0": (0., .5),
@@ -155,7 +154,7 @@ def _host_graph(bpy, nodes, tree_type):
 
 @contextmanager
 def _trace_helpers(nodes, preparation, kernel_prepare):
-    """Time the PG 0.1 preparation and its parameter-image publication."""
+    """Time the PG 0.1.1 preparation and its parameter-image publication."""
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}

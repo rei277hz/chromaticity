@@ -1,4 +1,4 @@
-"""Inverse PG 0.1 Grade in the canonical ACEScg cube basis."""
+"""Inverse PG 0.1.1 Grade in the canonical ACEScg cube basis."""
 
 INVERSE_SOURCE = r"""
 vec4 parameter_at(int slot) {

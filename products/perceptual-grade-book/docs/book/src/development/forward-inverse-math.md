@@ -1,6 +1,6 @@
 # Forward and inverse math
 
-Both products use [PG 0.1](architecture.md#resolve-dctl-product).
+Both products use [PG 0.1.1](architecture.md#resolve-dctl-product).
 Linear and chart opening precede Hue and Density. Tone maps brightness,
 regional saturation adjusts shadows and highlights, Black Level lifts
 shadows, Toning offsets opponent coordinates and global saturation adjusts
@@ -18,11 +18,10 @@ Blender applies the same Output mapping in its scene working space, once
 at the end of a Stack. Each Stack entry uses open-range RGB for its
 forward and inverse operations.
 
-At magnitudes up to 200, opening and closing preserve the cone response.
-For a bounded response \(q\) with \(200<|q|<400\), the opened response is
-\(r=\operatorname{sgn}(q)\,40000/(400-|q|)\). Closing a response with
-\(|r|>200\) returns \(\operatorname{sgn}(r)(400-40000/|r|)\), inside the
-physical response pole. Stages use the signed achromatic coordinate directly.
+The [signed chart](../theory/structure.md) extends the cone response at
+half magnitude. The inverse uses a rational map up to that point and a
+linear map above it before reversing the power law. Both branches agree
+at the join. No polar conversion is needed to recover a neutral.
 
 ## Linear inverse
 
@@ -41,33 +40,30 @@ saturation unchanged, so the inverse can recover the same gain. Hue and
 Density are reversed just before Linear. The angular map has six positive
 destination gaps totaling one turn. Invert its monotone rational quadratic
 on the destination half-sector to recover the source hue, divide by the
-interpolated positive density gain and restore H–K brightness. See
+interpolated positive density gain at unchanged lightness. See
 [Warp](../theory/color.md) for the anchor and midpoint rules.
 
 ## Tone and color inverses
 
 After undoing Warp Exposure, divide by the global saturation gain and use
-reciprocal contrast around the same raw saturation pivot of 0.36. The
-corresponding chroma pivot is \(0.36 |J_A|\). Toning preserves achromatic
+reciprocal contrast around the same raw saturation pivot of 0.59. The
+corresponding chroma pivot is \(0.59 |J|\). Toning preserves achromatic
 lightness, so its inverse subtracts the same interpolated cone-opponent offset.
 
 Black Level inverts the rational lift on the positive branch and the
 monotone cubic on the negative branch. The boundary between these branches
 in the output is the lifted black value.
 
-Regional saturation uses the H–K magnitude \(H\) to select the shadow or
-highlight control \(d\) in stops and its fade weight \(w\). It multiplies
-chroma by \(2^{wd}\), then scales both chroma and signed lightness along
-the resulting ray to restore \(H\). The common scale cancels in raw
-saturation \(C/|J_A|\). The inverse sees the same \(H\) and therefore
-the same \(d\) and \(w\). It multiplies chroma by \(2^{-wd}\) and
-restores \(H\) again. Neutrals and colors with zero \(J_A\) pass through
-unchanged. The Gizmo's saturation projection has no role in either direction.
+Regional saturation uses \(|J|\) to choose the fade weight \(w\) and
+control \(d\). It leaves lightness unchanged. The inverse divides the
+opponent pair by \(2^{wd}\), including at zero lightness.
+The Gizmo's saturation projection has no role in either direction.
 
-The Tone inverse chooses a segment by its output bounds, solves its
-rational quadratic for input H–K magnitude and restores the magnitude
-along the recovered ray. Beyond Highlights the segment inverts linearly.
-None of these inverses requires iterative root finding.
+The Tone inverse selects a segment by its output bounds and solves
+its rational quadratic for the original absolute lightness. Apply the
+same positive scale to signed lightness and both opponent coordinates.
+At zero use the reciprocal of the initial slope. Beyond Highlights the
+segment inverts linearly. No stage needs iterative root finding.
 
 ## Forward-only Output
 
@@ -93,15 +89,15 @@ reverses entry order and toggles each direction.
 
 The `//products/perceptual-grade-blender:pg01_proof` target checks real-number properties in Lean. In
 `Chart.lean`, the two chart inverse theorems cover conversion between
-normalized cone triples and the signed chart, including the opened branch
-and eccentricity correction. In `BlackLevel.lean`, `black_physical_strict`
+normalized cone triples and the signed chart, including the opened branch. In `BlackLevel.lean`, `black_physical_strict`
 establishes strict monotonicity across both branches and the unchanged
 exterior for any positive fade endpoint and normalized lift in \([0,1)\).
 `Spline.lean` proves strict monotonicity across joined rational quadratic
 segments. `Regional.lean` proves the raw saturation multiplier lies in
 \([1/4,4]\) for controls from −2 to +2 stops and fade weights in \([0,1]\).
 It proves the identity cases and shows that negating the selected control
-reverses the regional edit, including the H–K rescaling.
+reverses the regional edit. The adaptive Black Level endpoint and its
+normalized lift are covered by the black bounds theorem.
 `Grade.lean` composes the stages and proves that a reachable open
 Grade or mixed-direction Stack target has a unique preimage under the
 stated matrix, spline and physical parameter conditions. The inverse
@@ -112,7 +108,7 @@ when both capacities are positive. At full Strength, final chroma is at
 most the capacity at the adjusted lightness. The lightness multiplier
 stays positive and cannot increase with Density. The proof also
 establishes that clipping is nonnegative and idempotent.
-Separately, `pg01_audit.py` checks the [capacity slope bounds](../theory/hk-guard.md)
+Separately, `pg011_capacity.py` checks the [capacity slope bounds](../theory/hk-guard.md)
 that keep absolute chroma from increasing with Strength at fixed Knee
 and Density across the current three gamut tables.
 The capacity estimate has its own approximation error, so these bounds
@@ -124,9 +120,10 @@ measurements.
 
 Blender composes complete entries in order, passing RGB between entries. Its
 Stack LUT samples that sequence in a fixed ACEScg grid. An inverse entry
-constructs a candidate from the reversed stage operations. Both the CPU
-and GPU bakers check the result through
-the complete open forward Grade. For a target ACEScg triple \(y\), the normalized residual
+constructs a candidate from the reversed stage operations. The CPU baker rounds the
+candidate to the float32 vertex that the LUT stores. The GPU baker
+already computes in float32. Both check that vertex through the
+complete open forward Grade. For a target ACEScg triple \(y\), the normalized residual
 is the maximum absolute channel error divided by
 \(\max(3\times10^{-5},10^{-4}\max_i|y_i|)\). Each bake counts grid
 vertices where any inverse entry exceeds one and records the largest

@@ -85,7 +85,6 @@ class VectorscopeTests(unittest.TestCase):
         cls.warp_scope = importlib.import_module(scope + "warp_scope")
         cls.white_drag = importlib.import_module(scope + "white_drag")
         cls.kernel = importlib.import_module(package_name + ".kernel")
-        cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
         cls.peaks = (1000.,)
 
     def setUp(self):
@@ -826,7 +825,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIs(state.appearance, result.appearance)
         capture.assert_called_once()
 
-        self.observe_appearance(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=1))
+        self.observe_appearance(runtime, node, tone=self.kernel.ToneSettings(midtone_contrast=1))
         executor.futures[-1].set_exception(ValueError("Tone analysis failed"))
         self.assertFalse(runtime.poll())
         state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
@@ -855,7 +854,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(runtime.poll())
         original = executor.complete()
         self.assertFalse(runtime.poll())
-        self.observe(runtime, node, tone=replace(tone, shadow_contrast=1))
+        self.observe(runtime, node, tone=replace(tone, midtone_contrast=1))
         restored = self.observe(runtime, node, tone=tone)
         self.assertEqual(restored.appearance_status, "current")
         self.assertIs(restored.appearance, original.appearance)
@@ -1520,9 +1519,9 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=tree)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        first_tone = self.kernel.ToneSettings(shadow_contrast=0)
-        intermediate_tone = self.kernel.ToneSettings(shadow_contrast=1)
-        latest_tone = self.kernel.ToneSettings(shadow_contrast=2)
+        first_tone = self.kernel.ToneSettings(midtone_contrast=0)
+        intermediate_tone = self.kernel.ToneSettings(midtone_contrast=1)
+        latest_tone = self.kernel.ToneSettings(midtone_contrast=2)
         key = runtime._task_key(1)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
@@ -2006,7 +2005,7 @@ class VectorscopeTests(unittest.TestCase):
             prerequisites[0] = (grade_key, stack_key)
             scheduler.submit(grade_key, "consistency", grade_consistency)
             scheduler.submit(stack_key, "consistency", stack_consistency)
-            changed_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            changed_tone = self.kernel.ToneSettings(midtone_contrast=1)
             upstream_ready.reset_mock()
             self.observe(runtime, node, tone=changed_tone)
             task = scheduler._tasks[runtime._task_key(1)]
@@ -2022,7 +2021,7 @@ class VectorscopeTests(unittest.TestCase):
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
 
-            intermediate_tone = self.kernel.ToneSettings(shadow_contrast=-2)
+            intermediate_tone = self.kernel.ToneSettings(midtone_contrast=-2)
             self.observe(runtime, node, tone=intermediate_tone)
             intermediate_ticket = runtime.demands[1]
             intermediate_result = runtime.payloads[1].evaluate(pixels).value
@@ -2035,8 +2034,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((restored.status, restored.appearance_status), ("current", "current"))
             self.assertIs(restored.appearance, updated[0])
             self.assertFalse(scheduler.has(plot_key))
-            self.observe(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=2))
-            latest_tone = self.kernel.ToneSettings(shadow_contrast=-1)
+            self.observe(runtime, node, tone=self.kernel.ToneSettings(midtone_contrast=2))
+            latest_tone = self.kernel.ToneSettings(midtone_contrast=-1)
             plot_serial = scheduler._tasks[plot_key].serial
             self.observe(runtime, node, tone=latest_tone)
             self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
@@ -2156,8 +2155,8 @@ class VectorscopeTests(unittest.TestCase):
             )
             route = {"owner_kind": "compositor", "capture_signature": "frame",
                      "source_signature": "source"}
-            original_tone = self.kernel.ToneSettings(shadow_contrast=0)
-            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            original_tone = self.kernel.ToneSettings(midtone_contrast=0)
+            edited_tone = self.kernel.ToneSettings(midtone_contrast=1)
             with (patch.object(self.runtime.routes, "describe_vectorscope",
                                return_value=route),
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
@@ -2207,7 +2206,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        tone = self.kernel.ToneSettings(shadow_contrast=0)
+        tone = self.kernel.ToneSettings(midtone_contrast=0)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe_appearance(runtime, node, tone=tone)
@@ -2260,7 +2259,7 @@ class VectorscopeTests(unittest.TestCase):
 
             previous_histogram = runtime._input_analyses[1][1].tone_histogram
             previous_trace = trace
-            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            edited_tone = self.kernel.ToneSettings(midtone_contrast=1)
             runtime.tone_changed(node)
             edited_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
@@ -2948,7 +2947,7 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg011_spec.SATURATION_PIVOT
         samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
         positions = np.linspace(0., 1., 5)
         np.testing.assert_allclose(scope.saturation_position(samples), positions)
@@ -2959,7 +2958,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
         scope = self.appearance_scope
-        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg011_spec.SATURATION_PIVOT
         raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
         expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
         points = scope.saturation_position(raw)
@@ -2976,7 +2975,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
         grade = self.kernel.prepare(settings)
         params, result = pack(grade).pixels, grade.forward_rgb(pixels)
-        raw = self.kernel.pg01_spec.SATURATION_PIVOT
+        raw = self.kernel.pg011_spec.SATURATION_PIVOT
         before = scope.saturation_position(raw)
         with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
             self.assertNotEqual(scope.saturation_position(raw), before)
@@ -3032,7 +3031,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.pg01_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg011_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -3090,7 +3089,7 @@ class VectorscopeTests(unittest.TestCase):
         for peak in self.peaks:
             with self.subTest(peak=peak):
                 tone = defaults
-                # J_A uses a 100-point scale, while plot coordinates are J_A / 100.
+                # J uses a 100-point scale, while plot coordinates are J / 100.
                 ja = 100. * self.tone_scope.peak_j(tone) * .999
                 samples = np.array(
                     [[[ja, 0., 0., .25], [ja, 0., 0., 0.], [np.inf, 0., 0., 1.]],
@@ -3103,7 +3102,7 @@ class VectorscopeTests(unittest.TestCase):
                 np.testing.assert_array_equal(histogram[[0, white_bin]], [1., 1.25])
                 self.assertFalse(histogram.flags.writeable)
 
-    def test_tone_histogram_uses_final_grade_chroma_and_lightness(self):
+    def test_tone_histogram_tracks_j_independently_of_chroma(self):
         pixels = np.array([[[.07, .03, .015, 1.], [.015, .12, .025, .5]]])
         tone = self.kernel.ToneSettings(input_ev=(1., .5, .25))
         settings = self.kernel.Settings(
@@ -3121,8 +3120,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         np.testing.assert_array_equal(final_appearance[..., 3], pixels[..., 3])
-        chroma = np.hypot(final_appearance[..., 1], final_appearance[..., 2])
-        lightness = self.modcam16.signed_hk(final_appearance[..., 0], chroma) / 100.
+        lightness = final_appearance[..., 0] / 100.
         visible = lightness <= self.tone_scope.peak_j(tone)
         expected = np.histogram(
             lightness[visible], bins=128, range=(0., self.tone_scope.peak_j(tone)),
@@ -3133,15 +3131,20 @@ class VectorscopeTests(unittest.TestCase):
         baseline_appearance = self.kernel.prepare(
             self.kernel.Settings(tone=tone),
         ).appearance_rgb(pixels)
+        # Warp density, Toning and both saturation stages preserve J.
+        self.assertFalse(np.allclose(final_appearance[..., 1:3], baseline_appearance[..., 1:3]))
+        np.testing.assert_array_equal(actual, self.tone_scope.histogram(baseline_appearance, tone))
+        exposed = replace(settings, warp=replace(settings.warp, exposure_stops=(1.,) * 6))
+        exposed_appearance = self.kernel.prepare(exposed).appearance_rgb(pixels)
         self.assertFalse(np.array_equal(
-            actual, self.tone_scope.histogram(baseline_appearance, tone),
+            actual, self.tone_scope.histogram(exposed_appearance, tone),
         ))
 
     def test_all_scope_analyses_share_the_final_grade_result(self):
         pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25],
                             [.4, .2, .1, 0.]]], dtype=np.float32)
         settings = self.kernel.Settings(
-            tone=self.kernel.ToneSettings(shadow_contrast=1),
+            tone=self.kernel.ToneSettings(midtone_contrast=1),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -3424,7 +3427,7 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.Settings(
             linear=self.kernel.LinearSettings(exposure=2.),
             warp=self.kernel.Warp6Settings(radial_density=(20., 0., 0., 0., 0., 0.)),
-            tone=self.kernel.ToneSettings(shadow_contrast=2, input_ev=(0., 0., 1.)),
+            tone=self.kernel.ToneSettings(midtone_contrast=2, input_ev=(0., 0., 1.)),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
         )
         linear = self.runtime._analyze_pixels(

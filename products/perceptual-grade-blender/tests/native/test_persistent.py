@@ -32,7 +32,7 @@ from color_tools.kernel.grade_parameters import (
     prepare_parameters,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
-from color_tools.kernel.settings import from_pg01
+from color_tools.kernel.settings import from_pg011
 from color_tools.template_build.persistent import build_persistent
 from tools.perceptual_grade.reports.native import NativeFixture
 
@@ -79,10 +79,10 @@ def read_pixels(image):
 
 class PersistentTests(unittest.TestCase):
     def test_native_pixels_against_lut_fit_with_and_without_output(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "pg01-fixtures.json").read_text())
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg011-fixtures.json").read_text())
         cases = {case["name"]: case for case in report["cases"]}
         source = cases["mixed"]
-        settings, _ = from_pg01(source["controls"])
+        settings, _ = from_pg011(source["controls"])
         grade = prepare(settings)
         # Blender clamps tiny render dimensions. Fill an 8 × 8 tile so
         # each camera ray addresses exactly one source texel.
@@ -99,7 +99,7 @@ class PersistentTests(unittest.TestCase):
                 for name in ("mixed", "output_ap1"):
                     with self.subTest(context=context, case=name):
                         case = cases[name]
-                        current, output = from_pg01(case["controls"])
+                        current, output = from_pg011(case["controls"])
                         self.assertEqual(current, settings)
                         self.assertEqual(case["xyz"], source["xyz"])
                         for field, socket in OUTPUT_INPUTS.items():
@@ -113,6 +113,10 @@ class PersistentTests(unittest.TestCase):
                         limit = np.maximum(report["xyz_absolute_floor"],
                                            report["xyz_relative_limit"] * np.max(np.abs(expected), axis=-1))
                         np.testing.assert_array_less(error, limit)
+                        # Also bound absolute error for the published test tile.
+                        print(f"{context} {name} peak XYZ error {np.max(error):.6g}, "
+                              f"maximum fraction of tolerance {np.max(error / limit):.6g}")
+                        self.assertLess(np.max(error), 1.e-3)
             finally:
                 fixture.close()
 

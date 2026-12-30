@@ -1,7 +1,7 @@
 # Warp, Toning and Appearance
 
-The PG 0.1 reference and both host implementations operate in the open
-chart \((J_A,a,b)\). Warp has two positions in the sequence. Hue and
+The PG 0.1.1 reference and both host implementations operate in the open
+chart \((J,a,b)\). Warp has two positions in the sequence. Hue and
 Density precede [Tone](tone.md). Exposure follows global saturation.
 
 ## Six-anchor Warp
@@ -17,24 +17,24 @@ derivatives. Its inverse solves one quadratic in the destination half-sector.
 Density uses positive anchor gains \(g=1+p/100\) for percentage \(p\).
 A midpoint adjustment of \(m\) stops sets the gain between two primary
 anchors to \(2^m\sqrt{g_0g_1}\). Interpolate gain linearly on each half of
-the source sector. Rotate the opponent pair, scale by this gain, then
-restore the original H–K magnitude along the new ray. The inverse recovers
-the source angle first, so it can use the same density interpolation.
+the source sector. Evaluate both halves as offsets from their common
+midpoint so that roundoff near a half-sector cannot select the opposite
+endpoint. Rotate and scale the opponent pair at fixed \(J\).
+The inverse recovers the source angle first, so it can use the same density
+interpolation.
 See the [Warp certificate](../development/policies.md#warp-projection-certify-each-complete-grade).
 
 ## Toning
 
-Black Level precedes Toning. The five anchors are −9.5, −4.25, −1 and 0 stops
+Black Level precedes Toning. The five anchors are −16.5, −5, −1.75 and 0 stops
 relative to 203 nits, then 1,000 nits. Convert these to neutral lightness.
-Remove the hue-dependent eccentricity gain from each target pair and from
-the pixel's opponent coordinates. Interpolate the resulting offsets in
-\(|J_A|\) and add the offset to the pixel. Then reapply eccentricity at
-the resulting hue.
+Interpolate the five Cartesian opponent offsets in \(|J|\) and add
+the resulting pair directly to the pixel's \(a,b\) coordinates.
 
 From black to Shadows the interpolation fraction \(u\) becomes
 \(u^2(3-2u)\). The remaining segments are linear, including extrapolation
 above Highlights. The inverse subtracts the same offset because Toning
-leaves signed \(J_A\) unchanged.
+leaves signed \(J\) unchanged.
 
 ![Toning destinations across lightness](../assets/figures/toning-targets.svg)
 
@@ -42,26 +42,26 @@ leaves signed \(J_A\) unchanged.
 
 ## Appearance
 
-Global saturation preserves hue and \(J_A\). **Saturation Contrast** defaults
-to 1 and holds raw modCAM16 saturation \(p=0.36\) fixed. The pivot chroma
+Global saturation preserves hue and \(J\). **Saturation Contrast** defaults
+to 1 and holds native saturation \(p=0.59\) fixed. The pivot chroma
 depends only on this constant and the pixel's absolute lightness.
 
 $$
-C_p=|J_A|\,p.
+M_p=|J|\,p.
 $$
 
-For nonzero input chroma \(C\) and contrast multiplier \(g\), contrast
+For nonzero input chroma \(M\) and contrast multiplier \(g\), contrast
 maps the radius to
 
 $$
-C_c=
+M_c=
 \begin{cases}
-\displaystyle\frac{C}{g(1-C/C_p)+C/C_p}, & C<C_p,\\[4pt]
-g(C-C_p)+C_p, & C\ge C_p.
+\displaystyle\frac{M}{g(1-M/M_p)+M/M_p}, & M<M_p,\\[4pt]
+g(M-M_p)+M_p, & M\ge M_p.
 \end{cases}
 $$
 
-**Saturation** applies the global stop gain \(C_t=C_c\,2^t\).
+**Saturation** applies the global stop gain \(M_t=M_c\,2^t\).
 Inverting the operation removes this gain before applying reciprocal
 contrast at the same pivot.
 
@@ -71,37 +71,30 @@ contrast at the same pivot.
 
 ## Regional saturation
 
-Before Black Level, map the H–K magnitude to a smooth coordinate that
-places white at 0.8 and the 1,000-nit reference at 1. Shadow Saturation
-fades out from 0.075 to the neutral point 0.525 with a bend at 0.325.
-Highlight Saturation fades in from 0.525 to 1 with a bend at 0.7.
-The weight \(w\) varies between zero and one. Each branch integrates
-a smoothstep on either side of the bend.
+Before Black Level, map \(|J|\) to a smooth coordinate with White at
+0.8 and the 1,000-nit reference at 1. Shadow Saturation applies fully
+through 0.1 and fades to zero at 0.375, bending at 0.175. Highlight
+Saturation rises from 0.375 to 1, bending at 0.525. Each ramp integrates
+a smoothstep on either side of its bend, joining with continuous curvature.
 
-Shadow and Highlight Saturation each range from −2 to +2 stops. Let
-\(d\) be the active control and \(H=\sqrt{J_A^2+66C}\). At the current
-lightness the desired raw saturation is
+Both controls range from −2 to +2 stops. For active value \(d\) and
+weight \(w\) between zero and one, the new opponent coordinates are
 
 $$
-s' = s\,2^{d\,w(H)},\qquad s=C/|J_A|.
+(a',b')=2^{d w} (a,b).
 $$
 
-Multiply both opponent components by the gain. Scale the resulting
-triple along its ray to recover \(H\). The common scale cancels in
-\(C/|J_A|\), so hue and the sign of \(J_A\) stay fixed and the new
-ratio is exactly \(s'\). At full weight, +1 doubles the ratio. Because
-the achromatic component can move, absolute chroma need not double.
-
-The inverse reads the same \(H\), negates \(d\) and restores brightness
-on the original ray. Neutrals and pixels with zero \(J_A\) pass through
-unchanged. Black Level, Toning and global saturation follow this stage.
-Only the Gizmo converts saturation to a horizontal or radial position.
+At full weight +1 doubles chroma. The same gain applies at \(J=0\),
+even though the saturation ratio is undefined there. Neutrals stay neutral.
+The inverse reads the same lightness and negates the stops. Black Level,
+Toning and global saturation follow. Only the Gizmo converts saturation
+to a display position.
 
 ## Warp Exposure
 
 Use the final hue to interpolate Exposure stops linearly between the six
 primary angles. The weighting depends on saturation after Toning and global adjustments,
-\(S=C/|J_A|\). For interpolated stops \(e\) and Neutral Protection \(h\),
+\(S=M/|J|\). For interpolated stops \(e\) and Neutral Protection \(h\),
 
 $$
 w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.

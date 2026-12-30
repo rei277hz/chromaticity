@@ -2,6 +2,7 @@
 
 - [x] Bind Strength, Knee, Density and Clip Negative to the consuming node.
 - [x] Apply forward-only compression once after the Grade or composed Stack.
+- [x] Load the PG 0.1.1 JMh capacity for each of the three scene gamuts.
 - [x] Compare actual scene RGB before and after Output for Affected Only.
 - [x] Keep the xy plot, working-space label and controls available on empty Stacks.
 - [x] Preserve alpha and restore normal viewing before save, bake and render.

@@ -29,18 +29,18 @@ python_tool(
 )
 
 generate(
-    name = "pg01_capacity",
+    name = "pg011_capacity",
     args = [
         "--table",
-        "$(location //libraries/perceptual-grade-lut-fit:pg01_capacity[table])",
+        "$(location //libraries/perceptual-grade-lut-fit:pg011_capacity[table])",
     ],
-    outputs = {"source": "pg01_capacity.py"},
+    outputs = {"source": "pg011_capacity.py"},
     tool = ":pack_capacity",
 )
 
 MODEL_SOURCES = {
-    "pg01_spec.py": "//libraries/perceptual-grade-lut-fit:pg01_spec_source",
-    "pg01_capacity.py": ":pg01_capacity[source]",
+    "pg011_spec.py": "//libraries/perceptual-grade-lut-fit:pg011_spec_source",
+    "pg011_capacity.py": ":pg011_capacity[source]",
 }
 
 KERNEL_RUNTIME_SOURCES = KERNEL_SOURCES | MODEL_SOURCES

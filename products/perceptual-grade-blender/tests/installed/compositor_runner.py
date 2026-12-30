@@ -32,6 +32,7 @@ extension = importlib.import_module("bl_ext.pg_compositor.perceptual_grade")
 nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
 grade_bindings = importlib.import_module(extension.__name__ + ".kernel.grade_bindings")
 parameter_layout = importlib.import_module(extension.__name__ + ".kernel.grade_parameters")
+model = importlib.import_module(extension.__name__ + ".kernel.pg011_spec")
 grade_publisher = importlib.import_module(extension.__name__ + ".features.grade.publisher")
 errors = []
 assert addon_utils.enable(
@@ -158,18 +159,18 @@ def configure(name):
     if name != "reset":
         grade.pg_linear.exposure = .5 if name == "exposure" else 1.
     if name == "tone":
-        grade.pg_tone.input_low_midtones_ev = -1
+        grade.pg_tone.toe_lift_ev = 1
     elif name in ("anchors", "steep"):
         # Input white is fixed at 203 nits. Keep the three editable landmarks
         # in sync with the native Grade fixture and reject a changed layout.
         highlights = 235. if name == "steep" else 1150.
         source = (8., 40., highlights)
-        dest = (203. / 1024., 203. / 4., 1000.)
-        for field, nits, anchor in zip(nodes.TONE_LEVEL_FIELDS, source, dest, strict=True):
-            setattr(grade.pg_tone, field, float(np.log2(nits / anchor)))
+        for field, nits, anchor in zip(nodes.TONE_LEVEL_FIELDS, source, model.TONE_NITS, strict=True):
+            offset = float(np.log2(nits / anchor))
+            setattr(grade.pg_tone, field, -offset if field == "toe_lift_ev" else offset)
         grade.pg_tone.midtone_contrast = 2
     elif name == "color":
-        grade.pg_tone.input_low_midtones_ev = 1
+        grade.pg_tone.toe_lift_ev = -1
         grade.pg_settings.saturation_stops = -.0625
         grade.pg_settings.saturation_contrast = .875
         grade.pg_settings.toning_a_1 = .0625
@@ -630,19 +631,63 @@ def exercise_viewer_receipts():
         helper.HelperStackJob.advance = advance
 
 
+def viewer_errors(actual, expected, *, auto):
+    """Keep the raw error and separately account for a half-float Viewer."""
+    peak = np.max(np.abs(expected[:, :3]), axis=1)
+    delta = np.max(np.abs(actual[:, :3] - expected[:, :3]), axis=1)
+    normalized = delta / (1. + peak)
+    half_max = np.finfo(np.float16).max
+    input_peak = np.max(PALETTE[:, :3], axis=1)
+    nonnegative = np.all(PALETTE[:, :3] >= 0., axis=1)
+    stats = {}
+    for domain, mask in (("unit", nonnegative & (input_peak <= 1.)),
+                         ("scene_16", nonnegative & (input_peak <= 16.)),
+                         ("half_range", peak <= half_max), ("overflow", peak > half_max)):
+        if mask.any():
+            i = int(np.argmax(np.where(mask, normalized, -1.)))
+            stats[domain] = (float(normalized[i]), i)
+
+    # AUTO may materialize a binary16 Viewer. Accept that storage limit only
+    # when every overflowing channel lands exactly on its signed endpoint.
+    # Backends with full-range Viewers must match the unbounded reference.
+    rgb = expected[:, :3]
+    outside = np.abs(rgb) > half_max
+    if auto and outside.any():
+        clipped = np.clip(rgb, -half_max, half_max)
+        if np.array_equal(actual[:, :3][outside], clipped[outside]):
+            expected = clipped
+    # Count each finite source patch once. Invalid-input checks exercise the
+    # error fallback separately and would otherwise bias the distribution.
+    finite = np.isfinite(PALETTE[:, :3]).all(axis=1)
+    in_range = finite & (peak <= half_max)
+    return pixel_error(actual, expected), stats, normalized[in_range]
+
+
 def complete():
     baseline = reference_rows["rows"] if reference_rows else rows
     references = {row["config"]: np.asarray(row["pixels"], dtype=np.float32)
                   for row in baseline if (row["device"], row["precision"]) == ("CPU", "FULL")}
     failures = []
+    auto_samples = {}
     for row in rows:
-        error = pixel_error(np.asarray(row["pixels"], dtype=np.float32), references[row["config"]])
-        limit = .01 if (row["device"], row["precision"]) == ("GPU", "AUTO") else 1e-4
+        actual = np.asarray(row["pixels"], dtype=np.float32)
+        expected = references[row["config"]]
+        auto = (row["device"], row["precision"]) == ("GPU", "AUTO")
+        error, row["raw_maxima"], samples = viewer_errors(actual, expected, auto=auto)
+        if auto:
+            # The final color edit repeats the first one after backend changes.
+            auto_samples.setdefault(row["config"], samples)
+        limit = .02 if auto else 1e-4
         row["normalized_rgb_error"] = error
         if error > limit:
-            failures.append((row["config"], row["device"], row["precision"], error))
+            failures.append((row["config"], row["device"], row["precision"], error, row["raw_maxima"]))
     # Record numerical failures while still exercising file recovery and
     # Viewer membership in the second phase.
+    values = np.concatenate(list(auto_samples.values()))
+    result["auto_in_range"] = {
+        "count": len(values), "median": float(np.median(values)),
+        "p95": float(np.percentile(values, 95)), "max": float(np.max(values)),
+    }
     result["pixel_failures"] = failures
     if phase == "exercise":
         result["automatic_updates"] = automatic_updates

@@ -1,9 +1,8 @@
-"""Native PG 0.1 Grade graphs driven by two parameter banks."""
+"""Native PG 0.1.1 Grade graphs driven by two parameter banks."""
 
 import math
 
-from ..kernel import pg01_spec as spec
-from ..kernel.prepare import _REGION_KNEE, _REGION_OFFSET, _REGION_PEAK, _REGION_SLOPE
+from ..kernel import pg011_spec as spec
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -12,7 +11,7 @@ from ..kernel.grade_parameters import (
     TONE_SCALARS_SLOT, TONE_DOMAIN_SLOT, GRADE_FLAGS_SLOT, OUTPUT_MATRIX_ROW_SLOTS,
     TONING_ORIGIN_SLOT, TONE_BOUNDS_SLOTS, TONE_SEGMENT_SLOTS,
     APPEARANCE_SCALARS_SLOT,
-    WARP_APPEARANCE_SLOT, WARP_ANCHOR_SLOTS, WARP_SEGMENT_SLOTS, WARP_DENSITY_SLOTS, WARP_EXPOSURE_SLOTS,
+    REGIONAL_SLOT, REGIONAL_CELLS, WARP_ANCHOR_SLOTS, WARP_SEGMENT_SLOTS, WARP_EXPOSURE_SLOTS,
     PARAMETER_CONTENT_SIGNATURE,
     PARAMETER_SCHEMA, PARAMETER_SHAPE, parameter_content_signature,
     parameter_image_matches, prepare_parameters, parameter_bank_images,
@@ -28,10 +27,10 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the PG 0.1 stages using sampled Grade parameters."""
+    """Evaluate the PG 0.1.1 stages using sampled Grade parameters."""
 
-    def _state(self, ja, a, b):
-        return AppearanceSockets(self, ja, a, b, self.hypot(a, b))
+    def _state(self, j, a, b):
+        return AppearanceSockets(j, a, b, self.hypot(a, b))
 
     def _parameter_lanes(self, slot):
         color, alpha = self.parameters.sample(slot)
@@ -44,16 +43,12 @@ class ParameterGraph(Graph):
         return self.madd(t, self.sub(b, a), a)
 
     def _scale(self, state, gain):
-        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(state.a, gain),
+        return AppearanceSockets(self.mul(state.j, gain), self.mul(state.a, gain),
                                  self.mul(state.b, gain), self.mul(state.chroma, gain))
 
     def _radial(self, state, gain):
-        return AppearanceSockets(self, state.J_A, self.mul(state.a, gain), self.mul(state.b, gain),
+        return AppearanceSockets(state.j, self.mul(state.a, gain), self.mul(state.b, gain),
                                  self.mul(state.chroma, gain))
-
-    def _ray_gain(self, ja, chroma, target):
-        half = self.mul(.5 * spec.HK, self.div(chroma, target))
-        return self.div(target, self.add(self.hypot(ja, half), half))
 
     def _rational(self, t, rate, left, right):
         u = self.sub(1., t)
@@ -73,16 +68,25 @@ class ParameterGraph(Graph):
         other = self.select(negative, self.mul(twice, v), self.add(root, b))
         return self.div(numerator, self.add(numerator, other))
 
-    def _hue_angle(self, state, direction=None):
-        a, b = (state.a, state.b) if direction is None else direction
-        return self.op('ARCTAN2', b, self.select(self.lt(0., state.chroma), a, 1.))
+    def _hue_angle(self, state):
+        return self.op('ARCTAN2', state.b, self.select(self.lt(0., state.chroma), state.a, 1.))
 
-    def _hue_sector(self, state, count, direction=None):
+    def _hue_sector(self, state):
         # Source hue and final exposure both have uniformly spaced knots.
-        relative = self.madd(self._hue_angle(state, direction), count / math.tau, -spec.HUE_ANGLES[0] * count / 360.)
+        count = len(spec.HUE_ANGLES)
+        relative = self.madd(self._hue_angle(state), count / math.tau, -spec.HUE_ANGLES[0] * count / 360.)
         position = self.op('FLOORED_MODULO', relative, float(count))
         i = self.minimum(float(count - 1), self.op('FLOOR', position))
         return i, self.sub(position, i)
+
+    def _density(self, sector, t):
+        # The two halves meet at one center. Never choose a density interval
+        # separately from the location within it near a float32 midpoint.
+        knots, _ = self.parameters.indexed(WARP_ANCHOR_SLOTS[2], sector, stride=3)
+        left, center, right = self.split(knots)
+        x = self.madd(2., t, -1.)
+        base = self._lerp(center, left, self.maximum(0., self.mul(-1., x)))
+        return self.madd(self.maximum(0., x), self.sub(right, center), base)
 
     def _warp_inverse(self, state):
         hue = self.div(self._hue_angle(state), math.radians(1.))
@@ -111,12 +115,13 @@ class ParameterGraph(Graph):
         x = self._inverse_rational(self.div(self.sub(t, start), width), rate, left, right)
         t = self.mul(.5, self.add(upper, x))
         angle = self.sub(self.madd(60., self.add(i, t), spec.HUE_ANGLES[0]), hue)
-        left, middle, right = record(2)
-        gain = self._lerp(self.select(lower, left, middle), self.select(lower, middle, right), x)
-        return self.mul(math.radians(1.), angle), self.div(1., gain)
+        return self.mul(math.radians(1.), angle), self.div(1., self._density(i, t))
 
     def _warp_forward(self, state):
-        i, t = self._hue_sector(state, 12)
+        sector, fraction = self._hue_sector(state)
+        upper = self.sub(1., self.lt(fraction, .5))
+        i = self.madd(2., sector, upper)
+        t = self.sub(self.mul(2., fraction), upper)
         coeff, curvature = self.parameters.indexed(WARP_SEGMENT_SLOTS[0], i)
         offset, width, left = self.split(coeff)
         u = self.sub(1., t)
@@ -124,10 +129,9 @@ class ParameterGraph(Graph):
         # The resulting denominator is >= 1 - 2 t (1 - t) >= 1/2.
         y = self.div(self.mul(t, self.madd(left, u, t)), self.madd(curvature, self.mul(t, u), 1.))
         angle = self.madd(-math.pi / 6., t, self.madd(width, y, offset))
-        start, delta, _ = self.split(self.parameters.indexed(WARP_DENSITY_SLOTS[0], i)[0])
-        return angle, self.madd(delta, t, start)
+        return angle, self._density(sector, fraction)
 
-    def warp6(self, state, *, inverse=False, defer_density=False):
+    def warp6(self, state, *, inverse=False):
         """Map hue with two exact monotone segments per sector, then apply density."""
         angle, gain = self._warp_inverse(state) if inverse else self._warp_forward(state)
         _, rotates, _, scales = self._parameter_lanes(GRADE_FLAGS_SLOT)
@@ -135,29 +139,20 @@ class ParameterGraph(Graph):
         c, s = self.op('COSINE', radians), self.op('SINE', radians)
         a = self.sub(self.mul(c, state.a), self.mul(s, state.b))
         b = self.madd(s, state.a, self.mul(c, state.b))
-        rotated = AppearanceSockets(self, state.J_A, a, b, state.chroma)
-        if defer_density:
-            return rotated, gain
-        radial = self._radial(rotated, gain)
-        moved = self._scale(radial, self._ray_gain(radial.J_A, radial.chroma, state.magnitude))
-        return AppearanceSockets(self, *(self.select(scales, getattr(moved, key), getattr(rotated, key))
-                                         for key in ('J_A', 'a', 'b', 'chroma')))
+        rotated = AppearanceSockets(state.j, a, b, state.chroma)
+        return self._radial(rotated, self.select(scales, gain, 1.))
 
-    def expose(self, state, *, inverse=False, direction=None):
+    def expose(self, state, *, inverse=False):
         """Interpolate stops on the final hue, with rational neutral protection."""
-        sector, t = self._hue_sector(state, 6, direction)
+        sector, t = self._hue_sector(state)
         left, delta, _ = self.split(self.parameters.indexed(WARP_EXPOSURE_SLOTS[0], sector)[0])
         ev = self.madd(delta, t, left)
-        protective = self.mul(self._parameter_lanes(WARP_APPEARANCE_SLOT)[0], state.J_A)
+        protective = self.mul(self._parameter_lanes(APPEARANCE_SCALARS_SLOT)[3], state.j)
         scale = self.maximum(self.abs(protective), state.chroma)
         c2 = self._square(self.div(state.chroma, scale))
         weight = self.div(c2, self.add(c2, self._square(self.div(protective, scale))))
         gain = self.power(2., self.mul(weight, self.mul(-1., ev) if inverse else ev))
-        if direction is None:
-            return self._scale(state, gain)
-        radius = self.mul(state.chroma, gain)
-        return AppearanceSockets(self, self.mul(state.J_A, gain), self.mul(direction[0], radius),
-                                 self.mul(direction[1], radius), radius)
+        return self._scale(state, gain)
 
     def _interval(self, value, boundaries):
         # Count the knots above the sample. This also selects the upper
@@ -183,27 +178,20 @@ class ParameterGraph(Graph):
         value = self._rational(t, d, left, right)
         return self.select(tail, self.madd(self.sub(h, x0), d, y0), self.madd(value, dy, y0))
 
-    def tone(self, state, *, inverse=False, density=None):
-        target = self._tone_curve(state.magnitude, inverse)
-        active, _, _, scales = self._parameter_lanes(GRADE_FLAGS_SLOT)
-        gain = 1. if density is None else density
-        if density is not None:
-            # Both Warp Density and Tone preserve the signed ray after the
-            # density adjustment. A single normalization suffices for both.
-            target = self.select(active, target, state.magnitude)
-            active = self.maximum(active, scales)
-        ray = self._ray_gain(state.J_A, self.mul(gain, state.chroma), target)
-        radial = self.select(active, self.mul(gain, ray), 1.)
-        return AppearanceSockets(self, self.select(active, self.mul(state.J_A, ray), state.J_A),
-                                 self.mul(state.a, radial), self.mul(state.b, radial),
-                                 self.mul(state.chroma, radial))
+    def tone(self, state, *, inverse=False):
+        height = self.abs(state.j)
+        target = self._tone_curve(height, inverse)
+        active = self._parameter_lanes(GRADE_FLAGS_SLOT)[0]
+        slope = self._parameter_lanes(TONE_SCALARS_SLOT)[2]
+        limit = self.div(1., slope) if inverse else slope
+        gain = self.select(self.lt(0., height), self.div(target, height), limit)
+        return self._scale(state, self.select(active, gain, 1.))
 
     def black(self, state, *, inverse=False):
-        lift = self._parameter_lanes(TONE_SCALARS_SLOT)[0]
-        endpoint = spec.BLACK_ENDPOINT
+        lift, endpoint, _, _ = self._parameter_lanes(TONE_SCALARS_SLOT)
         b = self.div(lift, endpoint)
         k = self.sub(2., b)
-        j = state.J_A
+        j = state.j
         t = self.clamp(self.div(j, endpoint), -1., 1.)
         if inverse:
             delta = self.sub(b, t)
@@ -218,11 +206,11 @@ class ParameterGraph(Graph):
             arg = self.mul(1.5, self.mul(self.sqrt(self.div(self.mul(3., a), h)), v))
             w = self.mul(2., self.op('SINE', self.div(self.op('ARCSINE', self.clamp(arg, -1., 1.)), 3.)))
             x = self.add(m, self.div(v, self.sub(1., self.div(self._square(w), 3.))))
-            negative = self.div(self.mul(-endpoint, delta), factor(x))
+            negative = self.div(self.mul(self.sub(0., endpoint), delta), factor(x))
             positive = self.div(self.sub(j, lift), self.madd(b, self.maximum(self.sub(t, b), 0.),
                                                           self._square(self.sub(1., b))))
             value = self.select(self.lt(0., delta), negative, positive)
-            ja = self.select(self.lt(self.abs(j), endpoint), value, j)
+            moved = self.select(self.lt(self.abs(j), endpoint), value, j)
         else:
             # Both branches taper by (1 - |t|)², which vanishes exactly
             # beyond either endpoint because t has already been clamped.
@@ -230,14 +218,11 @@ class ParameterGraph(Graph):
             negative = self.sub(1., self.mul(self.add(2., k), t))
             positive = self.div(1., self.sub(1., self.mul(b, t)))
             delta = self.mul(taper, self.select(self.lt(t, 0.), negative, positive))
-            ja = self.madd(lift, delta, j)
-        return AppearanceSockets(self, ja, state.a, state.b, state.chroma)
+            moved = self.madd(lift, delta, j)
+        return AppearanceSockets(moved, state.a, state.b, state.chroma)
 
     def toning(self, state, *, inverse=False):
-        return self.toning_with_direction(state, inverse=inverse)[0]
-
-    def toning_with_direction(self, state, *, inverse=False):
-        height = self.abs(state.J_A)
+        height = self.abs(state.j)
         knots = spec.TONING_J
         i = self._interval(height, knots[:-1])
         left, inverse_width = self.parameters.indexed(TONING_ORIGIN_SLOT, i)
@@ -248,68 +233,33 @@ class ParameterGraph(Graph):
         smooth = self.mul(self._square(smooth), self.madd(-2., smooth, 3.))
         t = self.select(self.lt(i, .5), smooth, u)
         da, db = (self._lerp(x, y, t) for x, y in zip(self.split(left)[:2], self.split(right)[:2]))
-        # Warp and Tone propagate their chroma. Avoid recovering it a
-        # second time when converting the current opponents to raw units.
-        # Safe division gives a zero pair at the neutral origin.
-        norm = state.chroma
-        old = self.mul(1204./spec.AW, self._hue_eccentricity(
-            self.div(state.a, norm), self.div(state.b, norm),
-        ))
         op = self.sub if inverse else self.add
-        u, v = op(self.div(state.a, old), da), op(self.div(state.b, old), db)
-        c, s, radius = self._direction_radius(u, v)
-        gain = self.mul(1204./spec.AW, self._hue_eccentricity(c, s))
-        result = AppearanceSockets(self, state.J_A, self.mul(u, gain), self.mul(v, gain),
-                                   self.mul(radius, gain))
-        return result, (c, s), gain
+        return self._state(state.j, op(state.a, da), op(state.b, db))
 
-    def _saturation_gain(self, ja, chroma, inverse):
+    def _saturation_gain(self, j, chroma, inverse):
         contrast, gain, pivot, _ = self._parameter_lanes(APPEARANCE_SCALARS_SLOT)
         if inverse:
             contrast, gain = self.div(1., contrast), self.div(1., gain)
             chroma = self.mul(chroma, gain)
-        knee = self.mul(self.abs(ja), pivot)
+        knee = self.mul(self.abs(j), pivot)
         ratio = self.div(self.minimum(chroma, knee), self.maximum(chroma, knee))
         blend = self.madd(contrast, self.sub(1., ratio), ratio)
         total = self.select(self.lt(chroma, knee), self.div(1., blend), blend)
         return self.mul(total, gain)
 
     def saturate(self, state, *, inverse=False):
-        return self._radial(state, self._saturation_gain(state.J_A, state.chroma, inverse))
-
-    def _regional_stops(self, h):
-        """Fade the active slider over the two sides of its integrated smoothstep."""
-        x = self.minimum(self.mul(.01, h), _REGION_PEAK)
-        delta = self.sub(x, 1.)
-        arc = self.sqrt(self.madd(delta, delta, .15**2))
-        shoulder = self.madd(.5, self.add(delta, arc), -_REGION_OFFSET)
-        v = self.madd(_REGION_SLOPE, self.madd(-_REGION_KNEE, x, shoulder), self.mul(.8, x))
-        low, left, center, right, high = spec.SATURATION
-        shadow = self.lt(v, center)
-        end = self.select(shadow, low, high)
-        bend = self.select(shadow, left, right)
-        outer = self.select(shadow, self.lt(v, left), self.lt(right, v))
-        origin = self.select(outer, end, center)
-        width = self.sub(bend, origin)
-        t = self.clamp(self.div(self.sub(v, origin), width))
-        fraction = self.abs(self.div(width, self.sub(end, center)))
-        area = self.mul(fraction, self.mul(self._square(t), self.mul(t, self.sub(2., t))))
-        fade = self.select(outer, self.sub(1., area), area)
-        _, low_control, high_control, _ = self._parameter_lanes(WARP_APPEARANCE_SLOT)
-        control = self.select(shadow, low_control, high_control)
-        return self.mul(fade, control)
+        return self._radial(state, self._saturation_gain(state.j, state.chroma, inverse))
 
     def regional(self, state, *, inverse=False):
-        """Apply raw saturation stops at fixed H–K brightness."""
-        h, ja, chroma = state.magnitude, state.J_A, state.chroma
-        faded = self._regional_stops(h)
-        gain = self.power(2., self.mul(-1., faded) if inverse else faded)
-        active = self.mul(self.abs(self.sign(faded)), self.mul(self.abs(self.sign(ja)), self.lt(0., chroma)))
-        ray = self._ray_gain(ja, self.mul(chroma, gain), h)
-        radial = self.select(active, self.mul(gain, ray), 1.)
-        return AppearanceSockets(self, self.select(active, self.mul(ja, ray), ja),
-                                 self.mul(state.a, radial), self.mul(state.b, radial),
-                                 self.mul(chroma, radial))
+        """Change M at fixed J with one nearest fetch and three multiply-adds."""
+        x = self.minimum(self.mul(REGIONAL_CELLS / spec.REGIONAL_PEAK, self.abs(state.j)),
+                         float(REGIONAL_CELLS))
+        i = self.minimum(self.op('FLOOR', x), REGIONAL_CELLS - 1.)
+        t = self.sub(x, i)
+        coeff, d = self.parameters.indexed(REGIONAL_SLOT, i)
+        a, b, c = self.split(coeff)
+        gain = self.madd(t, self.madd(t, self.madd(t, d, c), b), a)
+        return self._radial(state, self.div(1., gain) if inverse else gain)
 
 
 class ParameterBindings:
@@ -545,33 +495,31 @@ def build_grade_group(prepared, tree_type="ShaderNodeTree", *,
         cones = graph.parameters.matrix(source_color)
         state = graph.encode_open_cones(cones)
         record_nodes("linear")
-        state, density = graph.warp6(state, defer_density=True)
+        state = graph.warp6(state)
         record_nodes("warp")
-        state = graph.tone(state, density=density)
+        state = graph.tone(state)
         record_nodes("tone")
         state = graph.regional(state)
         record_nodes("appearance")
         state = graph.black(state)
         record_nodes("black")
-        # Remaining stages only scale the opponent vector by positive
-        # factors. Its eccentricity is unchanged all the way to decode.
-        state, direction, opponent_gain = graph.toning_with_direction(state)
+        state = graph.toning(state)
         record_nodes("toning")
         state = graph.saturate(state)
         record_nodes("appearance")
-        state = graph.expose(state, direction=direction)
+        state = graph.expose(state)
         record_nodes("warp_exposure")
-        decoded = graph.decode_chart(state.J_A, state.a, state.b, opponent_gain=opponent_gain)
+        decoded = graph.decode_chart(state.j, state.a, state.b)
         identity = graph._parameter_lanes(GRADE_FLAGS_SLOT)[2]
         opened = graph.vselect(identity, source_color, decoded.color)
         record_nodes("decode_aux")
-        mapped = apply_output(graph, opened, source, prepared.space)
+        mapped = apply_output(graph, opened, source, prepared.space, state=state)
         # Both possible values of opened are checked. The identity path
         # observes the input below and the decoder validates its RGB vector
         # before selection.
         color, output_valid = finite_color(
             graph, mapped,
-            observed=(state.J_A, state.a, state.b, *graph.split(source_color)),
+            observed=(state.j, state.a, state.b, *graph.split(source_color)),
             valid=graph.select(identity, 1., decoded.valid),
         )
         record_nodes("output")

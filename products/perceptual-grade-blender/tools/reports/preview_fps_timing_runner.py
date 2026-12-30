@@ -43,7 +43,7 @@ def _load_image(path, space):
 
 class _BankSettingsVariation(NamedTuple):
     midtone_contrast: float
-    shadow_contrast: float
+    white_contrast: float
     anchor_scale: float
     exposure_offset: float
     toning_offset: float
@@ -81,8 +81,8 @@ def _bank_settings(settings, sample_index, anchor_limits):
         exposure=max(-6., min(6., settings.linear.exposure + variation.exposure_offset)),
     )
     tone = replace(settings.tone, input_ev=anchors,
-                   midtone_contrast=variation.midtone_contrast, shadow_contrast=variation.shadow_contrast,
-                   white_contrast=-variation.shadow_contrast)
+                   midtone_contrast=variation.midtone_contrast,
+                   white_contrast=-variation.white_contrast)
     toning = replace(
         settings.toning,
         targets=_clamped_rows(settings.toning.targets, variation.toning_offset, 100.),

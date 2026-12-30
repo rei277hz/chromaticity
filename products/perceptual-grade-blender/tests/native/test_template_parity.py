@@ -7,7 +7,7 @@ import numpy as np
 
 from color_tools.kernel import (
     AppearanceSettings, OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
-    pg01_spec, inspect_output_rgb, output_rgb, prepare,
+    pg011_spec, inspect_output_rgb, output_rgb, prepare,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
@@ -114,7 +114,7 @@ class TemplateParityTests(unittest.TestCase):
                 midpoint_density=(.1, .2, -.1, .15, -.2, .3),
                 exposure_stops=(.3, -.15, -.25, .1, .2, -.2),
             ),
-            tone=ToneSettings(input_ev=(.75, -.7, .5), shadow_contrast=.25, midtone_contrast=.3, white_contrast=.5),
+            tone=ToneSettings(input_ev=(.75, -.7, .5), midtone_contrast=.3, white_contrast=.5),
             appearance=AppearanceSettings(shadow_saturation=.6, highlight_saturation=-.3),
             toning=ToningSettings(targets=((1., -.5), (-.3, .9), (-1., -1.), (.5, .25), (.25, -.4))),
         ))
@@ -124,7 +124,7 @@ class TemplateParityTests(unittest.TestCase):
         angles = np.deg2rad((np.arange(0., 360., 30.)[:, None] + offsets).ravel())
         wheel = np.column_stack((np.full_like(angles, 48.), 20.*np.cos(angles), 20.*np.sin(angles)))
         tone = grade.tone.source[1:] * 100.
-        heights = np.r_[tone, grade.tone.inverse(pg01_spec.TONING_J)]
+        heights = np.r_[tone, grade.tone.inverse(pg011_spec.TONING_J)]
         heights = (heights[:, None] + offsets).ravel()
         heights = np.r_[heights, -heights]
         neutral = np.column_stack((heights, np.zeros((len(heights), 2))))

@@ -1,4 +1,4 @@
-"""Cross-check the shipped PG 0.1 DCTL, Blender kernel and LUT-fit reference."""
+"""Cross-check the shipped PG 0.1.1 DCTL, Blender kernel and LUT-fit reference."""
 
 from importlib.resources import files
 import json
@@ -28,7 +28,7 @@ class StandardDCTLParityTests(unittest.TestCase):
         controls = dctl.controls(english)
         # The mixed AP1 grade exercises the open controls and Output.
         self.assertEqual({item["name"] for item in controls},
-                         {"ui_" + name for name in Settings().pg01_controls()}
+                         {"ui_" + name for name in Settings().pg011_controls()}
                          | {"ui_clip_negative", "ui_mode", "ui_tone_curve_overlay"})
         self.assertTrue(set(self.report["controls"]["ap1"]) <= {item["name"] for item in controls})
         for en, zh in zip(controls, dctl.controls(chinese), strict=True):
@@ -42,7 +42,7 @@ class StandardDCTLParityTests(unittest.TestCase):
 
     def test_pg01_parity_and_open_round_trips(self):
         report = self.report
-        self.assertEqual(report["model"], "PG 0.1")
+        self.assertEqual(report["model"], "PG 0.1.1")
         self.assertGreaterEqual(report["samples"], 2190)
         self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
@@ -61,7 +61,7 @@ class StandardDCTLParityTests(unittest.TestCase):
         self.assertLessEqual(reference["maximum_normalized_error"], reference["tolerance"])
 
     def test_open_grade_pixels_match_blender(self):
-        tone = ToneSettings(input_ev=(-1., 1., .5), midtone_contrast=1.5, white_contrast=-1., shadow_contrast=.5)
+        tone = ToneSettings(input_ev=(-1., 1., .5), midtone_contrast=1.5, white_contrast=-1.)
         warp = Warp6Settings(
             radial_hue_offset=(20., 0., 0., 0., 0., 0.),
             radial_density=(40., 0., 0., 0., -50., 0.),
@@ -77,7 +77,7 @@ class StandardDCTLParityTests(unittest.TestCase):
                          Settings(tone=tone, warp=warp),
                          Settings(appearance=appearance), Settings(tone=tone, appearance=appearance)):
             grade = prepare(settings)
-            controls = {"ui_" + key: value for key, value in settings.pg01_controls().items()}
+            controls = {"ui_" + key: value for key, value in settings.pg011_controls().items()}
             xyz = (rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
             rgba = np.column_stack((xyz @ grade.linear.xyz_to_rgb.T, np.ones(len(xyz))))
             for mode, apply in enumerate((grade.forward_rgb, grade.inverse_rgb)):
