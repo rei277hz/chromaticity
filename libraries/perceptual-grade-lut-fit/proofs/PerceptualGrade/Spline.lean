@@ -3,6 +3,24 @@ import PerceptualGrade.Curves
 namespace PerceptualGrade
 noncomputable section
 
+-- Automatic Toe derivative, with u = source / input Midtones and
+-- v = destination / output Midtones. The boost is only active on lift.
+def toeDerivative (rise mid u v : ℝ) :=
+  let boost := max 0 ((v-u)/(v+u))
+  let base := (1/(1-v) - 7/8*v) * (1/8+v) / (1/8+u)
+  rise/mid * (base*(1+boost^2) + 7/8*u)
+
+theorem toe_derivative_pos {rise mid u v : ℝ} (hy : 0 < rise) (hm : 0 < mid)
+    (hu : 0 < u) (hv : v ∈ Set.Ioo (0:ℝ) 1) :
+    0 < toeDerivative rise mid u v := by
+  have hv0 := hv.1
+  have hv1 := hv.2
+  have hr : 1 < 1/(1-v) := (one_lt_div (sub_pos.mpr hv1)).mpr (by linarith)
+  have ha : 0 < 1/(1-v) - 7/8*v := by linarith
+  unfold toeDerivative
+  dsimp only
+  positivity
+
 -- A leaf spans one half-sector or one Tone interval. Each closed
 -- piece agrees with the same function f at both knots, including joins.
 inductive SplinePieces (f : ℝ → ℝ) : ℝ → ℝ → Prop

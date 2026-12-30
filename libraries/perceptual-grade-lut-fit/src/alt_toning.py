@@ -89,14 +89,14 @@ def _tangents(widths, values, *, tail):
     return jnp.concatenate((slopes[:1], middle, last))
 
 
-def _offset(options, theta, height, *, knots=None):
+def _offset(options, theta, height, *, knots=None, first_pair=0):
     knots = jnp.asarray(KNOTS if knots is None else knots)
     if "tint-peak" in options:
         knots = knots.at[-1].set(theta[PEAK])
     levels = _coordinate(options, knots)
     x = _coordinate(options, height)
     widths = jnp.diff(levels)
-    pairs = theta[PAIRS]
+    pairs = theta[PAIRS[first_pair:]]
     if "tint-cone" in options:
         # A neutral at a knot still receives the specified a/b coordinates.
         pairs = chart._opponent_scale(pairs, inverse=True)
@@ -130,10 +130,10 @@ def _offset(options, theta, height, *, knots=None):
     return shift
 
 
-def apply(options, theta, points, *, inverse=False, knots=None):
+def apply(options, theta, points, *, inverse=False, knots=None, first_pair=0):
     if not options and not inverse:
         return landmarks.tint(points, theta, _MODEL, knots)
-    shift = _offset(options, theta, jnp.abs(points[..., 0]), knots=knots)
+    shift = _offset(options, theta, jnp.abs(points[..., 0]), knots=knots, first_pair=first_pair)
     ab = points[..., 1:]
     if "tint-cone" in options:
         ab = chart._opponent_scale(ab, inverse=True)

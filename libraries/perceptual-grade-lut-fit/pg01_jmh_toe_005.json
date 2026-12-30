@@ -1,0 +1,1958 @@
+{
+  "format": "jmh-toe-005-frozen-v1",
+  "models": {
+    "toe-lift-36": {
+      "id": "toe-lift-36",
+      "fits": [
+        {
+          "grade": "ev0-rgc-5219",
+          "mode": "xyz",
+          "controls": {
+            "exposure": -2.514993333220705,
+            "source_x": 0.20416632172137153,
+            "source_y": 0.46392530578444574,
+            "cr_balance": -0.23570511825706864,
+            "yb_balance": -1.4919560420404803,
+            "cr_spread": 29.596956840293245,
+            "yb_spread": -74.30736877621776,
+            "cr_heading": -4.061539144483447,
+            "yb_heading": 41.50773260430171,
+            "input_low_midtones_ev": 3.7721259978123847,
+            "input_midtones_ev": -0.24259139284258813,
+            "input_highlights_ev": 2.8717685186923667,
+            "midtone_contrast": -0.05579456573735031,
+            "white_contrast": 0.8936002594873798,
+            "merged_black_level": 4.672976039543791,
+            "toning_shadows_a": 2.4579378188796426,
+            "toning_shadows_b": -1.0138223637618182,
+            "toning_low_midtones_a": -11.176672758158546,
+            "toning_low_midtones_b": 1.5805980125704053,
+            "toning_midtones_a": -24.273948165868482,
+            "toning_midtones_b": 4.364672657364991,
+            "toning_white_a": -34.23421028389333,
+            "toning_white_b": 4.115724175242292,
+            "toning_highlights_a": -68.30910843700926,
+            "toning_highlights_b": -8.958432032575232,
+            "saturation_contrast": 0.9094928206060529,
+            "saturation_stops": 0.9056934173330067,
+            "shadow_saturation": 0.42018764679096465,
+            "highlight_saturation": -0.08802257758632703,
+            "warp_radial_hue_offset_red": 4.088353459231854,
+            "warp_radial_density_red": -56.74512564661403,
+            "warp_exposure_stops_red": 1.0192211174447565,
+            "warp_midpoint_hue_red_yellow": 12.670878949314087,
+            "warp_midpoint_density_red_yellow": -0.29904897833872846,
+            "warp_radial_hue_offset_yellow": -42.22741753427684,
+            "warp_radial_density_yellow": -22.087110872606317,
+            "warp_exposure_stops_yellow": 1.0388860796405353,
+            "warp_midpoint_hue_yellow_green": 12.837332932475107,
+            "warp_midpoint_density_yellow_green": -0.11963966234026047,
+            "warp_radial_hue_offset_green": -93.21165540827255,
+            "warp_radial_density_green": -61.45819946282598,
+            "warp_exposure_stops_green": 1.0408339130111974,
+            "warp_midpoint_hue_green_cyan": -68.68937084833615,
+            "warp_midpoint_density_green_cyan": -0.40359185320839785,
+            "warp_radial_hue_offset_cyan": 35.06803609489799,
+            "warp_radial_density_cyan": -59.22509274500987,
+            "warp_exposure_stops_cyan": 0.9862461753344132,
+            "warp_midpoint_hue_cyan_blue": -10.341743867267766,
+            "warp_midpoint_density_cyan_blue": -0.46041690349811215,
+            "warp_radial_hue_offset_blue": -10.279104996767359,
+            "warp_radial_density_blue": -48.45126636850214,
+            "warp_exposure_stops_blue": 0.9117857948344645,
+            "warp_midpoint_hue_blue_magenta": 68.69341653282154,
+            "warp_midpoint_density_blue_magenta": 0.6456818458033677,
+            "warp_radial_hue_offset_magenta": -23.682922824602116,
+            "warp_radial_density_magenta": -53.12363238523714,
+            "warp_exposure_stops_magenta": 0.9783725936535199,
+            "warp_midpoint_hue_magenta_red": 9.493389752436926,
+            "warp_midpoint_density_magenta_red": 0.002299576128832026,
+            "warp_neutral_protection": 0.012438557279220604
+          },
+          "losses": {
+            "train": {
+              "cam": 0.07228757802265702,
+              "oklch": 0.050615057954213505,
+              "oklch-plus": 0.07017109757690594,
+              "mix": 0.06435791118459215
+            },
+            "holdout": {
+              "cam": 0.08026183660558998,
+              "oklch": 0.07528429980664564,
+              "oklch-plus": 0.08415955612543442,
+              "mix": 0.07990189751255668
+            },
+            "uniform_holdout": {
+              "cam": 1.3325512685576233,
+              "oklch": 3.453947896704035,
+              "oklch-plus": 1.3689057824194792,
+              "mix": 2.0518016492270457
+            }
+          },
+          "hits": [],
+          "steps": 500
+        },
+        {
+          "grade": "ev0-rgc-5219-ev0-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": 0.6474165243262213,
+            "source_x": 0.3277777129033138,
+            "source_y": 0.3005501042505152,
+            "cr_balance": 0.24739384020153787,
+            "yb_balance": -2.0,
+            "cr_spread": -61.3650636294469,
+            "yb_spread": -88.30648914817283,
+            "cr_heading": 16.763951447128022,
+            "yb_heading": -9.047155998128318,
+            "input_low_midtones_ev": 6.527214928801357,
+            "input_midtones_ev": 0.4613724136549851,
+            "input_highlights_ev": 0.11407801560619743,
+            "midtone_contrast": 0.217287889141081,
+            "white_contrast": 0.02581330426034323,
+            "merged_black_level": 9.775721966488987,
+            "toning_shadows_a": -3.9675477293832913,
+            "toning_shadows_b": -1.2680111910887462,
+            "toning_low_midtones_a": 1.751264203994623,
+            "toning_low_midtones_b": -1.7178813000323316,
+            "toning_midtones_a": 3.7950512121224875,
+            "toning_midtones_b": 1.0539804301351978,
+            "toning_white_a": 5.399439611305979,
+            "toning_white_b": 3.6294933183084197,
+            "toning_highlights_a": 12.267772477055388,
+            "toning_highlights_b": 3.445345267259569,
+            "saturation_contrast": 1.437735901241544,
+            "saturation_stops": 1.863807200624536,
+            "shadow_saturation": 0.7913247055495956,
+            "highlight_saturation": -0.2055273987534494,
+            "warp_radial_hue_offset_red": -12.144760306349355,
+            "warp_radial_density_red": 90.00121112448798,
+            "warp_exposure_stops_red": 0.38006706550464386,
+            "warp_midpoint_hue_red_yellow": 7.043166690480419,
+            "warp_midpoint_density_red_yellow": -0.2638202442414225,
+            "warp_radial_hue_offset_yellow": -8.402277193794362,
+            "warp_radial_density_yellow": 9.642365317170345,
+            "warp_exposure_stops_yellow": 0.16324598153715675,
+            "warp_midpoint_hue_yellow_green": -6.9260989788563165,
+            "warp_midpoint_density_yellow_green": -0.15523904367260766,
+            "warp_radial_hue_offset_green": 10.681210963949269,
+            "warp_radial_density_green": 36.33247212959856,
+            "warp_exposure_stops_green": -0.1990905943941521,
+            "warp_midpoint_hue_green_cyan": 23.811082526748166,
+            "warp_midpoint_density_green_cyan": 0.1753542838528972,
+            "warp_radial_hue_offset_cyan": -4.292717742726865,
+            "warp_radial_density_cyan": 109.81777613936353,
+            "warp_exposure_stops_cyan": -0.17506582356071942,
+            "warp_midpoint_hue_cyan_blue": -25.935958361764165,
+            "warp_midpoint_density_cyan_blue": 0.21933642414932475,
+            "warp_radial_hue_offset_blue": -7.712201389408136,
+            "warp_radial_density_blue": 4.938980044950867,
+            "warp_exposure_stops_blue": -0.4233969243885982,
+            "warp_midpoint_hue_blue_magenta": 21.939748258083014,
+            "warp_midpoint_density_blue_magenta": -0.26391896910159585,
+            "warp_radial_hue_offset_magenta": 23.52640598025215,
+            "warp_radial_density_magenta": 72.37011508079908,
+            "warp_exposure_stops_magenta": -0.3196407839673041,
+            "warp_midpoint_hue_magenta_red": -2.8243401835162416,
+            "warp_midpoint_density_magenta_red": 0.15207318061455966,
+            "warp_neutral_protection": 0.5911533938082691,
+            "compression_strength": 0.4655211642701254,
+            "compression_knee": 0.8999105452338438,
+            "compression_density": -0.24397971568389326
+          },
+          "losses": {
+            "train": {
+              "cam": 0.06406968819746074,
+              "oklch": 0.06095021797625618,
+              "oklch-plus": 0.05841971267423965,
+              "mix": 0.06114653961598552
+            },
+            "holdout": {
+              "cam": 0.06276176097325441,
+              "oklch": 0.05979690215338852,
+              "oklch-plus": 0.057877879303752024,
+              "mix": 0.06014551414346498
+            },
+            "uniform_holdout": {
+              "cam": 0.9133285900680225,
+              "oklch": 1.0004177819464086,
+              "oklch-plus": 0.8023737223013188,
+              "mix": 0.9053733647719167
+            }
+          },
+          "hits": [
+            "yb_balance"
+          ],
+          "steps": 500
+        },
+        {
+          "grade": "evm1-rgc-5219-evp1-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": 0.45681601856555254,
+            "source_x": 0.3263284054464142,
+            "source_y": 0.3393623290060421,
+            "cr_balance": 0.4379094827520045,
+            "yb_balance": -1.9549488657226575,
+            "cr_spread": -60.25002881302592,
+            "yb_spread": -92.25262370780123,
+            "cr_heading": 2.7069222681190865,
+            "yb_heading": -9.555030455228234,
+            "input_low_midtones_ev": 7.13593800339667,
+            "input_midtones_ev": 0.5591034216898223,
+            "input_highlights_ev": -0.10654866634558065,
+            "midtone_contrast": -0.11096830208402608,
+            "white_contrast": 0.025013097467251333,
+            "merged_black_level": 15.048703330677748,
+            "toning_shadows_a": -2.493224027569667,
+            "toning_shadows_b": -3.230036165777477,
+            "toning_low_midtones_a": -0.6249826715317823,
+            "toning_low_midtones_b": -1.1328177465095024,
+            "toning_midtones_a": 1.8279128189662543,
+            "toning_midtones_b": 1.4903216188629926,
+            "toning_white_a": 0.8731975773085026,
+            "toning_white_b": 5.142556330808048,
+            "toning_highlights_a": 1.746766012255847,
+            "toning_highlights_b": 9.815549407389696,
+            "saturation_contrast": 1.1622237431787252,
+            "saturation_stops": 1.884819574278338,
+            "shadow_saturation": 0.43633258410212195,
+            "highlight_saturation": -0.27227613055572153,
+            "warp_radial_hue_offset_red": 11.260136971079277,
+            "warp_radial_density_red": 38.19649812471866,
+            "warp_exposure_stops_red": 0.5151894827283816,
+            "warp_midpoint_hue_red_yellow": 1.5011906954182308,
+            "warp_midpoint_density_red_yellow": 0.0721591628368492,
+            "warp_radial_hue_offset_yellow": -4.257456778467684,
+            "warp_radial_density_yellow": 55.83292001124457,
+            "warp_exposure_stops_yellow": 0.19985325538187704,
+            "warp_midpoint_hue_yellow_green": -22.75366765502426,
+            "warp_midpoint_density_yellow_green": -0.06251855261648942,
+            "warp_radial_hue_offset_green": 4.079635796433962,
+            "warp_radial_density_green": 23.08782123648443,
+            "warp_exposure_stops_green": -0.22864654442125665,
+            "warp_midpoint_hue_green_cyan": 34.354901851873905,
+            "warp_midpoint_density_green_cyan": 0.09996566298133547,
+            "warp_radial_hue_offset_cyan": 5.911370487472709,
+            "warp_radial_density_cyan": 121.29302188387547,
+            "warp_exposure_stops_cyan": -0.2440024269499872,
+            "warp_midpoint_hue_cyan_blue": -24.153059552183137,
+            "warp_midpoint_density_cyan_blue": 0.08677332574330254,
+            "warp_radial_hue_offset_blue": -0.5310530319317195,
+            "warp_radial_density_blue": 70.39037463508143,
+            "warp_exposure_stops_blue": -0.449615856863921,
+            "warp_midpoint_hue_blue_magenta": -5.777842744458553,
+            "warp_midpoint_density_blue_magenta": -0.07574638097248987,
+            "warp_radial_hue_offset_magenta": 12.245655708010162,
+            "warp_radial_density_magenta": 40.71509170562527,
+            "warp_exposure_stops_magenta": -0.26143685102621617,
+            "warp_midpoint_hue_magenta_red": -14.037634400623645,
+            "warp_midpoint_density_magenta_red": 0.18696678718312065,
+            "warp_neutral_protection": 0.6283348028107252,
+            "compression_strength": 0.7152787389811177,
+            "compression_knee": 0.9210139067189339,
+            "compression_density": 0.12328574258108449
+          },
+          "losses": {
+            "train": {
+              "cam": 0.05006589499059054,
+              "oklch": 0.05390014425367271,
+              "oklch-plus": 0.03765112567210176,
+              "mix": 0.047205721638788334
+            },
+            "holdout": {
+              "cam": 0.05041032408430579,
+              "oklch": 0.05467875009894604,
+              "oklch-plus": 0.03779390107765151,
+              "mix": 0.04762765842030112
+            },
+            "uniform_holdout": {
+              "cam": 0.5841826241430682,
+              "oklch": 0.7940778340085262,
+              "oklch-plus": 0.4356443065584032,
+              "mix": 0.6046349215699992
+            }
+          },
+          "hits": [],
+          "steps": 500
+        },
+        {
+          "grade": "evm2-rgc-5219-evp2-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": 0.35510928986972967,
+            "source_x": 0.3279586302754108,
+            "source_y": 0.32390270916945046,
+            "cr_balance": -0.08974180195534953,
+            "yb_balance": -2.0,
+            "cr_spread": -78.81141394586243,
+            "yb_spread": -94.62988596554973,
+            "cr_heading": 0.8352481086416219,
+            "yb_heading": -26.053189152354463,
+            "input_low_midtones_ev": 7.512882047917194,
+            "input_midtones_ev": 0.4036363592726422,
+            "input_highlights_ev": -0.32393474177477755,
+            "midtone_contrast": -0.17654941481291142,
+            "white_contrast": 0.22156432308832597,
+            "merged_black_level": 25.972309640455677,
+            "toning_shadows_a": -9.580226858316138,
+            "toning_shadows_b": -20.02091084158974,
+            "toning_low_midtones_a": -1.7177488432791819,
+            "toning_low_midtones_b": -2.075200816444152,
+            "toning_midtones_a": 2.3641226221622986,
+            "toning_midtones_b": 0.06495677894102414,
+            "toning_white_a": 3.7966503450890627,
+            "toning_white_b": 2.4129270032849917,
+            "toning_highlights_a": 3.9115327980261583,
+            "toning_highlights_b": 7.74931665053586,
+            "saturation_contrast": 0.9254757034086426,
+            "saturation_stops": 1.7771967980263064,
+            "shadow_saturation": -0.8168230753510808,
+            "highlight_saturation": 0.07172935273835046,
+            "warp_radial_hue_offset_red": 16.12768998519735,
+            "warp_radial_density_red": 53.29743549581221,
+            "warp_exposure_stops_red": 0.24612144417311788,
+            "warp_midpoint_hue_red_yellow": 12.076845138178115,
+            "warp_midpoint_density_red_yellow": 0.026152555876066463,
+            "warp_radial_hue_offset_yellow": 10.704813648086883,
+            "warp_radial_density_yellow": 88.70633181878054,
+            "warp_exposure_stops_yellow": 0.12530053489783688,
+            "warp_midpoint_hue_yellow_green": -15.632705030385537,
+            "warp_midpoint_density_yellow_green": 0.010327084698732225,
+            "warp_radial_hue_offset_green": 4.754756635895461,
+            "warp_radial_density_green": 65.00259935456805,
+            "warp_exposure_stops_green": 0.001028171500482511,
+            "warp_midpoint_hue_green_cyan": 6.984305116940305,
+            "warp_midpoint_density_green_cyan": 0.09141974844904399,
+            "warp_radial_hue_offset_cyan": 11.357593149999246,
+            "warp_radial_density_cyan": 88.19770683862444,
+            "warp_exposure_stops_cyan": -0.08325302172701932,
+            "warp_midpoint_hue_cyan_blue": 9.202728464842863,
+            "warp_midpoint_density_cyan_blue": -0.03718275796373938,
+            "warp_radial_hue_offset_blue": 19.316578380773763,
+            "warp_radial_density_blue": 120.74990148757371,
+            "warp_exposure_stops_blue": -0.32866404440364616,
+            "warp_midpoint_hue_blue_magenta": -44.97084739696345,
+            "warp_midpoint_density_blue_magenta": -0.2138017631498561,
+            "warp_radial_hue_offset_magenta": 11.651620691126851,
+            "warp_radial_density_magenta": 90.98065853821188,
+            "warp_exposure_stops_magenta": -0.33154787746554515,
+            "warp_midpoint_hue_magenta_red": -26.215203725252522,
+            "warp_midpoint_density_magenta_red": 0.2074439313066463,
+            "warp_neutral_protection": 0.5124067440227935,
+            "compression_strength": 0.49669297523052763,
+            "compression_knee": 0.6811386262332074,
+            "compression_density": 1.0
+          },
+          "losses": {
+            "train": {
+              "cam": 0.011401009655067774,
+              "oklch": 0.010163739123376075,
+              "oklch-plus": 0.009878803490323461,
+              "mix": 0.010481184089589105
+            },
+            "holdout": {
+              "cam": 0.011454089376536457,
+              "oklch": 0.010264854254048536,
+              "oklch-plus": 0.009946421861588884,
+              "mix": 0.010555121830724623
+            },
+            "uniform_holdout": {
+              "cam": 0.17693117102231432,
+              "oklch": 0.19960974588166738,
+              "oklch-plus": 0.15315300518330968,
+              "mix": 0.1765646406957638
+            }
+          },
+          "hits": [
+            "yb_balance",
+            "compression_density"
+          ],
+          "steps": 500
+        },
+        {
+          "grade": "ev0-rgc-8547",
+          "mode": "xyz",
+          "controls": {
+            "exposure": -6.0,
+            "source_x": 0.3179867596952439,
+            "source_y": 0.3576978609929847,
+            "cr_balance": -0.6711620299891738,
+            "yb_balance": -0.9720133699753357,
+            "cr_spread": -53.152119418075564,
+            "yb_spread": -66.91001680155499,
+            "cr_heading": 11.782578233165793,
+            "yb_heading": -7.253163438595152,
+            "input_low_midtones_ev": -0.4269507705950806,
+            "input_midtones_ev": -4.735802018982336,
+            "input_highlights_ev": 2.658830464791876,
+            "midtone_contrast": 1.5603530227967712,
+            "white_contrast": -0.027758861958579573,
+            "merged_black_level": 11.06077263357746,
+            "toning_shadows_a": 21.146117952286957,
+            "toning_shadows_b": -8.798668740902556,
+            "toning_low_midtones_a": -1.2712007526545506,
+            "toning_low_midtones_b": 4.593605748117824,
+            "toning_midtones_a": -9.554772154859265,
+            "toning_midtones_b": 23.809022230169475,
+            "toning_white_a": 8.115083003476101,
+            "toning_white_b": -11.249436588144498,
+            "toning_highlights_a": -5.806073429135324,
+            "toning_highlights_b": -44.77824165072244,
+            "saturation_contrast": 1.1128320756480639,
+            "saturation_stops": -1.3721652408678915,
+            "shadow_saturation": 0.37542310685008795,
+            "highlight_saturation": -1.2999897768048403,
+            "warp_radial_hue_offset_red": 2.17407763399504,
+            "warp_radial_density_red": 109.4272208551871,
+            "warp_exposure_stops_red": -0.41352772707198904,
+            "warp_midpoint_hue_red_yellow": 3.647153147247039,
+            "warp_midpoint_density_red_yellow": -0.13806782852424904,
+            "warp_radial_hue_offset_yellow": 6.4141859446146725,
+            "warp_radial_density_yellow": 79.04278670126627,
+            "warp_exposure_stops_yellow": -0.28201728070590715,
+            "warp_midpoint_hue_yellow_green": 8.615271650112163,
+            "warp_midpoint_density_yellow_green": -0.1305226957575476,
+            "warp_radial_hue_offset_green": 9.974261081088656,
+            "warp_radial_density_green": 114.8652174384004,
+            "warp_exposure_stops_green": -0.34293801016274883,
+            "warp_midpoint_hue_green_cyan": -22.160600933126148,
+            "warp_midpoint_density_green_cyan": 0.04012791259004822,
+            "warp_radial_hue_offset_cyan": 5.382844098550066,
+            "warp_radial_density_cyan": 120.66441166722811,
+            "warp_exposure_stops_cyan": -0.37979876257070466,
+            "warp_midpoint_hue_cyan_blue": -8.800461233941363,
+            "warp_midpoint_density_cyan_blue": -0.04219959284659791,
+            "warp_radial_hue_offset_blue": 2.2610447374254363,
+            "warp_radial_density_blue": 109.83301381710146,
+            "warp_exposure_stops_blue": -0.5109405755622838,
+            "warp_midpoint_hue_blue_magenta": 17.947287360514366,
+            "warp_midpoint_density_blue_magenta": 0.068468532517445,
+            "warp_radial_hue_offset_magenta": 6.24173713789753,
+            "warp_radial_density_magenta": 120.6791116488227,
+            "warp_exposure_stops_magenta": -0.5055224227089659,
+            "warp_midpoint_hue_magenta_red": 2.0015750124468354,
+            "warp_midpoint_density_magenta_red": 0.07112612343758862,
+            "warp_neutral_protection": 0.013160084773005093
+          },
+          "losses": {
+            "train": {
+              "cam": 0.004291248604025729,
+              "oklch": 0.0011662678758540873,
+              "oklch-plus": 0.0038373487325352204,
+              "mix": 0.0030982884041383454
+            },
+            "holdout": {
+              "cam": 0.004389554126018085,
+              "oklch": 0.0012709114014938824,
+              "oklch-plus": 0.0038858185694850655,
+              "mix": 0.0031820946989990113
+            },
+            "uniform_holdout": {
+              "cam": 0.06798325897197291,
+              "oklch": 0.03699680055998518,
+              "oklch-plus": 0.06501778574338202,
+              "mix": 0.056665948425113376
+            }
+          },
+          "hits": [
+            "exposure"
+          ],
+          "steps": 500
+        },
+        {
+          "grade": "ev0-rgc-8547-ev0-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": -6.0,
+            "source_x": 0.3065812994391121,
+            "source_y": 0.19143767760505923,
+            "cr_balance": -0.5209325643909035,
+            "yb_balance": -1.467267918034666,
+            "cr_spread": -69.03888922648684,
+            "yb_spread": -78.20877866938527,
+            "cr_heading": 32.95745821673569,
+            "yb_heading": -9.90287149324078,
+            "input_low_midtones_ev": 0.7292687956171863,
+            "input_midtones_ev": -4.958123483396746,
+            "input_highlights_ev": 2.6537439929950897,
+            "midtone_contrast": 1.928096089430707,
+            "white_contrast": 1.0864582172601622,
+            "merged_black_level": 10.297102499040639,
+            "toning_shadows_a": -9.069496127171078,
+            "toning_shadows_b": -1.6218579321753737,
+            "toning_low_midtones_a": 4.200553987145213,
+            "toning_low_midtones_b": -6.33329688883542,
+            "toning_midtones_a": 13.491912034172728,
+            "toning_midtones_b": -2.321256406896275,
+            "toning_white_a": 1.900476895663104,
+            "toning_white_b": -13.863884521179699,
+            "toning_highlights_a": 37.908038415361595,
+            "toning_highlights_b": -76.00624856609824,
+            "saturation_contrast": 2.596357061620908,
+            "saturation_stops": 0.6286263117693682,
+            "shadow_saturation": 0.4867787248362978,
+            "highlight_saturation": -1.459952942231207,
+            "warp_radial_hue_offset_red": -2.6358162981718465,
+            "warp_radial_density_red": 61.094150717607306,
+            "warp_exposure_stops_red": -0.24280875044899441,
+            "warp_midpoint_hue_red_yellow": -21.268924139644852,
+            "warp_midpoint_density_red_yellow": -0.17714195968997581,
+            "warp_radial_hue_offset_yellow": -5.8311386107952785,
+            "warp_radial_density_yellow": 86.57526876497903,
+            "warp_exposure_stops_yellow": -0.1909421398541351,
+            "warp_midpoint_hue_yellow_green": -9.432978912195807,
+            "warp_midpoint_density_yellow_green": 0.1574660505176526,
+            "warp_radial_hue_offset_green": -19.10831550270413,
+            "warp_radial_density_green": 63.49786629681216,
+            "warp_exposure_stops_green": -0.23013367393002082,
+            "warp_midpoint_hue_green_cyan": -2.226751084006125,
+            "warp_midpoint_density_green_cyan": -0.07686456559327759,
+            "warp_radial_hue_offset_cyan": 1.9463758621516831,
+            "warp_radial_density_cyan": 29.65083122232579,
+            "warp_exposure_stops_cyan": -0.23772699816980625,
+            "warp_midpoint_hue_cyan_blue": 42.06333053738484,
+            "warp_midpoint_density_cyan_blue": -0.30318870422189625,
+            "warp_radial_hue_offset_blue": -2.1501463364923836,
+            "warp_radial_density_blue": 29.51660115998598,
+            "warp_exposure_stops_blue": -0.34270321742715515,
+            "warp_midpoint_hue_blue_magenta": -32.060565585133446,
+            "warp_midpoint_density_blue_magenta": -0.7616905763661644,
+            "warp_radial_hue_offset_magenta": -30.2422689652453,
+            "warp_radial_density_magenta": 13.02044701331674,
+            "warp_exposure_stops_magenta": -0.40582637368556695,
+            "warp_midpoint_hue_magenta_red": 32.05324777807823,
+            "warp_midpoint_density_magenta_red": 0.05794254086718498,
+            "warp_neutral_protection": 0.013157029912766053,
+            "compression_strength": 0.7886782264460004,
+            "compression_knee": 0.25658207418068923,
+            "compression_density": -0.07424555734422023
+          },
+          "losses": {
+            "train": {
+              "cam": 0.0030395592087827804,
+              "oklch": 0.0014792850282809458,
+              "oklch-plus": 0.003781136627382624,
+              "mix": 0.0027666602881487833
+            },
+            "holdout": {
+              "cam": 0.0031146143246456454,
+              "oklch": 0.00151699247022476,
+              "oklch-plus": 0.003866002923608381,
+              "mix": 0.002832536572826262
+            },
+            "uniform_holdout": {
+              "cam": 0.06495573869289209,
+              "oklch": 0.039946697357997774,
+              "oklch-plus": 0.06924359025413906,
+              "mix": 0.05804867543500964
+            }
+          },
+          "hits": [
+            "exposure"
+          ],
+          "steps": 500
+        },
+        {
+          "grade": "evm1-rgc-8547-evp1-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": -2.559141510193644,
+            "source_x": 0.38294439003712766,
+            "source_y": 0.3152503540247049,
+            "cr_balance": -0.5635811787239637,
+            "yb_balance": -1.0429531019498537,
+            "cr_spread": -49.77970629239382,
+            "yb_spread": -71.79154628688144,
+            "cr_heading": 13.12755371763464,
+            "yb_heading": -10.167948859133702,
+            "input_low_midtones_ev": 4.802347166915676,
+            "input_midtones_ev": -0.8622181993656686,
+            "input_highlights_ev": 2.7772330477138634,
+            "midtone_contrast": 0.4307874067431492,
+            "white_contrast": -1.583994842932946,
+            "merged_black_level": 12.284361536742137,
+            "toning_shadows_a": -5.408981832794197,
+            "toning_shadows_b": -14.02304915383877,
+            "toning_low_midtones_a": 3.2974207886145024,
+            "toning_low_midtones_b": 3.617840884042465,
+            "toning_midtones_a": 11.724732593543123,
+            "toning_midtones_b": 22.804813009908727,
+            "toning_white_a": 12.542996181008562,
+            "toning_white_b": 25.100785917791384,
+            "toning_highlights_a": -7.02603743181092,
+            "toning_highlights_b": -29.643358566672283,
+            "saturation_contrast": 1.2219945595992643,
+            "saturation_stops": -0.16178213623706217,
+            "shadow_saturation": 0.37290798155621996,
+            "highlight_saturation": -0.7701553524819804,
+            "warp_radial_hue_offset_red": 11.576200030737994,
+            "warp_radial_density_red": -6.510370751337007,
+            "warp_exposure_stops_red": 0.15735435714422108,
+            "warp_midpoint_hue_red_yellow": -1.3605796812702806,
+            "warp_midpoint_density_red_yellow": 0.0705933152759266,
+            "warp_radial_hue_offset_yellow": 2.8181607431961027,
+            "warp_radial_density_yellow": 25.03358811058331,
+            "warp_exposure_stops_yellow": 0.2369429527169964,
+            "warp_midpoint_hue_yellow_green": -23.39218188638408,
+            "warp_midpoint_density_yellow_green": 0.19520015622076858,
+            "warp_radial_hue_offset_green": -8.115036188245881,
+            "warp_radial_density_green": -7.7593087768892985,
+            "warp_exposure_stops_green": 0.3236638875261155,
+            "warp_midpoint_hue_green_cyan": 4.839476448131833,
+            "warp_midpoint_density_green_cyan": -0.35667640034859993,
+            "warp_radial_hue_offset_cyan": 17.856901665665163,
+            "warp_radial_density_cyan": 33.93266253243584,
+            "warp_exposure_stops_cyan": -0.039235944716349946,
+            "warp_midpoint_hue_cyan_blue": 28.06492649731625,
+            "warp_midpoint_density_cyan_blue": 0.08294376384791424,
+            "warp_radial_hue_offset_blue": 3.225086531095286,
+            "warp_radial_density_blue": 114.49334847681729,
+            "warp_exposure_stops_blue": -0.28117099145216096,
+            "warp_midpoint_hue_blue_magenta": -24.009045474097718,
+            "warp_midpoint_density_blue_magenta": -0.27185085307527546,
+            "warp_radial_hue_offset_magenta": -32.01355385499343,
+            "warp_radial_density_magenta": 34.25044391741301,
+            "warp_exposure_stops_magenta": -0.46909728375362203,
+            "warp_midpoint_hue_magenta_red": 26.392507915132768,
+            "warp_midpoint_density_magenta_red": -0.5254437111786967,
+            "warp_neutral_protection": 0.42910327242528196,
+            "compression_strength": 0.4322322159567919,
+            "compression_knee": 0.6738722357484891,
+            "compression_density": 0.1336833840877253
+          },
+          "losses": {
+            "train": {
+              "cam": 0.002570724324384474,
+              "oklch": 0.001674596316174462,
+              "oklch-plus": 0.003133407092583595,
+              "mix": 0.0024595759110475103
+            },
+            "holdout": {
+              "cam": 0.0025830965859417916,
+              "oklch": 0.001686622076955513,
+              "oklch-plus": 0.0031322962103096422,
+              "mix": 0.002467338291068982
+            },
+            "uniform_holdout": {
+              "cam": 0.08252713847774537,
+              "oklch": 0.06406136614580138,
+              "oklch-plus": 0.09236379657664297,
+              "mix": 0.07965076706672991
+            }
+          },
+          "hits": [],
+          "steps": 500
+        },
+        {
+          "grade": "evm2-rgc-8547-evp2-rgc-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": -1.4293012280260333,
+            "source_x": 0.3423801028426695,
+            "source_y": 0.28730769554150687,
+            "cr_balance": -0.6287330434523208,
+            "yb_balance": -1.3444439480612673,
+            "cr_spread": -80.22455502398184,
+            "yb_spread": -90.40469453748221,
+            "cr_heading": 12.53497192092965,
+            "yb_heading": -18.47789700084502,
+            "input_low_midtones_ev": 6.431559543739661,
+            "input_midtones_ev": 0.04625486074209698,
+            "input_highlights_ev": 2.2623300686778953,
+            "midtone_contrast": -0.12310737812742012,
+            "white_contrast": 0.4896313411785911,
+            "merged_black_level": 22.163268276155172,
+            "toning_shadows_a": 7.814348589960801,
+            "toning_shadows_b": -6.724854427821342,
+            "toning_low_midtones_a": 1.011375460328324,
+            "toning_low_midtones_b": -1.2602603666186525,
+            "toning_midtones_a": 3.2812567488141866,
+            "toning_midtones_b": 2.9337442585452465,
+            "toning_white_a": 5.6011071658851534,
+            "toning_white_b": 8.608783521304304,
+            "toning_highlights_a": 7.925422092520648,
+            "toning_highlights_b": 7.918039562057501,
+            "saturation_contrast": 1.1304012066424078,
+            "saturation_stops": 1.3636989898288032,
+            "shadow_saturation": -0.06702153676188471,
+            "highlight_saturation": -0.12356831399180712,
+            "warp_radial_hue_offset_red": 20.725564286135295,
+            "warp_radial_density_red": -9.473221875135579,
+            "warp_exposure_stops_red": 0.010463053724085736,
+            "warp_midpoint_hue_red_yellow": 21.948843477908113,
+            "warp_midpoint_density_red_yellow": 0.08902666356011024,
+            "warp_radial_hue_offset_yellow": 7.487050409447818,
+            "warp_radial_density_yellow": 52.94303589613216,
+            "warp_exposure_stops_yellow": 0.09286267208956556,
+            "warp_midpoint_hue_yellow_green": -21.179232132295922,
+            "warp_midpoint_density_yellow_green": 0.17870444375786798,
+            "warp_radial_hue_offset_green": -13.407727703447563,
+            "warp_radial_density_green": 6.462000019641778,
+            "warp_exposure_stops_green": 0.13838578989397332,
+            "warp_midpoint_hue_green_cyan": -2.5288477578384203,
+            "warp_midpoint_density_green_cyan": -0.3089177003685136,
+            "warp_radial_hue_offset_cyan": 15.899102858119818,
+            "warp_radial_density_cyan": 7.009082197108825,
+            "warp_exposure_stops_cyan": 0.049838052182161974,
+            "warp_midpoint_hue_cyan_blue": 54.11700571401826,
+            "warp_midpoint_density_cyan_blue": -0.025117126816992963,
+            "warp_radial_hue_offset_blue": 6.971976692243317,
+            "warp_radial_density_blue": 100.93599774214832,
+            "warp_exposure_stops_blue": -0.09251118255419222,
+            "warp_midpoint_hue_blue_magenta": 68.44686817608294,
+            "warp_midpoint_density_blue_magenta": 0.08040305015349158,
+            "warp_radial_hue_offset_magenta": -24.70053992479839,
+            "warp_radial_density_magenta": 40.86734197217055,
+            "warp_exposure_stops_magenta": -0.14759333120960183,
+            "warp_midpoint_hue_magenta_red": -17.54628211045464,
+            "warp_midpoint_density_magenta_red": -0.5638829103610852,
+            "warp_neutral_protection": 0.1244956175635756,
+            "compression_strength": 0.8956531855651603,
+            "compression_knee": 0.6337128888500263,
+            "compression_density": 0.698892811512342
+          },
+          "losses": {
+            "train": {
+              "cam": 0.002332213776711854,
+              "oklch": 0.0012657295167105198,
+              "oklch-plus": 0.002508546501790277,
+              "mix": 0.0020354965984042167
+            },
+            "holdout": {
+              "cam": 0.0023138510175030316,
+              "oklch": 0.0012656655509036769,
+              "oklch-plus": 0.0025121538432161103,
+              "mix": 0.002030556803874273
+            },
+            "uniform_holdout": {
+              "cam": 0.06290239707962215,
+              "oklch": 0.0505524988378929,
+              "oklch-plus": 0.06181886145591538,
+              "mix": 0.05842458579114348
+            }
+          },
+          "hits": [],
+          "steps": 500
+        },
+        {
+          "grade": "ev0-2383fix",
+          "mode": "aces",
+          "controls": {
+            "exposure": 0.30068658152561945,
+            "source_x": 0.29428817380269046,
+            "source_y": 0.2810418481816128,
+            "cr_balance": 0.060699477842083294,
+            "yb_balance": 1.4275496729259962,
+            "cr_spread": -8.728501246822134,
+            "yb_spread": 150.0,
+            "cr_heading": -5.793809167969243,
+            "yb_heading": 9.071978768367757,
+            "input_low_midtones_ev": 4.841957157540859,
+            "input_midtones_ev": 0.28894172421545494,
+            "input_highlights_ev": -0.14659377253910433,
+            "midtone_contrast": 0.08125241822155171,
+            "white_contrast": -0.02907387226493363,
+            "merged_black_level": 6.36061720413925,
+            "toning_shadows_a": -1.420985272761925,
+            "toning_shadows_b": -0.5996663434379741,
+            "toning_low_midtones_a": -0.5371233093330545,
+            "toning_low_midtones_b": -3.1869546957171906,
+            "toning_midtones_a": 0.7304908091059872,
+            "toning_midtones_b": -4.691340702254713,
+            "toning_white_a": 1.803517055371401,
+            "toning_white_b": -6.452863703990012,
+            "toning_highlights_a": 2.133145911278689,
+            "toning_highlights_b": -10.32883028311727,
+            "saturation_contrast": 1.5547287679313788,
+            "saturation_stops": 1.8807549405995374,
+            "shadow_saturation": 0.44665467438874806,
+            "highlight_saturation": -0.048187688925705574,
+            "warp_radial_hue_offset_red": 22.245203446296813,
+            "warp_radial_density_red": -41.29462459451973,
+            "warp_exposure_stops_red": 0.12435661693114852,
+            "warp_midpoint_hue_red_yellow": 11.647822236225835,
+            "warp_midpoint_density_red_yellow": 0.21333311744267758,
+            "warp_radial_hue_offset_yellow": -9.510646101518091,
+            "warp_radial_density_yellow": -23.74708580023058,
+            "warp_exposure_stops_yellow": -0.08718944784141835,
+            "warp_midpoint_hue_yellow_green": -42.1334516598851,
+            "warp_midpoint_density_yellow_green": 0.13121495730941435,
+            "warp_radial_hue_offset_green": -8.130273008028752,
+            "warp_radial_density_green": -63.38846861400001,
+            "warp_exposure_stops_green": -0.1953945952279994,
+            "warp_midpoint_hue_green_cyan": 29.167649320456192,
+            "warp_midpoint_density_green_cyan": -0.10556140408149028,
+            "warp_radial_hue_offset_cyan": 19.090602165972655,
+            "warp_radial_density_cyan": -54.470906512274794,
+            "warp_exposure_stops_cyan": -0.06296923309412672,
+            "warp_midpoint_hue_cyan_blue": -25.430084944112693,
+            "warp_midpoint_density_cyan_blue": 0.14458003093213279,
+            "warp_radial_hue_offset_blue": 20.080530201577176,
+            "warp_radial_density_blue": -57.997534560910466,
+            "warp_exposure_stops_blue": 0.09076987435212214,
+            "warp_midpoint_hue_blue_magenta": -44.584894393885875,
+            "warp_midpoint_density_blue_magenta": 0.08775332609468811,
+            "warp_radial_hue_offset_magenta": 10.190708266958666,
+            "warp_radial_density_magenta": -63.37097612493947,
+            "warp_exposure_stops_magenta": -0.13290313634072692,
+            "warp_midpoint_hue_magenta_red": -0.14276385181277362,
+            "warp_midpoint_density_magenta_red": 0.03785922019590804,
+            "warp_neutral_protection": 0.42629983453881265,
+            "compression_strength": 0.37460487852402935,
+            "compression_knee": 0.99999,
+            "compression_density": 0.7304956569406972
+          },
+          "losses": {
+            "train": {
+              "cam": 0.12066067826239354,
+              "oklch": 0.1345216200507031,
+              "oklch-plus": 0.11350364860030619,
+              "mix": 0.12289531563780094
+            },
+            "holdout": {
+              "cam": 0.13028324275699568,
+              "oklch": 0.1439400830888243,
+              "oklch-plus": 0.12428329676512626,
+              "mix": 0.13283554087031543
+            },
+            "uniform_holdout": {
+              "cam": 2.07289127924056,
+              "oklch": 3.302750726439886,
+              "oklch-plus": 1.7094883129984246,
+              "mix": 2.36171010622629
+            }
+          },
+          "hits": [
+            "yb_spread",
+            "compression_knee"
+          ],
+          "steps": 500
+        }
+      ],
+      "layout": [
+        1.291418294596448,
+        44.93860783377987,
+        206.87203556583208,
+        0.44061290830431693,
+        19.66099171165414,
+        56.86439211712187,
+        206.87203556583208,
+        45.0,
+        0.59,
+        0.1,
+        0.175,
+        0.375,
+        0.525,
+        206.87203556583208
+      ],
+      "fit": {
+        "changes": {
+          "ev0-rgc-5219": 3.4026498637759417,
+          "ev0-rgc-5219-ev0-rgc-2383fix": -0.4374469820181526,
+          "evm1-rgc-5219-evp1-rgc-2383fix": 1.6882660621827084,
+          "evm2-rgc-5219-evp2-rgc-2383fix": 1.0717723511966426,
+          "ev0-rgc-8547": 6.496482212394072,
+          "ev0-rgc-8547-ev0-rgc-2383fix": 1.1766769793440934,
+          "evm1-rgc-8547-evp1-rgc-2383fix": -10.196565382539102,
+          "evm2-rgc-8547-evp2-rgc-2383fix": 5.969563161804414,
+          "ev0-2383fix": -4.513333431274336
+        },
+        "mean": 0.517562759429587,
+        "worst": 6.496482212394072,
+        "worst_grade": "ev0-rgc-8547",
+        "grade_hits": 5,
+        "blocked": 0,
+        "output_hits": 2,
+        "near": 13,
+        "pressure": 5,
+        "reasons": [],
+        "eligible": true
+      },
+      "name": "Toe \u00b7 Lift, 36 J Black"
+    }
+  },
+  "reference": {
+    "short": {
+      "pressure": 6,
+      "fits": [
+        {
+          "grade": "ev0-rgc-5219",
+          "losses": {
+            "holdout": {
+              "cam": 0.07400815390914833,
+              "oklch": 0.06356132080709481,
+              "oklch-plus": 0.0750827804474488,
+              "mix": 0.07088408505456399
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-5219-ev0-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.06309398815853517,
+              "oklch": 0.059410908303373026,
+              "oklch-plus": 0.058524402547829445,
+              "mix": 0.06034309966991255
+            }
+          }
+        },
+        {
+          "grade": "evm1-rgc-5219-evp1-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.04962429368092034,
+              "oklch": 0.05329808516732811,
+              "oklch-plus": 0.03718679717163616,
+              "mix": 0.04670305867329486
+            }
+          }
+        },
+        {
+          "grade": "evm2-rgc-5219-evp2-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.011326954682993535,
+              "oklch": 0.010123763017463492,
+              "oklch-plus": 0.009839222864963753,
+              "mix": 0.010429980188473595
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-8547",
+          "losses": {
+            "holdout": {
+              "cam": 0.004015167415742322,
+              "oklch": 0.00104087559288069,
+              "oklch-plus": 0.0036934745140293533,
+              "mix": 0.0029165058408841212
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-8547-ev0-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.003014293373922181,
+              "oklch": 0.0015434427446130248,
+              "oklch-plus": 0.00375143225175048,
+              "mix": 0.002769722790095229
+            }
+          }
+        },
+        {
+          "grade": "evm1-rgc-8547-evp1-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.002872403679502702,
+              "oklch": 0.001744882573393038,
+              "oklch-plus": 0.0035585912023663934,
+              "mix": 0.0027252924850873776
+            }
+          }
+        },
+        {
+          "grade": "evm2-rgc-8547-evp2-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.002188026538412846,
+              "oklch": 0.0012123213441157653,
+              "oklch-plus": 0.00234534010342392,
+              "mix": 0.0019152293286508438
+            }
+          }
+        },
+        {
+          "grade": "ev0-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.1385554314296332,
+              "oklch": 0.1448805635894775,
+              "oklch-plus": 0.13384730502921885,
+              "mix": 0.1390944333494432
+            }
+          }
+        }
+      ]
+    },
+    "full": {
+      "pressure": 5,
+      "fits": [
+        {
+          "grade": "ev0-rgc-5219",
+          "losses": {
+            "holdout": {
+              "cam": 0.07882839944988244,
+              "oklch": 0.07164782484682287,
+              "oklch-plus": 0.08134152201198365,
+              "mix": 0.07727258210289632
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-5219-ev0-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.06315476787793863,
+              "oklch": 0.05954031047099494,
+              "oklch-plus": 0.058534246292637815,
+              "mix": 0.06040977488052379
+            }
+          }
+        },
+        {
+          "grade": "evm1-rgc-5219-evp1-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.04973999227616708,
+              "oklch": 0.053533923207570555,
+              "oklch-plus": 0.037236863973874455,
+              "mix": 0.0468369264858707
+            }
+          }
+        },
+        {
+          "grade": "evm2-rgc-5219-evp2-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.011336552235128078,
+              "oklch": 0.010154625061672048,
+              "oklch-plus": 0.00983840637978311,
+              "mix": 0.010443194558861078
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-8547",
+          "losses": {
+            "holdout": {
+              "cam": 0.004131127888590952,
+              "oklch": 0.0010538288837719405,
+              "oklch-plus": 0.0037789863539069027,
+              "mix": 0.0029879810420899316
+            }
+          }
+        },
+        {
+          "grade": "ev0-rgc-8547-ev0-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.003056191703915733,
+              "oklch": 0.0015328640945931678,
+              "oklch-plus": 0.003809727371859139,
+              "mix": 0.00279959439012268
+            }
+          }
+        },
+        {
+          "grade": "evm1-rgc-8547-evp1-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.002888135253398564,
+              "oklch": 0.0017735224304252937,
+              "oklch-plus": 0.0035808053185519316,
+              "mix": 0.0027474876674585965
+            }
+          }
+        },
+        {
+          "grade": "evm2-rgc-8547-evp2-rgc-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.0021881448847759937,
+              "oklch": 0.0012134361806958502,
+              "oklch-plus": 0.002346928440339251,
+              "mix": 0.001916169835270365
+            }
+          }
+        },
+        {
+          "grade": "ev0-2383fix",
+          "losses": {
+            "holdout": {
+              "cam": 0.13857003455265846,
+              "oklch": 0.14488326317395211,
+              "oklch-plus": 0.13388939202382158,
+              "mix": 0.1391142299168107
+            }
+          }
+        }
+      ]
+    }
+  },
+  "replay": {
+    "grades": {
+      "ev0-rgc-5219": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.015335066937638432,
+            "photo_p99": 2.4265535620932732e-06,
+            "photo_p999": 1.2287494217019437e-05,
+            "supported_max": 0.0019942752667995076,
+            "thresholds": {
+              "0.0001": {
+                "count": 261,
+                "photo_fraction": 2.2130461922850203e-05
+              },
+              "0.001": {
+                "count": 57,
+                "photo_fraction": 2.3045149684152877e-09
+              },
+              "0.01": {
+                "count": 5,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.0002694273317632003,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.015335066937638432,
+              "photo_p99": 1.0622023340068313e-06,
+              "photo_p999": 4.68010314032524e-06,
+              "supported_max": 0.0019942752667995076,
+              "thresholds": {
+                "0.0001": {
+                  "count": 235,
+                  "photo_fraction": 2.6967002134759642e-05
+                },
+                "0.001": {
+                  "count": 57,
+                  "photo_fraction": 8.316561373019087e-08
+                },
+                "0.01": {
+                  "count": 5,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027709949642068236
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.0002694273317632003,
+              "photo_p99": 2.428505517873245e-06,
+              "photo_p999": 1.2873592195134344e-05,
+              "supported_max": 0.0002694273317632003,
+              "thresholds": {
+                "0.0001": {
+                  "count": 26,
+                  "photo_fraction": 2.1992622102660217e-05
+                },
+                "0.001": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722900503579317
+            },
+            "worst": {
+              "index": 303288,
+              "source": [
+                -9.134001731872559,
+                5.865799903869629,
+                4.0863237380981445
+              ],
+              "opened": [
+                18.926706314086914,
+                74.30016326904297,
+                -315.1996765136719
+              ],
+              "recovered": [
+                -9.063387870788574,
+                5.8371171951293945,
+                4.00832462310791
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "ev0-rgc-5219-ev0-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.025356951781009853,
+            "photo_p99": 2.8045293279088953e-06,
+            "photo_p999": 5.374337357450433e-06,
+            "supported_max": 0.01740132361352631,
+            "thresholds": {
+              "0.0001": {
+                "count": 232,
+                "photo_fraction": 4.190691525999937e-05
+              },
+              "0.001": {
+                "count": 25,
+                "photo_fraction": 1.5218075827823691e-06
+              },
+              "0.01": {
+                "count": 2,
+                "photo_fraction": 7.103413531598192e-10
+              }
+            },
+            "nonnegative_max": 0.001772339125612741,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.025356951781009853,
+              "photo_p99": 1.935206063908386e-06,
+              "photo_p999": 1.2748589036480166e-05,
+              "supported_max": 0.01740132361352631,
+              "thresholds": {
+                "0.0001": {
+                  "count": 181,
+                  "photo_fraction": 0.0001752644798878564
+                },
+                "0.001": {
+                  "count": 24,
+                  "photo_fraction": 3.327745169248305e-05
+                },
+                "0.01": {
+                  "count": 2,
+                  "photo_fraction": 2.5631443341452453e-08
+                }
+              },
+              "weight": 0.027713669639938675
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.001772339125612741,
+              "photo_p99": 2.8136643962012036e-06,
+              "photo_p999": 5.307471662032786e-06,
+              "supported_max": 0.001772339125612741,
+              "thresholds": {
+                "0.0001": {
+                  "count": 51,
+                  "photo_fraction": 3.810574334728253e-05
+                },
+                "0.001": {
+                  "count": 1,
+                  "photo_fraction": 6.166571115895885e-07
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722863303600613
+            },
+            "worst": {
+              "index": 315889,
+              "source": [
+                -14.507627487182617,
+                -5.74418306350708,
+                12.861327171325684
+              ],
+              "opened": [
+                -126.46021270751953,
+                -422.13525390625,
+                1806.641845703125
+              ],
+              "recovered": [
+                -14.313261985778809,
+                -5.573171138763428,
+                12.595253944396973
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "evm1-rgc-5219-evp1-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.09267816635914466,
+            "photo_p99": 3.0676228342700173e-06,
+            "photo_p999": 5.899709136576792e-06,
+            "supported_max": 0.008157775366851925,
+            "thresholds": {
+              "0.0001": {
+                "count": 280,
+                "photo_fraction": 6.392944333361638e-05
+              },
+              "0.001": {
+                "count": 47,
+                "photo_fraction": 4.4799461896033685e-06
+              },
+              "0.01": {
+                "count": 3,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.003554226827960097,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.09267816635914466,
+              "photo_p99": 1.7857765000234236e-06,
+              "photo_p999": 8.022560651504582e-06,
+              "supported_max": 0.008157775366851925,
+              "thresholds": {
+                "0.0001": {
+                  "count": 223,
+                  "photo_fraction": 4.0530165051406014e-05
+                },
+                "0.001": {
+                  "count": 41,
+                  "photo_fraction": 5.590808083878498e-06
+                },
+                "0.01": {
+                  "count": 3,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027717662827799402
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.003554226827960097,
+              "photo_p99": 3.0778382734490027e-06,
+              "photo_p999": 5.881097379530035e-06,
+              "supported_max": 0.003554226827960097,
+              "thresholds": {
+                "0.0001": {
+                  "count": 57,
+                  "photo_fraction": 6.459650605916837e-05
+                },
+                "0.001": {
+                  "count": 6,
+                  "photo_fraction": 4.448277923857309e-06
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722823371722006
+            },
+            "worst": {
+              "index": 203211,
+              "source": [
+                -1.5510599613189697,
+                4.004352569580078,
+                -4.351306438446045
+              ],
+              "opened": [
+                -0.3915996253490448,
+                0.3538004159927368,
+                -0.01070810854434967
+              ],
+              "recovered": [
+                -1.699181079864502,
+                4.445218086242676,
+                -4.847255706787109
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "evm2-rgc-5219-evp2-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.0073633598393645396,
+            "photo_p99": 3.5421065002518066e-06,
+            "photo_p999": 6.5981328710598224e-06,
+            "supported_max": 0.005515965517634186,
+            "thresholds": {
+              "0.0001": {
+                "count": 201,
+                "photo_fraction": 1.8640743036391575e-05
+              },
+              "0.001": {
+                "count": 11,
+                "photo_fraction": 3.120475167300331e-06
+              },
+              "0.01": {
+                "count": 0,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.005515965517634186,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.0073633598393645396,
+              "photo_p99": 4.200793340863466e-06,
+              "photo_p999": 1.222446337384076e-05,
+              "supported_max": 0.0022584994275017013,
+              "thresholds": {
+                "0.0001": {
+                  "count": 166,
+                  "photo_fraction": 9.660641352982679e-06
+                },
+                "0.001": {
+                  "count": 8,
+                  "photo_fraction": 1.171395632875015e-10
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027715129498644908
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.005515965517634186,
+              "photo_p99": 3.5324596267371524e-06,
+              "photo_p999": 6.412162892323001e-06,
+              "supported_max": 0.005515965517634186,
+              "thresholds": {
+                "0.0001": {
+                  "count": 35,
+                  "photo_fraction": 1.8896722213500785e-05
+                },
+                "0.001": {
+                  "count": 3,
+                  "photo_fraction": 3.2094214519177955e-06
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722848705013551
+            },
+            "worst": {
+              "index": 135188,
+              "source": [
+                -0.5229579210281372,
+                -0.6093115210533142,
+                0.9174440503120422
+              ],
+              "opened": [
+                -0.45091933012008667,
+                -1.7359236478805542,
+                7.371516227722168
+              ],
+              "recovered": [
+                -0.5271298885345459,
+                -0.5974615812301636,
+                0.9091664552688599
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "ev0-rgc-8547": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.026118137022733898,
+            "photo_p99": 9.61944613895909e-06,
+            "photo_p999": 4.091047085915691e-05,
+            "supported_max": 0.002477895784706557,
+            "thresholds": {
+              "0.0001": {
+                "count": 114,
+                "photo_fraction": 8.373127277829225e-05
+              },
+              "0.001": {
+                "count": 7,
+                "photo_fraction": 3.857607281782477e-10
+              },
+              "0.01": {
+                "count": 1,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.0007188052797174622,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.026118137022733898,
+              "photo_p99": 1.1716780032292163e-06,
+              "photo_p999": 4.999999274861984e-06,
+              "supported_max": 0.002477895784706557,
+              "thresholds": {
+                "0.0001": {
+                  "count": 68,
+                  "photo_fraction": 1.183615761941673e-05
+                },
+                "0.001": {
+                  "count": 7,
+                  "photo_fraction": 1.3921379618554045e-08
+                },
+                "0.01": {
+                  "count": 1,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027709949642068236
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.0007188052797174622,
+              "photo_p99": 9.68222342278457e-06,
+              "photo_p999": 4.091047085915691e-05,
+              "supported_max": 0.00039563865241152093,
+              "thresholds": {
+                "0.0001": {
+                  "count": 46,
+                  "photo_fraction": 8.578026013533632e-05
+                },
+                "0.001": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722900503579317
+            },
+            "worst": {
+              "index": 83899,
+              "source": [
+                -1.3507072925567627,
+                1.262305736541748,
+                1.30352783203125
+              ],
+              "opened": [
+                -0.11699078977108002,
+                0.05252409353852272,
+                0.18034568428993225
+              ],
+              "recovered": [
+                -1.3974069356918335,
+                1.306147813796997,
+                1.3636916875839233
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "ev0-rgc-8547-ev0-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.1696621998565595,
+            "photo_p99": 5.368336784672932e-06,
+            "photo_p999": 1.692660081815934e-05,
+            "supported_max": 0.1696621998565595,
+            "thresholds": {
+              "0.0001": {
+                "count": 574,
+                "photo_fraction": 0.0001407588645941626
+              },
+              "0.001": {
+                "count": 75,
+                "photo_fraction": 5.134249950649813e-09
+              },
+              "0.01": {
+                "count": 8,
+                "photo_fraction": 9.004195078965005e-11
+              }
+            },
+            "nonnegative_max": 0.002527774763212697,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.1696621998565595,
+              "photo_p99": 2.092988181798595e-06,
+              "photo_p999": 1.4705857905862816e-05,
+              "supported_max": 0.1696621998565595,
+              "thresholds": {
+                "0.0001": {
+                  "count": 445,
+                  "photo_fraction": 6.158872247844553e-05
+                },
+                "0.001": {
+                  "count": 73,
+                  "photo_fraction": 1.809004561044548e-07
+                },
+                "0.01": {
+                  "count": 8,
+                  "photo_fraction": 3.2494564043680436e-09
+                }
+              },
+              "weight": 0.027709850382547745
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.002527774763212697,
+              "photo_p99": 5.4651581036607644e-06,
+              "photo_p999": 1.6932092033101514e-05,
+              "supported_max": 0.002527774763212697,
+              "thresholds": {
+                "0.0001": {
+                  "count": 129,
+                  "photo_fraction": 0.00014301517953642002
+                },
+                "0.001": {
+                  "count": 2,
+                  "photo_fraction": 1.249887987742535e-10
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722901496174522
+            },
+            "worst": {
+              "index": 132612,
+              "source": [
+                0.09285049140453339,
+                -0.7210419178009033,
+                1.0007213354110718
+              ],
+              "opened": [
+                -0.0060228644870221615,
+                -0.14303265511989594,
+                0.5813303589820862
+              ],
+              "recovered": [
+                0.11469189822673798,
+                -0.9366066455841064,
+                1.3401681184768677
+              ],
+              "weight": 9.004195078965005e-11
+            }
+          }
+        }
+      },
+      "evm1-rgc-8547-evp1-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.05439064160201733,
+            "photo_p99": 2.460762241369365e-06,
+            "photo_p999": 5.542503494126602e-06,
+            "supported_max": 0.0008286396505402558,
+            "thresholds": {
+              "0.0001": {
+                "count": 100,
+                "photo_fraction": 2.0013909217950823e-06
+              },
+              "0.001": {
+                "count": 7,
+                "photo_fraction": 0.0
+              },
+              "0.01": {
+                "count": 2,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.0008303848671922287,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.05439064160201733,
+              "photo_p99": 1.4821427916374392e-06,
+              "photo_p999": 9.35590593400581e-06,
+              "supported_max": 0.0008286396505402558,
+              "thresholds": {
+                "0.0001": {
+                  "count": 80,
+                  "photo_fraction": 2.666532081232222e-05
+                },
+                "0.001": {
+                  "count": 7,
+                  "photo_fraction": 0.0
+                },
+                "0.01": {
+                  "count": 2,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027709972581699858
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.0008303848671922287,
+              "photo_p99": 2.472630109603193e-06,
+              "photo_p999": 5.510409757460586e-06,
+              "supported_max": 0.00027021357916326953,
+              "thresholds": {
+                "0.0001": {
+                  "count": 20,
+                  "photo_fraction": 1.2984763574667931e-06
+                },
+                "0.001": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9722900274183002
+            },
+            "worst": {
+              "index": 226600,
+              "source": [
+                -6.310210704803467,
+                3.452390670776367,
+                8.08950138092041
+              ],
+              "opened": [
+                -0.27651602029800415,
+                -0.06099708378314972,
+                1.0653241872787476
+              ],
+              "recovered": [
+                -6.619452953338623,
+                3.5970895290374756,
+                8.583885192871094
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      },
+      "evm2-rgc-8547-evp2-rgc-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.08205413750853031,
+            "photo_p99": 3.775948846930513e-06,
+            "photo_p999": 7.068022136140623e-06,
+            "supported_max": 0.08205413750853031,
+            "thresholds": {
+              "0.0001": {
+                "count": 150,
+                "photo_fraction": 6.580621690125649e-07
+              },
+              "0.001": {
+                "count": 14,
+                "photo_fraction": 1.9769197059439567e-07
+              },
+              "0.01": {
+                "count": 2,
+                "photo_fraction": 1.9737029373856313e-07
+              }
+            },
+            "nonnegative_max": 0.08205413750853031,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.016122946658292846,
+              "photo_p99": 5.474577652420303e-06,
+              "photo_p999": 1.3799553422754488e-05,
+              "supported_max": 0.016122946658292846,
+              "thresholds": {
+                "0.0001": {
+                  "count": 117,
+                  "photo_fraction": 4.930754069282577e-07
+                },
+                "0.001": {
+                  "count": 13,
+                  "photo_fraction": 1.3283199274062795e-08
+                },
+                "0.01": {
+                  "count": 1,
+                  "photo_fraction": 1.6743977306730462e-09
+                }
+              },
+              "weight": 0.027709738566056963
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.08205413750853031,
+              "photo_p99": 3.723352545508497e-06,
+              "photo_p999": 6.741266248392861e-06,
+              "supported_max": 0.08205413750853031,
+              "thresholds": {
+                "0.0001": {
+                  "count": 33,
+                  "photo_fraction": 6.627642011376979e-07
+                },
+                "0.001": {
+                  "count": 1,
+                  "photo_fraction": 2.0294751931812562e-07
+                },
+                "0.01": {
+                  "count": 1,
+                  "photo_fraction": 2.0294751931812562e-07
+                }
+              },
+              "weight": 0.9722902614339431
+            },
+            "worst": {
+              "index": 34620,
+              "source": [
+                0.5085696578025818,
+                0.3913549780845642,
+                0.9360312223434448
+              ],
+              "opened": [
+                0.1307377964258194,
+                0.1196945384144783,
+                0.282936155796051
+              ],
+              "recovered": [
+                0.4540124833583832,
+                0.38271793723106384,
+                1.0948905944824219
+              ],
+              "weight": 1.9732389661519057e-07
+            }
+          }
+        }
+      },
+      "ev0-2383fix": {
+        "inverse": {
+          "toe-lift-36": {
+            "samples": 327680,
+            "maximum": 0.006073080659297728,
+            "photo_p99": 1.405035255388982e-06,
+            "photo_p999": 2.6046202074988183e-06,
+            "supported_max": 0.005147633303547435,
+            "thresholds": {
+              "0.0001": {
+                "count": 130,
+                "photo_fraction": 1.5661932900480378e-05
+              },
+              "0.001": {
+                "count": 22,
+                "photo_fraction": 2.5084118473349516e-07
+              },
+              "0.01": {
+                "count": 0,
+                "photo_fraction": 0.0
+              }
+            },
+            "nonnegative_max": 0.005147633303547435,
+            "signed": {
+              "samples": 38686,
+              "maximum": 0.006073080659297728,
+              "photo_p99": 1.8116876143789078e-06,
+              "photo_p999": 5.686214583893109e-05,
+              "supported_max": 0.0026539707409583167,
+              "thresholds": {
+                "0.0001": {
+                  "count": 112,
+                  "photo_fraction": 2.8160365111325106e-05
+                },
+                "0.001": {
+                  "count": 19,
+                  "photo_fraction": 4.052486448553254e-07
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.027549636629328696
+            },
+            "nonnegative": {
+              "samples": 288994,
+              "maximum": 0.005147633303547435,
+              "photo_p99": 1.3978735268335104e-06,
+              "photo_p999": 2.496866432627053e-06,
+              "supported_max": 0.005147633303547435,
+              "thresholds": {
+                "0.0001": {
+                  "count": 18,
+                  "photo_fraction": 1.5307850801470638e-05
+                },
+                "0.001": {
+                  "count": 3,
+                  "photo_fraction": 2.464668026781793e-07
+                },
+                "0.01": {
+                  "count": 0,
+                  "photo_fraction": 0.0
+                }
+              },
+              "weight": 0.9724503633706714
+            },
+            "worst": {
+              "index": 117832,
+              "source": [
+                7.462021350860596,
+                0.6269800662994385,
+                -10.174084663391113
+              ],
+              "opened": [
+                97.16761016845703,
+                279.44158935546875,
+                -1207.2044677734375
+              ],
+              "recovered": [
+                7.459717273712158,
+                0.6170992851257324,
+                -10.138120651245117
+              ],
+              "weight": 0.0
+            }
+          }
+        }
+      }
+    },
+    "inverse": {
+      "toe-lift-36": {
+        "samples": 2949120,
+        "maximum": 0.1696621998565595,
+        "photo_p99": 4.119100016046581e-06,
+        "photo_p999": 2.1338103518601045e-05,
+        "supported_max": 0.1696621998565595,
+        "thresholds": {
+          "0.0001": {
+            "count": 2042,
+            "photo_fraction": 4.671953026210404e-05
+          },
+          "0.001": {
+            "count": 265,
+            "photo_fraction": 6.846651649930491e-07
+          },
+          "0.01": {
+            "count": 23,
+            "photo_fraction": 1.4155048360179471e-08
+          }
+        },
+        "nonnegative_max": 0.08205413750853031,
+        "signed": {
+          "samples": 348174,
+          "maximum": 0.1696621998565595,
+          "photo_p99": 2.836157927136674e-06,
+          "photo_p999": 9.511790227866178e-06,
+          "supported_max": 0.1696621998565595,
+          "thresholds": {
+            "0.0001": {
+              "count": 1627,
+              "photo_fraction": 3.415891587755113e-05
+            },
+            "0.001": {
+              "count": 249,
+              "photo_fraction": 2.844719565525251e-06
+            },
+            "0.01": {
+              "count": 22,
+              "photo_fraction": 2.1835757439094616e-09
+            }
+          },
+          "weight": 0.027699664830035275
+        },
+        "nonnegative": {
+          "samples": 2600946,
+          "maximum": 0.08205413750853031,
+          "photo_p99": 4.170702375293581e-06,
+          "photo_p999": 2.1756260894712965e-05,
+          "supported_max": 0.08205413750853031,
+          "thresholds": {
+            "0.0001": {
+              "count": 415,
+              "photo_fraction": 4.7077367029125845e-05
+            },
+            "0.001": {
+              "count": 16,
+              "photo_fraction": 6.231278182030517e-07
+            },
+            "0.01": {
+              "count": 1,
+              "photo_fraction": 1.4496101188197533e-08
+            }
+          },
+          "weight": 0.9723003351699646
+        }
+      }
+    }
+  }
+}

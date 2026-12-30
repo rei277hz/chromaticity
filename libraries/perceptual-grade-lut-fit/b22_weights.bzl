@@ -85,6 +85,17 @@ _PACKAGE = "color_tools.perceptual_grade_lut_fit"
 _SHADOW = "//libraries/grading-image-study:shadow_chart_256"
 _VALIDATION = "//libraries/grading-image-study:validation_chart_512"
 
+def b22_reserve():
+    """Return original Buck targets for the B21 frames excluded from the profile."""
+    frames = [
+        (i + 1, name, digest, cohort, title)
+        for i, (name, digest, cohort, title) in enumerate(B21_FRAMES)
+        if name in _RESERVED
+    ]
+    if sorted([name for _, name, _, _, _ in frames]) != sorted(_RESERVED):
+        fail("Missing or repeated B21 reserve EXR")
+    return frames
+
 def b22_weights():
     pins = {}
     sources = {}

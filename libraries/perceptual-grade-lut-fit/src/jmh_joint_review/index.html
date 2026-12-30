@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shadow controls · Round 002</title>
+<style>
+:root {
+  color-scheme: dark;
+  font: 14px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #191919;
+  color: #eee;
+  --line: #444;
+  --muted: #bbb;
+  --accent: #c9e6d9;
+}
+* {box-sizing: border-box}
+html, body, button, select, textarea, dialog {touch-action: manipulation}
+[hidden] {display: none !important}
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 12px 16px;
+  display: grid;
+  grid-template-rows: auto auto minmax(280px, 1fr) auto auto;
+  gap: 10px;
+}
+header, nav, .row, .buttons, #switches, footer {display: flex; align-items: center; gap: 8px}
+header, nav, #switches, footer {justify-content: space-between; flex-wrap: wrap}
+header {border-bottom: 1px solid var(--line); padding-bottom: 10px}
+h1, h2, p {margin: 0}
+h1 {font-size: 17px; font-weight: 600; letter-spacing: -.025em}
+#save, label, #zoom, #count, #hint, .caption {font-size: 12px; color: var(--muted)}
+#save {margin-left: auto}
+#save.error, #loading.error {color: #ffc795}
+progress {accent-color: var(--accent); height: 7px; width: clamp(80px, 15vw, 220px)}
+#count {min-width: 6ch}
+button, select, textarea {
+  background: #282828;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  border-radius: 6px;
+}
+button, select {cursor: pointer; white-space: nowrap; min-height: 34px}
+button:disabled, fieldset:disabled {opacity: .45; cursor: default}
+button:enabled:hover, select:hover {border-color: #999; background: #383838}
+button:focus-visible, select:focus-visible, textarea:focus-visible {outline: 2px solid var(--accent); outline-offset: 2px}
+button[aria-pressed=true], button[aria-pressed=true]:hover {background: #e3e3e3; border-color: #e3e3e3; color: #171717}
+.buttons {gap: 0}
+.buttons button {flex: 1; border-radius: 0}
+.buttons button + button {margin-left: -1px}
+.buttons button:first-child {border-radius: 6px 0 0 6px}
+.buttons button:last-child {border-radius: 0 6px 6px 0}
+.buttons button:hover, .buttons button[aria-pressed=true] {position: relative}
+#help {padding-inline: 8px; width: 34px; border-radius: 50%}
+#prompt {text-align: center; font-weight: 550; font-size: 15px}
+#instruction {color: var(--accent)}
+#zoom {width: 5ch; text-align: right}
+main {display: flex; position: relative; gap: 4px; min-width: 0}
+figure {margin: 0; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px}
+figcaption {text-align: center; font-size: 13px; font-weight: 600}
+.pane {flex: 1; position: relative; overflow: hidden; background: #232323; user-select: none; touch-action: none}
+.pane img {position: absolute; pointer-events: none}
+.pane.zoom {cursor: grab}
+.pane.zoom:active {cursor: grabbing}
+#loading {position: absolute; inset: 0; display: grid; place-items: center; background: #232323}
+#switches .buttons {width: clamp(338px, 35vw, 470px)}
+#switches button {font-size: 15px; font-weight: 550; min-height: 44px}
+kbd {display: inline-block; font: 12px monospace; border: 1px solid; padding: 2px 4px;
+     opacity: .7; border-radius: 4px; margin-right: 7px}
+footer {padding-top: 10px; border-top: 1px solid var(--line); align-items: end; gap: 12px}
+fieldset {border: none; padding: 0; margin: 0; flex: 1.5; min-width: 520px}
+#effects {min-width: 332px; flex: 1}
+#effects div {display: grid; grid-template-columns: 48px repeat(4, 1fr); gap: 4px; align-items: center; margin-top: 4px}
+#effects button {padding-inline: 4px}
+#effects kbd {margin-right: 3px}
+#effects div span {font-size: 12px; color: var(--muted)}
+#effects div.active span {color: var(--accent); font-weight: bold}
+legend {font-size: 13px; padding: 0}
+#hint {margin-left: 8px}
+#choices {display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px}
+#choices button, #actions button {min-height: 42px; font-weight: 550}
+#choices button[aria-pressed=true], #json.done {background: var(--accent); color: #191919}
+label {flex: 1; min-width: 174px}
+textarea {display: block; width: 100%; background: #151515; min-height: 42px; height: 42px; resize: vertical}
+#choices, textarea {margin-top: 6px}
+dialog {width: min(94%, 520px); padding: 22px; background: #272727; color: inherit;
+        border: 1px solid var(--line); border-radius: 10px}
+dialog::backdrop {background: #070707cc}
+dialog h2 {font-size: 18px}
+dialog p {margin: 12px 0; color: #ddd}
+dialog form {text-align: right}
+@media (max-width: 1260px) {
+  #save:not(.error) {display: none}
+  fieldset {min-width: 0; flex-basis: 46%}
+  #prompt {order: 3; width: 100%}
+}
+@media (max-width: 770px) {
+  body {padding: 8px; gap: 8px}
+  header {padding-bottom: 6px}
+  .row, footer {gap: 5px}
+  button, select {padding: 6px 9px}
+  #save.error {margin: 0; order: 4}
+  #prompt {font-size: 14px}
+  #switches .buttons {width: 100%}
+  main {flex-direction: column; gap: 6px}
+  figure {gap: 1px}
+  figcaption {font-size: 12px}
+  kbd, #hint {display: none}
+  #choices button {padding-inline: 2px}
+  footer {padding-top: 5px}
+  #effects, #rating {min-width: 0; flex-basis: 100%}
+}
+@media (max-width: 550px) {
+  header .row:last-child {width: 100%}
+  #json {margin-left: auto}
+  #unanswered, #zoom {display: none}
+  #jump {max-width: 110px}
+  #choices button {font-size: 12px}
+  button, select {padding-inline: 6px}
+  textarea {font-size: 16px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Shadow controls <span class="caption">/ Round 002</span></h1>
+  <div class="row"><progress id="bar" aria-label="Scored"></progress><span id="count"></span></div>
+  <span id="save" role="status"></span>
+  <div class="row">
+    <button id="import">Import CSV</button><button id="csv">Export CSV</button>
+    <button id="json">Export JSON</button>
+    <button id="help" aria-label="Review guide">?</button>
+  </div>
+</header>
+<nav aria-label="Navigation and zoom">
+  <div class="row">
+    <button id="prev" aria-label="Previous pair">←</button>
+    <select id="jump" aria-label="Pair"></select>
+    <button id="next" aria-label="Next pair">→</button>
+    <button id="unanswered">Next unscored</button>
+  </div>
+  <p id="prompt"><span id="instruction"></span> · Preserve the rest of the picture</p>
+  <div class="row">
+    <span id="zoom"></span>
+    <div class="buttons">
+      <button id="out" aria-label="Zoom out">−</button>
+      <button id="fit" title="Fit to screen (F)">Fit</button>
+      <button id="native" title="Actual size (Z)">100%</button>
+      <button id="in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+</nav>
+<main id="stage">
+  <figure id="A"><div class="pane"></div><figcaption></figcaption></figure>
+  <figure id="B"><div class="pane"></div><figcaption></figcaption></figure>
+  <div id="loading" role="status"></div>
+</main>
+<div id="switches">
+  <div id="strength" class="buttons" role="group" aria-label="Edit strength">
+    <button data-level="0"><kbd>0</kbd>Original</button>
+    <button data-level="1"><kbd>4</kbd>Small</button>
+    <button data-level="2"><kbd>5</kbd>Large</button>
+  </div>
+  <div id="views" class="buttons" role="group" aria-label="Show rendition">
+    <button data-view="A"><kbd>1</kbd>A</button>
+    <button data-view="B"><kbd>2</kbd>B</button>
+    <button data-view="both"><kbd>3</kbd>Both</button>
+  </div>
+</div>
+<footer>
+  <fieldset id="effects" disabled>
+    <legend>Which sides achieve the requested change from Original?</legend>
+    <div id="small" role="group" aria-label="Small effect"><span>Small</span>
+      <button data-answer="A"><kbd>Q</kbd>A</button><button data-answer="B"><kbd>W</kbd>B</button>
+      <button data-answer="Both"><kbd>E</kbd>Both</button><button data-answer="Neither"><kbd>R</kbd>Neither</button>
+    </div>
+    <div id="large" role="group" aria-label="Large effect"><span>Large</span>
+      <button data-answer="A"><kbd>U</kbd>A</button><button data-answer="B"><kbd>I</kbd>B</button>
+      <button data-answer="Both"><kbd>O</kbd>Both</button><button data-answer="Neither"><kbd>P</kbd>Neither</button>
+    </div>
+  </fieldset>
+  <fieldset id="rating" disabled>
+    <legend>Overall preference<span id="hint">Same = identical · Tie = no preference</span></legend>
+    <div id="choices">
+      <button data-choice="A"><kbd>A</kbd>Prefer A</button>
+      <button data-choice="B"><kbd>B</kbd>Prefer B</button>
+      <button data-choice="Same" title="The results look identical"><kbd>S</kbd>Same</button>
+      <button data-choice="Tie" title="Visible difference, no preference"><kbd>T</kbd>Tie</button>
+      <button data-choice="Neither" title="Both edits are unacceptable"><kbd>N</kbd>Neither</button>
+    </div>
+  </fieldset>
+  <label>Notes · Optional<textarea id="notes" rows="1" placeholder="Add before choosing"></textarea></label>
+  <div id="actions" class="row">
+    <button id="undo" disabled>Undo</button><button id="skip">Skip →</button>
+  </div>
+</footer>
+<dialog id="guide">
+  <h2>Reviewing the shadow edits</h2>
+  <p>Each pair starts from the same graded photograph. Some edits target the darkest tones. Others target the broader shadows. Follow the instruction above the picture.</p>
+  <p>At each strength, compare each side with Original. Mark the sides that visibly achieve the instruction. Use <b>Q/W/E/R</b> for Small and <b>U/I/O/P</b> for Large, in the order A, B, Both, Neither.</p>
+  <p>Once both rows are answered, choose which version works better overall. Consider useful movement, detail and how much the rest of the image changes. Stronger movement alone does not guarantee a better edit.</p>
+  <p>Compare <b>A (1)</b>, <b>B (2)</b> or <b>Both (3)</b>. Check <b>Small (4)</b> and <b>Large (5)</b>. Toggle <b>Original (0)</b> to see where the changes occur. In Both view the original appears on both sides.</p>
+  <p>Scroll to zoom and drag to pan. Use <b>F</b> to fit the image or <b>Z</b> for actual size. The arrow keys change pairs without scoring.</p>
+  <p>Give one preference per pair. Press <b>A</b> or <b>B</b> to choose, <b>S</b> if identical, <b>T</b> if different but equally good, or <b>N</b> if neither is acceptable. Enter notes before voting. Escape exits the notes field.</p>
+  <p>Progress stays in this browser. Export CSV for backup and import it to resume. Export JSON when finished.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<input id="csvFile" type="file" accept=".csv" hidden>
+<script>
+'use strict';
+const tasks = __TASKS__;
+const study = '__STUDY__', label = '__LABEL__', storage = label + '.' + study;
+const el = id => document.getElementById(id);
+const buttons = id => Array.from(el(id).children);
+const choices = buttons('choices');
+const effects = Array.from(el('effects').querySelectorAll('button'));
+const sides = ['A', 'B'], panes = sides.map(side => el(side).querySelector('.pane'));
+const options = tasks.map(({pair}) => {
+  const option = new Option('Pair ' + pair, pair);
+  el('jump').add(option);
+  return option;
+});
+el('bar').max = tasks.length;
+const historyStack = [];
+let scores = tasks.map(({pair}) => ({pair, small:'', large:'', choice:'', notes:''})), current = 0;
+function validated(rows) {
+  const keys = new Map(rows.map(row => [row.pair, row]));
+  if (rows.length !== tasks.length || tasks.some(({pair}) => !keys.has(pair)) ||
+      rows.some(r => typeof r.notes !== 'string' ||
+        [r.small,r.large].some(v => !['A','B','Both','Neither',''].includes(v)) ||
+        (r.choice && !(r.small && r.large)) ||
+        (r.choice !== '' && !choices.some(b => b.dataset.choice === r.choice)))) {
+    throw Error('Expected one row per pair. Answer Small and Large before choosing an overall preference.');
+  }
+  return tasks.map(({pair}) => keys.get(pair));
+}
+function warning() {
+  el('save').className = 'error';
+  el('save').textContent = 'Could not save or restore. Export CSV for backup.';
+}
+try {
+  const stored = JSON.parse(localStorage.getItem(storage));
+  if (stored) {
+    scores = validated(stored.scores);
+    current = Math.max(0, tasks.findIndex(t => t.pair === stored.pair));
+  }
+} catch {warning()}
+function save() {
+  try {
+    localStorage.setItem(storage, JSON.stringify({scores, pair:tasks[current].pair}));
+    el('save').textContent = 'Saved locally';
+    el('save').className = '';
+  } catch {warning()}
+}
+function update() {
+  const done = scores.filter(row => row.choice).length;
+  el('bar').value = done;
+  el('count').textContent = done === tasks.length ? 'Complete' : done + ' / ' + tasks.length;
+  el('json').classList.toggle('done', done === tasks.length);
+  const task = tasks[current];
+  el('instruction').textContent = (task.direction === 'deeper' ? 'Deepen' : 'Lift') +
+    (task.control === 'brightness' ? ' the broader shadows' : ' the darkest tones');
+  el('prev').disabled = current === 0;
+  el('next').disabled = current === tasks.length - 1;
+  el('undo').disabled = !historyStack.length;
+  el('skip').hidden = el('unanswered').hidden = tasks.length === 1 || done === tasks.length;
+  el('notes').value = scores[current].notes;
+  scores.forEach((row, i) => {options[i].text = 'Pair ' + row.pair + (row.choice ? ' ✓' : '')});
+  el('jump').selectedIndex = current;
+  const score = scores[current];
+  el('effects').disabled = !images;
+  el('rating').disabled = !images || !score.small || !score.large;
+  effects.forEach(button => button.setAttribute('aria-pressed', button.dataset.answer === score[button.parentNode.id]));
+  choices.forEach(button => button.setAttribute('aria-pressed', button.dataset.choice === scores[current].choice));
+}
+function nextUnscored() {
+  for (let i = 1; i < tasks.length; ++i) {
+    const index = (current + i) % tasks.length;
+    if (!scores[index].choice) return navigate(index);
+  }
+}
+function rate(choice) {
+  if (el('rating').disabled) return;
+  if (scores[current].choice !== choice) {
+    historyStack.push({index:current, score:{...scores[current]}});
+    scores[current].choice = choice;
+  }
+  update();
+  save();
+  if (current + 1 < tasks.length && scores.some(row => !row.choice)) navigate(current + 1);
+  else nextUnscored();
+}
+choices.forEach(button => {button.onclick = () => rate(button.dataset.choice)});
+effects.forEach(button => {button.onclick = () => {
+  const field = button.parentNode.id;
+  const score = scores[current];
+  if (!images || score[field] === button.dataset.answer) return;
+  historyStack.push({index:current, score:{...score}});
+  score[field] = button.dataset.answer;
+  score.choice = '';
+  update();
+  save();
+}});
+el('undo').onclick = () => {
+  const last = historyStack.pop();
+  scores[last.index] = {...last.score, notes:scores[last.index].notes};
+  navigate(last.index);
+};
+el('notes').oninput = event => {scores[current].notes = event.target.value; save()};
+el('prev').onclick = () => navigate(current - 1);
+el('next').onclick = () => navigate(current + 1);
+el('skip').onclick = () => current + 1 < tasks.length ? navigate(current + 1) : nextUnscored();
+el('unanswered').onclick = nextUnscored;
+el('jump').onchange = e => {e.target.blur(); navigate(e.target.selectedIndex)};
+el('help').onclick = () => el('guide').showModal();
+
+// A single scale and center preserve the inspection point when toggling renditions.
+let mode, level, before, images, drag, scale, cx, cy, generation = 0;
+function geometry() {
+  const pane = panes[mode === 'B' ? 1 : 0];
+  const width = images.O.naturalWidth, height = images.O.naturalHeight;
+  const fit = Math.min(pane.clientWidth / width, pane.clientHeight / height);
+  return {pane, width, height, fit, zoom:scale ?? fit};
+}
+function draw() {
+  if (!images) return;
+  const {pane, width, height, zoom} = geometry();
+  const clamp = (x, max) => Math.min(Math.max(0, max), Math.max(-Math.max(0, max), x));
+  cx = clamp(cx, (width - pane.clientWidth / zoom) / 2);
+  cy = clamp(cy, (height - pane.clientHeight / zoom) / 2);
+  const align = x => Math.round(x * devicePixelRatio) / devicePixelRatio;
+  for (const target of panes) {
+    if (!target.clientWidth) continue;
+    const style = target.firstChild.style;
+    style.width = width * zoom + 'px';
+    style.height = height * zoom + 'px';
+    style.left = align((target.clientWidth - width * zoom) / 2 - cx * zoom) + 'px';
+    style.top = align((target.clientHeight - height * zoom) / 2 - cy * zoom) + 'px';
+    target.classList.toggle('zoom', cx !== 0 || cy !== 0 || width * zoom > target.clientWidth || height * zoom > target.clientHeight);
+  }
+  el('zoom').textContent = Math.round(100 * zoom * devicePixelRatio) + '%';
+  el('fit').setAttribute('aria-pressed', scale === null);
+  el('native').setAttribute('aria-pressed', scale === 1 / devicePixelRatio);
+}
+function display() {
+  for (const [i, side] of sides.entries()) {
+    el(side).hidden = mode !== 'both' && mode !== side;
+    el(side).querySelector('figcaption').textContent = before ? 'Original' : side + (level === '1' ? ' · Small' : ' · Large');
+    if (images) panes[i].replaceChildren(before ? images[i ? 'copy' : 'O'] : images[side + level]);
+  }
+  buttons('views').forEach(b => b.setAttribute('aria-pressed', mode === b.dataset.view));
+  buttons('strength').forEach(b => b.setAttribute('aria-pressed', (before ? '0' : level) === b.dataset.level));
+  el('small').classList.toggle('active', !before && level === '1');
+  el('large').classList.toggle('active', !before && level === '2');
+  draw();
+}
+buttons('views').forEach(b => {b.onclick = () => {mode = b.dataset.view; before = false; display()}});
+buttons('strength').forEach(b => {b.onclick = () => {
+  if (b.dataset.level === '0') before = !before;
+  else {level = b.dataset.level; before = false}
+  display();
+}});
+function resize(factor, x = 0, y = 0) {
+  if (!images) return;
+  const {zoom, fit} = geometry();
+  scale = Math.max(Math.min(fit, 1 / devicePixelRatio), Math.min(zoom * factor, 12 / devicePixelRatio));
+  cx += x * (1 / zoom - 1 / scale);
+  cy += y * (1 / zoom - 1 / scale);
+  draw();
+}
+el('fit').onclick = () => {scale = null; draw()};
+el('native').onclick = () => {scale = 1 / devicePixelRatio; draw()};
+el('in').onclick = () => resize(1.4);
+el('out').onclick = () => resize(1 / 1.4);
+for (const pane of panes) {
+  pane.addEventListener('wheel', event => {
+    event.preventDefault();
+    resize(Math.exp(-event.deltaY * .002), event.offsetX - pane.clientWidth / 2, event.offsetY - pane.clientHeight / 2);
+  }, {passive:false});
+  pane.onpointerdown = e => {
+    if (!images || e.button || drag) return;
+    pane.setPointerCapture(e.pointerId);
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, cx, cy};
+  };
+  pane.onpointermove = e => {
+    if (drag?.id !== e.pointerId || !images) return;
+    const {zoom} = geometry();
+    cx = drag.cx - (e.clientX - drag.x) / zoom;
+    cy = drag.cy - (e.clientY - drag.y) / zoom;
+    draw();
+  };
+  pane.onlostpointercapture = () => {drag = null};
+}
+new ResizeObserver(draw).observe(el('stage'));
+
+// Keep one bracket in memory. Publish all five images together, even on slow connections.
+async function navigate(index, persist = true) {
+  if (index < 0 || index >= tasks.length) return;
+  const request = ++generation, {pair, first} = tasks[index];
+  current = index;
+  mode = first;
+  level = '2';
+  before = false;
+  images = scale = drag = null;
+  cx = cy = 0;
+  panes.forEach(pane => pane.replaceChildren());
+  el('rating').disabled = true;
+  el('loading').hidden = false;
+  el('loading').textContent = 'Loading original and edits…';
+  el('loading').className = '';
+  el('zoom').textContent = '';
+  update();
+  display();
+  if (persist) save();
+  try {
+    const entries = await Promise.all(['O','A1','B1','A2','B2','copy'].map(async name => {
+      const image = new Image();
+      const id = name === 'copy' ? 'O' : name;
+      image.alt = 'Pair ' + pair + ' · ' + (id === 'O' ? 'Original' : id);
+      image.src = 'pairs/' + pair + '-' + id + '.jpg';
+      await image.decode();
+      return [name, image];
+    }));
+    if (request !== generation) return;
+    const bracket = Object.fromEntries(entries);
+    if (entries.some(([, img]) => img.naturalWidth !== bracket.O.naturalWidth ||
+        img.naturalHeight !== bracket.O.naturalHeight)) throw Error('Image size mismatch');
+    images = bracket;
+    display();
+    el('loading').hidden = true;
+    update();
+  } catch {
+    if (request !== generation) return;
+    el('loading').className = 'error';
+    el('loading').textContent = 'Cannot load pair ' + pair + '. Reload to retry.';
+  }
+}
+document.addEventListener('keydown', event => {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || el('guide').open) return;
+  if (event.target.matches('textarea, select, input')) {
+    if (event.key === 'Escape') event.target.blur();
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (key === 'arrowleft' || key === 'arrowright') {
+    event.preventDefault();
+    el(key === 'arrowleft' ? 'prev' : 'next').click();
+    return;
+  }
+  if (event.repeat) return;
+  const shortcut = {'0':'[data-level="0"]','4':'[data-level="1"]','5':'[data-level="2"]',
+    '1':'[data-view="A"]','2':'[data-view="B"]','3':'[data-view="both"]',z:'#native',f:'#fit'}[key];
+  if (shortcut) document.querySelector(shortcut).click();
+  effects.find(b => b.firstElementChild.textContent.toLowerCase() === key)?.click();
+  choices.find(b => b.dataset.choice[0].toLowerCase() === key)?.click();
+});
+function download(type, data) {
+  const mime = type === 'csv' ? 'text/csv;charset=utf-8' : 'application/json';
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([data], {type:mime}));
+  link.download = label + '-scores.' + type;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+const header = 'pair,small,large,choice,notes,study_id';
+el('json').onclick = () => download('json', JSON.stringify({study_id:study, scores}, null, 2));
+el('csv').onclick = () => download('csv', [header, ...scores.map(r =>
+  [r.pair,r.small,r.large,r.choice,'"' + r.notes.replaceAll('"','""') + '"',study].join(',')), ''].join('\r\n'));
+function parseCSV(input) {
+  const rows = [];
+  let row = [], value = '', quoted = false;
+  const text = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') + '\n';
+  for (let i = 0; i < text.length; ++i) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i+1] === '"') {value += '"'; ++i}
+      else quoted = !quoted;
+    } else if (!quoted && (c === ',' || c === '\n')) {
+      row.push(value);
+      value = '';
+      if (c === '\n') {
+        if (row.length > 1 || row[0]) rows.push(row);
+        row = [];
+      }
+    } else value += c;
+  }
+  if (quoted || rows.shift()?.join(',') !== header || rows.some(fields => fields.length !== 6 || fields[5] !== study)) {
+    throw Error('Use a CSV exported from this review.');
+  }
+  return validated(rows.map(([pair, small, large, choice, notes]) =>
+    ({pair:pair.trim().padStart(3,'0'), small:small.trim(), large:large.trim(), choice:choice.trim(), notes})));
+}
+el('import').onclick = () => el('csvFile').click();
+el('csvFile').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+  try {
+    const imported = parseCSV(await file.text());
+    if (scores.some(r => r.small || r.large || r.notes) && !confirm('Replace your current scores and notes with this CSV?')) return;
+    scores = imported;
+    historyStack.length = 0;
+    navigate(Math.max(0, scores.findIndex(r => !r.choice)));
+  } catch (error) {alert(error.message)}
+};
+navigate(current, false);
+</script>
+</body>
+</html>

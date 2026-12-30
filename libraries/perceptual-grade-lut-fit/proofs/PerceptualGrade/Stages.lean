@@ -94,19 +94,10 @@ theorem singular_loses_direction {M : Matrix (Fin 3) (Fin 3) ℝ} {v : Pixel} (h
   · unfold back matStage; rw [h0, hz]
   · unfold back matStage; rw [h0, Matrix.mulVec_zero]
 
-def toningStage (aw : ℝ) (tint : ℝ → ℝ × ℝ) : Stage :=
-  serial (exact fun p => (p.1, coneAxes aw p.2))
-    (serial (exact (toning tint)) (exact fun p => (p.1, colorAxes aw p.2)))
+def toningStage (tint : ℝ → ℝ × ℝ) : Stage := exact (toning tint)
 
-theorem toning_exact {aw : ℝ} (ha : 0 < aw) (tint : ℝ → ℝ × ℝ) :
-    reversible (toningStage aw tint) := by
-  apply serial_exact
-  · apply exact_of_left (g := fun p => (p.1, colorAxes aw p.2))
-    intro x; simp [axes_right_inverse ha]
-  apply serial_exact
-  · exact exact_of_left (g := toning (-tint)) (toning_inverse tint)
-  apply exact_of_left (g := fun p => (p.1, coneAxes aw p.2))
-  intro x; simp [axes_left_inverse ha]
+theorem toning_exact (tint : ℝ → ℝ × ℝ) : reversible (toningStage tint) :=
+  exact_of_left (g := toning (-tint)) (toning_inverse tint)
 
 def liftStage (b m : ℝ) : Stage := exact fun p => (m * blackLevel b (p.1/m), p.2)
 

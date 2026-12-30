@@ -21,10 +21,10 @@ def _xyz(point):
     return linear.AP1_TO_XYZ_D65 @ (IDENTITY + point[:9].reshape(3, 3)) @ linear.XYZ_D65_TO_AP1
 
 
-def physical(unit, active, design, domain=matrix.PRODUCT):
+def physical(unit, active, design, domain=matrix.PRODUCT, *, evaluator=model):
     """Format 6 retains the nonlinear units, with independent Linear controls."""
     first = matrix.from_unit(jnp.asarray(unit[:9]), domain)
-    rest = model.decode(jnp.asarray(unit).at[:9].set(design.origin[:9]), active, design)
+    rest = evaluator.decode(jnp.asarray(unit).at[:9].set(design.origin[:9]), active, design)
     return rest.at[:9].set(first)
 
 
@@ -32,10 +32,11 @@ def physical(unit, active, design, domain=matrix.PRODUCT):
 class Backend:
     PARENT: model.Design
     domain: Optional[matrix.Domain] = None
+    evaluator: object = model
 
     def decode(self, point, active, design):
         # Matrix slots never enter the historical coupled-heading decoder.
-        tail = model.decode(jnp.asarray(point).at[:9].set(design.origin[:9]), active, design)
+        tail = self.evaluator.decode(jnp.asarray(point).at[:9].set(design.origin[:9]), active, design)
         offsets = point[:9]
         if self.domain is not None:
             transform = matrix.jax_matrix(matrix.from_unit(point[:9], self.domain))
@@ -43,10 +44,9 @@ class Backend:
             offsets = (ap1 - IDENTITY).reshape(-1)
         return tail.at[:9].set(offsets)
 
-    @staticmethod
-    def predict(theta, scene, *, mode, design):
+    def predict(self, theta, scene, *, mode, design):
         transformed = scene @ (jnp.eye(3) + theta[:9].reshape(3, 3)).T
-        return model.predict(theta.at[:9].set(design.reset[:9]), transformed, mode=mode, design=design)
+        return self.evaluator.predict(theta.at[:9].set(design.reset[:9]), transformed, mode=mode, design=design)
 
 
 def reserve(design, scale):
@@ -102,8 +102,9 @@ def unit_for(row, domain=matrix.PRODUCT, *, warm=False):
 
 
 class Search:
-    def __init__(self, design, mode, rows, workers):
+    def __init__(self, design, mode, rows, workers, evaluator=model):
         self.design, self.mode, self.rows, self.workers = design, mode, rows, workers
+        self.evaluator = evaluator
 
     def run(self, initial, steps, scale, *, domain=None, lane="free"):
         d = self.design
@@ -125,7 +126,7 @@ class Search:
 
         jobs = [(d, i, np.asarray(point)) for i, point in enumerate(initial)]
         run, _ = control_convergence.worker(
-            self.rows, jobs, self.mode, "scaled", steps, trace=False, model=Backend(d, domain),
+            self.rows, jobs, self.mode, "scaled", steps, trace=False, model=Backend(d, domain, self.evaluator),
             kernels=cost if scale else None, unbounded=9 if domain is None else 0,
             observer_factory=observe if domain is None else None,
             feasible=feasible if domain is not None else None)
@@ -135,11 +136,16 @@ class Search:
         return best, [r for start in results for r in start], [_stats(r) for r in records]
 
 
-def solve(design, mode, rows, workers, steps, starts, pilot_steps, weight):
-    """Use the two ordinary physical starts. The pilot calibrates only non-Linear travel."""
-    search = Search(design, mode, rows, workers)
-    initial = [_replace(point, (2.**float(model.decode(point, design.mask(mode), design)[0]) - 1.) * IDENTITY)
+def solve(design, mode, rows, workers, steps, starts, pilot_steps, weight, *, evaluator=model):
+    """Start from neutral Linear axes with the requested exposure."""
+    initial = [_replace(point, (2.**float(evaluator.decode(point, design.mask(mode), design)[0]) - 1.) * IDENTITY)
                for point in starts]
+    return solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weight, evaluator=evaluator)
+
+
+def solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weight, *, evaluator=model):
+    """Allow transferred AP1 matrices. The pilot calibrates only non-Linear travel."""
+    search = Search(design, mode, rows, workers, evaluator)
     pilots, reachable, pilot_stats = search.run(initial, pilot_steps, 0., lane="pilot")
     normalizer = _winner(pilots)["loss"]
     if not np.isfinite(normalizer) or normalizer <= 0.:

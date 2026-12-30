@@ -12,9 +12,9 @@ from . import alt_order_knots, control_curvature, control_hue_select as hue
 from . import f9_layout as layout, f9_model as model
 
 
-def _supported(data):
+def _supported(data, widths=(3, 3)):
     scene, target, mass = map(np.asarray, data)
-    if (mass.ndim != 1 or scene.shape != (len(mass), 3) or target.shape != scene.shape
+    if (mass.ndim != 1 or scene.shape != (len(mass), widths[0]) or target.shape != (len(mass), widths[1])
             or not np.isfinite(mass).all() or mass.min(initial=0.) < 0. or mass.sum() <= 0.):
         raise ValueError("Expected a nonempty supported F9 training distribution")
     if np.any(mass == 0.):
@@ -72,11 +72,11 @@ def _coordinates(z, v, scene, mode, program, backend=model):
                            knots=alt_order_knots.knots(v[:11]), shapes=v[11:])[1]
 
 
-@partial(jax.jit, static_argnames=("mode", "program", "gradient", "backend"))
-def _loss(z, v, blocks, mode, program, gradient, *, backend=model):
+@partial(jax.jit, static_argnames=("mode", "program", "gradient", "backend", "coordinates"))
+def _loss(z, v, blocks, mode, program, gradient, *, backend=model, coordinates=_coordinates):
     def loss(point, native, rows):
         scene, target, mass = rows
-        error = _coordinates(point, native, scene, mode, program, backend) - target
+        error = coordinates(point, native, scene, mode, program, backend) - target
         return jnp.sum(mass * jnp.sum(error**2, axis=1))
 
     fn = jax.value_and_grad(loss, (0, 1)) if gradient else loss
@@ -84,10 +84,10 @@ def _loss(z, v, blocks, mode, program, gradient, *, backend=model):
     return jax.tree.map(lambda a: jnp.sum(a, axis=0) / jnp.sum(blocks[-1]), values)
 
 
-@partial(jax.jit, static_argnames=("mode", "program", "backend"))
-def _curvature(z, v, scene, mass, mode, program, *, backend=model):
+@partial(jax.jit, static_argnames=("mode", "program", "backend", "coordinates"))
+def _curvature(z, v, scene, mass, mode, program, *, backend=model, coordinates=_coordinates):
     def one(point, native, pixel):
-        return _coordinates(point, native, pixel[None], mode, program, backend)[0]
+        return coordinates(point, native, pixel[None], mode, program, backend)[0]
 
     jac = jax.vmap(jax.jacrev(one, (0, 1)), in_axes=(None, None, 0))(z, v, scene)
     # The shared block is small. Keep its off-diagonal terms for projecting
@@ -101,7 +101,7 @@ _restore = jax.jit(jax.vmap(_destinations))
 
 def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded=False, workers=1, scales=None,
           loss_fn=_loss, curvature_fn=_curvature, program=None, layout_module=layout, regularizer=None,
-          row_penalty=None):
+          row_penalty=None, widths=(3, 3), penalties=None):
     """Change only the shared fit coordinates and each row's own active sliders.
 
     Rows contain mode, unit vector, training arrays and the matched reference
@@ -126,12 +126,13 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
         if (not np.isfinite(ref) or ref <= 0. or unit.shape != program.origin.shape
                 or not np.all((0. <= unit) & (unit <= 1.)) or not design.certified(design.warp_values(unit))):
             raise ValueError("Expected certified settings and positive reference loss")
-        data = _supported(data)
+        data = _supported(data, widths)
         z = hue.encode_destinations(unit, hue.study.CENTERS)
         active = np.flatnonzero(design.mask(mode))
         slots = slice(offset, offset + len(active))
         initial.append(z[active])
-        packed.append((mode, z, data, _blocks(data), float(ref), active, slots))
+        penalty = row_penalty if penalties is None else penalties[len(packed)]
+        packed.append((mode, z, data, _blocks(data), float(ref), active, slots, penalty))
         offset = slots.stop
     if not packed:
         raise ValueError("Expected at least one F9 training row")
@@ -149,7 +150,7 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
         values, jac = native(start)
 
         def measure(row):
-            mode, z, (scene, _, mass), _, ref, active, slots = row
+            mode, z, (scene, _, mass), _, ref, active, slots, _ = row
             ids, weights = control_curvature.sample(mass)
             dz, dv = curvature_fn(z, values, scene[ids], weights, mode, program)
             return slots, np.asarray(dz)[active] / ref, np.asarray(dv) / ref
@@ -164,7 +165,7 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
 
     def points(x):
         coords = []
-        for _, z, _, _, _, active, slots in packed:
+        for _, z, _, _, _, active, slots, _ in packed:
             row = z.copy()
             row[active] = x[slots]
             coords.append(row)
@@ -174,17 +175,17 @@ def joint(rows, design, steps, *, continuous_shapes=False, fixed=False, expanded
         v, jac = native(x)
 
         def score(row):
-            mode, z, _, blocks, ref, active, slots = row
+            mode, z, _, blocks, ref, active, slots, penalty = row
             unit = z.copy()
             unit[active] = x[slots]
             result = loss_fn(unit, v, blocks, mode, program, gradient)
             if not gradient:
-                return float(result) / ref + (row_penalty(unit)[0] if row_penalty else 0.)
+                return float(result) / ref + (penalty(unit)[0] if penalty else 0.)
             loss, (dz, dv) = result
             value, local = float(loss) / ref, np.asarray(dz)[active] / ref
-            if row_penalty is not None:
+            if penalty is not None:
                 # Penalties are in normalized per-grade units and act only on sliders.
-                cost, derivative = row_penalty(unit)
+                cost, derivative = penalty(unit)
                 value += cost
                 local += derivative[active]
             return value, slots, local, np.asarray(dv) / ref

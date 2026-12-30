@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PG 0.1 JMh · Three shadow controls</title>
+<style>
+:root{color-scheme:dark;--line:#363c46;--quiet:#b5bcc9;--ink:#a7e8ce;--well:#1b2027;--amber:#ffb684;
+ background:#101419;color:#e9edf2;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1390px;margin:auto;padding:clamp(14px,2.8vw,42px) clamp(12px,3vw,48px) 70px}
+h1,h2,h3,p,figure{margin:0}
+h1,h2{letter-spacing:-.04em;font-weight:560}
+h1{font-size:clamp(32px,4vw,52px);line-height:1.2}
+h2{font-size:23px}h3{font-size:16px;font-weight:550;margin-bottom:6px}
+h1+div{max-width:48ch;text-align:right}
+small{font:650 12px/1.8 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--ink)}
+strong,output{font-weight:550;color:var(--ink)}p{margin:8px 0 14px;max-width:104ch;color:var(--quiet)}
+section{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
+.flex,.between{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.between{justify-content:space-between}.actions{margin-top:12px;font-size:14px}
+select,button{font:inherit;font-size:14px;line-height:1.45;color:inherit;background:#252c34;border:1px solid #46515d;
+ border-radius:6px;padding:6px 10px;cursor:pointer;max-width:100%}
+select:hover,button:enabled:hover{border-color:var(--ink)}:focus-visible{outline:2px solid #b8d4ff}
+button:disabled{opacity:.45;cursor:not-allowed}button[aria-pressed=true]{color:#11231c;background:var(--ink);border-color:var(--ink)}
+.notes{color:var(--quiet);font-size:13px}.note-line{margin:8px 0}
+.dual{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+article{background:var(--well);border-top:2px solid var(--ink);border-radius:5px;padding:15px;min-width:0}
+article+article{--ink:#ffca93}
+article select{width:100%;margin:6px 0}
+canvas{display:block;width:100%;cursor:crosshair;touch-action:pan-y}
+.readout{color:var(--quiet);font-size:13px;margin-bottom:10px;min-height:1.5em}
+.limit{color:var(--quiet);font-size:12px}
+input[type=range]{width:100%;margin:4px 0;accent-color:var(--ink);cursor:pointer}
+.slider{margin:12px 0 4px}
+.warn,.fail,#verdict{color:var(--amber)}
+.pass,#verdict.pass{color:var(--ink)}
+figure{display:flex;flex-direction:column;gap:6px}
+figure div{background:#090a0c;border-radius:4px;overflow:hidden;display:grid;place-items:center;aspect-ratio:1.8}
+figure img{display:block;width:100%;height:100%;object-fit:contain;min-height:0}
+figcaption{color:var(--quiet);overflow-wrap:anywhere;font-size:13px}
+.wrap{overflow:auto;max-height:460px;margin-top:12px;border-block:1px solid var(--line)}
+table{border-collapse:collapse;font-size:13px;white-space:nowrap;min-width:100%}
+td,th{border-bottom:1px solid var(--line);padding:8px 12px;text-align:right}
+th{color:var(--quiet);font-weight:550;position:sticky;top:0;background:#1b2027;z-index:1}
+tr>*:first-child{text-align:left;position:sticky;left:0;background:#14181d}
+th:first-child{z-index:2}tr.picked td{background:#203631}
+td button{padding:3px 6px;font-size:12px}
+td:nth-child(2){text-align:left}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:14px;font-size:13px}
+.facts>div{display:grid;gap:5px}
+.facts span{color:var(--quiet)}
+#by-look td:nth-child(2){text-align:right}
+#thresholds{margin-bottom:15px}
+#screen tr>*:first-child{max-width:330px;white-space:normal}
+#screen td:nth-child(2){white-space:normal;min-width:150px}
+#screen td:nth-child(2) div{font-size:12px;color:var(--quiet)}
+@media(max-width:820px){
+ .dual{grid-template-columns:1fr}article{padding:12px}h1+div{text-align:left}
+ tr>*:first-child{position:static}th:first-child{position:sticky;left:auto}
+ .actions>div{max-width:100%}.facts{gap:8px;font-size:12px}
+ .steps{display:grid;grid-template-columns:repeat(4,1fr)}
+}
+</style>
+</head>
+<body>
+<header>
+<small>PG 0.1 JMh &nbsp; / &nbsp; Study 003</small>
+<div class="between"><h1>Three shadow controls</h1><div><div id="verdict"></div><div id="count" class="notes"></div></div></div>
+<p>Black Level sets the floor. Shadow Brightness moves the broader shadows. Shadow Contrast aims to separate detail by darkening tones below a pivot and lifting tones above it. Round 002 instead used Toe to deepen the darkest tones.</p>
+</header>
+<section id="editor">
+<div class="between">
+ <h2>Curve explorer</h2>
+ <div class="flex">
+  <label for="look">Starting look</label><select id="look"></select>
+  <label for="range">Range</label><select id="range"><option value="low">Black to Midtones</option><option value="all">Black to white</option></select>
+ </div>
+</div>
+<div class="between actions">
+ <div class="flex">
+  <label for="control">Measured edits</label>
+  <select id="control"><option value="black">Black Level</option><option value="brightness">Shadow Brightness</option><option value="contrast">Shadow Contrast / Toe</option></select>
+  <div class="flex steps" id="steps">
+   <button data-step="-2">− Large</button><button data-step="-1">− Small</button>
+   <button data-step="1">+ Small</button><button data-step="2">+ Large</button>
+  </div>
+ </div>
+ <div class="flex"><button id="reset">Restore look</button><button id="zero">Zero all three</button></div>
+</div>
+<p class="notes">Each measured edit starts from the selected look. Drag the sliders independently to combine adjustments. The limits show the outermost reachable samples on the current slider path. Spacing between samples varies.</p>
+<details><summary>What do Small and Large mean?</summary>
+<p class="notes">Black Level moves by 1 or 2 J, reduced near an endpoint. Brightness targets a 0.1 or 0.2 stop change in lightness above the floor across broad shadows. Contrast targets 0.2 or 0.4 stops of slope at the pivot. The reference Toe targets the opposite change in slope at black. These figures describe the intended response of each edit.</p>
+</details>
+<div id="panes" class="dual"></div>
+<template id="pane">
+ <article>
+  <div class="between"><small class="side"></small><span class="result notes"></span></div>
+  <select class="pick"></select>
+  <div class="between notes"><span class="floor"></span><span class="pivot"></span></div>
+  <canvas width="1060" height="590"></canvas>
+  <div class="readout"></div>
+  <div class="sliders"></div>
+  <div class="warn notes" role="status"></div>
+ </article>
+</template>
+<p class="notes">The upper plot shows neutral output J after Tone and Black Level. The dashed line is each design’s own Original. Dots mark the floor and the reported contrast pivot when available. The lower plot shows the change in J. Read both plots at the same input J by moving across either one. Exposure is relative to 203 nits.</p>
+</section>
+<section>
+<div class="between">
+ <h2>Photographic examples</h2>
+ <div class="flex"><button id="jump">Load example</button><button id="original" aria-pressed="false">Show originals</button></div>
+</div>
+<p class="notes">The examples use reduced linear reserve photographs viewed through OpenDRT v1.1.0. The starting images can differ after refitting. Use the Original toggle to judge each side against its own start. Photographs are available for measured steps on the marked looks.</p>
+<div id="photos" class="dual"></div>
+</section>
+<section>
+<div class="between"><h2>Slider independence</h2>
+ <div class="flex">
+  <label for="source">Chart</label>
+  <select id="source"><option value="samples">Study samples</option><option value="census">All weighted colors</option></select>
+  <label for="split">Split</label>
+  <select id="split"><option value="train">Training</option><option value="holdout">Holdout</option><option value="validation">Validation</option></select>
+  <label for="colors">Colors</label>
+  <select id="colors"><option value="all">All AP1</option><option value="signed">Signed AP1</option><option value="nonnegative">Nonnegative AP1</option></select>
+ </div>
+</div>
+<p>Overlap is the absolute cosine between the changes two sliders produce in the open Grade. Independent energy measures how much of a slider’s response remains after accounting for the other two sliders, Midtones and Midtone Contrast.</p>
+<p class="notes" id="thresholds">Each pair must average at most 80% overlap, with no look above 90%. Each slider must average at least 15% independent energy and retain at least 5% on every look. Values apply to the starting looks and stay fixed as you edit.</p>
+<div class="dual" id="metrics"></div>
+<details>
+<summary>Compare all starting looks</summary><div class="wrap" id="by-look"></div>
+</details>
+</section>
+<section>
+<h2>Selection results</h2>
+<p>The training columns report the pair with the highest average overlap and the slider with the lowest average independent energy over the nine fitted looks, reset and a mixed grade. Spill measures RMS movement above Midtones in EV, limited to 0.025. Black spill measures broader shadow movement per unit of floor movement and must improve on the uncompensated result.</p>
+<p class="notes">An unmatched edit could not reach the requested change within tolerance along a certified drag. This count also includes missing contrast pivots. The short refits table below lists every redesigned curve.</p>
+<p id="status" class="notes"></p>
+<div id="screen" class="wrap"></div>
+</section>
+<div id="extra"></div>
+<script id="data" type="application/json">__REPORT__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), D=JSON.parse($('data').textContent);
+const controls=['black','brightness','contrast'], names=['Black Level','Shadow Brightness','Shadow Contrast'];
+const picks=['Left','Right'], plots=[], metrics=[], photos=[];
+const looks=Object.keys(D.plots.baseline), photoLooks=new Set(D.examples.map(x=>x.look));
+const label=name=>name==='reset'?'Reset':name==='mixed'?'Mixed grade':name;
+const num=(v,n=3)=>v.toFixed(n), pct=v=>num(100*v,1)+'%';
+const role=(key,i)=>key==='baseline'&&i===2?'Toe':names[i];
+const outcome=k=>k==='baseline'?'Reference':D.passing.includes(k)?'Passed':'Excluded';
+function node(tag,text,cls){
+  const el=document.createElement(tag);
+  if(text!==undefined)el.textContent=text;
+  if(cls)el.className=cls;
+  return el;
+}
+function pairRow(container,title,value,passed) {
+  const row=node('div',undefined,'between');
+  row.append(node('span',title),node('b',value,passed?'pass':'fail'));
+  container.append(row);
+}
+function state(grid,point){
+  const [a,b,c]=point;
+  return grid.states[(a*grid.axes[1].length+b)*grid.axes[2].length+c];
+}
+// Each step is a discrete exact sample. A missing edge bounds the reachable component.
+function limits(grid,point,i){
+  const cursor=point.slice(), bit=1<<i;
+  let lo=point[i],hi=lo;
+  while(lo>0 && (state(grid,cursor)[0]&bit))cursor[i]=--lo;
+  cursor[i]=hi;
+  while(cursor[i]+1<grid.axes[i].length){
+    cursor[i]++;
+    if(!((state(grid,cursor)?.[0]??0)&bit))break;
+    hi++;
+  }
+  return [lo,hi];
+}
+function postBlack(point,j){
+  const [,level,end,,x,y,d]=point;
+  let i=0;
+  while(i<x.length-2 && j>x[i+1])i++;
+  const r=(y[i+1]-y[i])/(x[i+1]-x[i]), t=(j-x[i])/(x[i+1]-x[i]), w=t*(1-t);
+  const h=y[i]+(y[i+1]-y[i])*(r*t*t+d[i]*w)/(r+(d[i]+d[i+1]-2*r)*w);
+  if(h>=end)return h;
+  const u=h/end;
+  return h+level*(1-u)**2/(1-level/end*u);
+}
+function exposure(j){
+  if(j===0)return 'black';
+  const c=D.calibration, u=c.white_response*(j/100)**(1/c.gamma);
+  return num(Math.log2(27.13*u/(1-u))/.42-Math.log2(c.fl),2)+' EV';
+}
+let pointer=.3;
+function draw(){
+  const shadows=$('range').value==='low', n=480;
+  const data=plots.map(p=>[state(p.grid,p.grid.initial),state(p.grid,p.point)]);
+  const maximum=shadows?Math.max(...data.flat().map(s=>s[4].at(-3))):100;
+  let top=shadows?45:100, scale=.05;
+  const samples=data.map(([a,b])=>Array.from({length:n+1},(_,i)=>{
+    const j=i*maximum/n, va=postBlack(a,j), vb=postBlack(b,j);
+    top=Math.max(top,va,vb);
+    scale=Math.max(scale,Math.abs(va-vb));
+    return [j,va,vb,vb-va];
+  }));
+  top=Math.ceil(top/5)*5;
+  plots.forEach((p,index)=>{
+    const ctx=p.canvas.getContext('2d'), rows=samples[index], [base,edited]=data[index];
+    const x=j=>86+j*946/maximum, y=j=>350-315*j/top, z=d=>452-66*d/scale;
+    const ink=getComputedStyle(p.card).getPropertyValue('--ink').trim();
+    function line(x0,y0,x1,y1,stroke){
+      ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+    }
+    function dot(j){
+      ctx.fillStyle=ink;ctx.beginPath();ctx.arc(x(j),y(postBlack(edited,j)),8,0,2*Math.PI);ctx.fill();
+    }
+    ctx.clearRect(0,0,1060,590);ctx.font='22px system-ui';
+    const mid=x(edited[4].at(-3));
+    ctx.fillStyle='#303540';ctx.fillRect(mid,35,x(maximum)-mid,483);
+    ctx.textAlign='right';ctx.fillStyle='#c6d0db';ctx.lineWidth=1.3;
+    for(const v of [0,top/4,top/2,3*top/4,top]){
+      line(86,y(v),1032,y(v),'#424c5b');ctx.fillText(num(v,Number.isInteger(v)?0:1),74,y(v)+7);
+    }
+    for(const v of [-scale,0,scale]){
+      line(86,z(v),1032,z(v),v?'#424c5b':'#9ca6b3');ctx.fillText(num(v,scale<1?2:1),74,z(v)+7);
+    }
+    ctx.textAlign='center';
+    for(let i=0;i<=4;i++){
+      const j=maximum*i/4;
+      line(x(j),35,x(j),518,'#424c5b');ctx.fillText(num(j,Number.isInteger(j)?0:1),x(j),552);
+    }
+    ctx.fillText('Input J',554,585);
+    ctx.textAlign='left';ctx.fillText('Output J',86,24);ctx.fillText('ΔJ',85,379);
+    for(const k of [1,2,3]){
+      ctx.setLineDash(k===1?[11,8]:[]);ctx.lineWidth=k===1?3:4;
+      ctx.strokeStyle=k===1?'#ddd':ink;
+      ctx.beginPath();
+      for(const row of rows)ctx.lineTo(x(row[0]),k===3?z(row[3]):y(row[k]));
+      ctx.stroke();
+    }
+    const j=pointer*maximum;
+    ctx.lineWidth=1.8;
+    line(x(j),35,x(j),518,'#f1f4fa');
+    dot(0);
+    if(edited[3]!=null)dot(edited[3]);
+    const a=postBlack(base,j), b=postBlack(edited,j);
+    p.read.textContent='Input '+num(j,2)+' J ('+exposure(j)+') · Output '+num(a,2)+' → '+num(b,2)+' J';
+  });
+}
+function register(i){
+  const card=$('pane').content.firstElementChild.cloneNode(true);
+  const find=c=>card.querySelector('.'+c);
+  find('side').textContent=picks[i]+' design';
+  const pick=find('pick'), canvas=card.querySelector('canvas');
+  pick.setAttribute('aria-label',picks[i]+' design');
+  for(const k of D.preview)pick.add(new Option(D.labels[k],k));
+  pick.value=i===0?(D.preview.find(k=>k!=='baseline')??'baseline'):'baseline';
+  pick.onchange=load;
+  canvas.setAttribute('aria-label',picks[i]+' neutral curve and change in J');
+  canvas.onpointermove=e=>{
+    const rect=canvas.getBoundingClientRect();
+    pointer=Math.max(0,Math.min(1,((e.clientX-rect.left)*1060/rect.width-86)/946));
+    draw();
+  };
+  const sliders=controls.map((control,j)=>{
+    const input=node('input'), title=node('label'), value=node('output'), line=node('div',undefined,'between slider');
+    input.id=control+i;input.type='range';input.step=1;title.htmlFor=input.id;line.append(title,value);
+    const low=node('span'), high=node('span'), bounds=node('div',undefined,'between limit');
+    bounds.append(low,high);
+    input.oninput=()=>{
+      plots[i].point[j]=Number(input.value);
+      plots[i].warning.textContent='';
+      update(i);
+      pressed(null);draw();photo();
+    };
+    find('sliders').append(line,input,bounds);
+    return {input,title,value,low,high};
+  });
+  $('panes').append(card);
+  plots.push({card,pick,canvas,sliders,warning:find('warn'),floor:find('floor'),pivot:find('pivot'),read:find('readout'),result:find('result')});
+  const stat=node('article'), figure=node('figure');
+  metrics.push(stat);photos.push(figure);$('metrics').append(stat);$('photos').append(figure);
+}
+function update(i){
+  const p=plots[i], g=p.grid, nodeData=state(g,p.point);
+  const [,level,,,xs]=nodeData;
+  p.floor.textContent='Black floor '+num(level,2)+' J';
+  p.pivot.textContent=nodeData[3]==null?'No fixed pivot':'Pivot '+num(nodeData[3],2)+' → '+num(postBlack(nodeData,nodeData[3]),2)+' J';
+  p.result.textContent=outcome(p.pick.value)+' · Midtones input '+num(xs.at(-3),2)+' J';
+  p.sliders.forEach(({input,title,value,low,high},j)=>{
+    const [a,b]=limits(g,p.point,j), axis=g.axes[j];
+    const format=k=>num(axis[k],4)+(j?'':' J');
+    title.textContent=role(p.pick.value,j);
+    value.textContent=format(p.point[j]);
+    input.min=a;input.max=b;input.value=p.point[j];input.disabled=a===b;
+    input.setAttribute('aria-valuetext',value.textContent);
+    low.textContent=a===b?'No other reachable sample':format(a);
+    high.textContent=a===b?'':format(b);
+  });
+}
+function pressed(value){
+  for(const button of document.querySelectorAll('[data-step]'))button.setAttribute('aria-pressed',Number(button.dataset.step)===value);
+  $('original').setAttribute('aria-pressed',false);
+}
+function load(){
+  for(const p of plots){
+    p.grid=D.plots[p.pick.value][$('look').value];
+    p.point=p.grid.initial.slice();
+    p.warning.textContent='';
+  }
+  $('zero').disabled=plots.some(p=>!p.grid.zero);
+  const button=document.querySelector('[data-step][aria-pressed=true]');
+  apply(button?Number(button.dataset.step):null);
+  stats();
+}
+function apply(step){
+  pressed(step);
+  plots.forEach((p,i)=>{
+    const g=p.grid, target=step===0?g.zero:step===null?g.initial:g.edits[$('control').value+step];
+    const reasons=new Set(g.errors.filter(([c,s,n])=>c===$('control').value&&s*n===step).map(e=>e[3]));
+    p.warning.textContent=target?(reasons.size?'Failed checks · '+[...reasons].join(', '):''):
+      'This measured edit is unavailable. Showing the starting look.';
+    p.point=(target||g.initial).slice();update(i);
+  });
+  draw();photo();
+}
+function photo(){
+  const look=$('look').value, control=$('control').value;
+  const original=$('original').getAttribute('aria-pressed')==='true';
+  let any=false;
+  plots.forEach((p,i)=>{
+    const image=D.examples.find(e=>e.look===look && e.key===p.pick.value && e.control===control &&
+      p.grid.edits[e.control+e.direction*e.size]?.every((v,j)=>v===p.point[j]));
+    const figure=photos[i];
+    figure.replaceChildren();
+    if(!image){
+      figure.append(node('span','No photograph for this setting. Select a measured step on a marked look.','notes'));
+      return;
+    }
+    any=true;
+    const img=node('img'), frame=node('div');
+    const title=(original?'Original':role(image.key,controls.indexOf(control))+' · '+(image.direction>0?'+':'−')+
+                                  (image.size===1?' Small':' Large'))+' · '+image.source;
+    img.alt=title;
+    img.onerror=()=>frame.replaceChildren(node('span','Example unavailable','warn'));
+    img.src=image[original?'original':'edited'];
+    frame.append(img);figure.append(frame,node('figcaption',title));
+  });
+  $('original').disabled=!any;
+  $('original').textContent=original?'Show edits':'Show originals';
+}
+function example(){
+  const image=D.examples.find(e=>e.look==='ev0-rgc-5219'&&e.control==='brightness'&&e.direction===1&&e.size===2)??D.examples[0];
+  if(!image){$('jump').disabled=true;load();return}
+  $('look').value=image.look;$('control').value=image.control;
+  if(!plots.some(p=>p.pick.value===image.key))plots[0].pick.value=image.key;
+  pressed(image.direction*image.size);load();
+}
+function table(id,rows){
+  const table=node('table');
+  for(const [i,values] of rows.entries()){
+    const tr=table.insertRow();
+    for(const [j,value] of values.entries()){
+      const td=node(i?'td':'th',value);
+      tr.append(td);
+      if(!i)continue;
+      if(id==='by-look' && value===label($('look').value))tr.className='picked';
+      if(id!=='screen')continue;
+      const key=D.order[i-1];
+      if(passing.has(key))tr.className='picked';
+      const s=D.summary[key];
+      if(({2:s.mean_overlap>.8,3:s.max_overlap>.9,4:s.mean_unique<.15,5:s.min_unique<.05,
+           6:s.spill>.025,7:s.black_leak>=s.raw_leak-1e-10})[j])td.className='fail';
+      if(j===1&&key!=='baseline'&&D.failures[key].length){
+        const why=node('details');
+        why.append(node('summary',D.failures[key].length+' failed checks'),node('div',D.failures[key].join(', ')));
+        td.append(why);
+      }
+      if(j===0&&D.preview.includes(key)){
+        const buttons=node('div',undefined,'flex');
+        picks.forEach((side,k)=>{
+          const btn=node('button',side);
+          btn.onclick=()=>{plots[k].pick.value=key;load();$('editor').scrollIntoView()};
+          buttons.append(btn);
+        });
+        td.append(buttons);
+      }
+    }
+  }
+  $(id).replaceChildren(table);
+}
+function stats(){
+  const name=$('look').value;
+  const measure=(key,look)=>D.stats[$('source').value][key][look][$('split').value]?.[$('colors').value];
+  for(const [i,p] of plots.entries()){
+    const key=p.pick.value,r=measure(key,name);
+    const card=metrics[i], cell=node('div',undefined,'facts'), overlaps=node('div'), energy=node('div');
+    card.replaceChildren(node('small',picks[i]+' · '+label(name)),node('h3',D.labels[key]),cell);
+    const values=looks.map(look=>measure(key,look)).filter(Boolean);
+    if(!values.length){
+      cell.append(node('span','No sampled colors in this subset.','notes'));
+      continue;
+    }
+    const names=['Black','Brightness',role(key,2)==='Toe'?'Toe':'Contrast'];
+    const pairs=[[0,1],[0,2],[1,2]];
+    cell.append(overlaps,energy);
+    function group(title,v,limit,floor){
+      overlaps.append(node('b',title+' overlap'));energy.append(node('b',title+' independent energy'));
+      pairs.forEach(([a,b],j)=>pairRow(overlaps,names[a]+' / '+names[b],pct(v.overlap[j]),v.overlap[j]<=limit));
+      names.forEach((label,j)=>pairRow(energy,label,pct(v.unique[j]),v.unique[j]>=floor));
+    }
+    if(r)group('Look',r,.9,.05);
+    else overlaps.append(node('span','No sampled colors for this look.','notes'));
+    const means=field=>names.map((_,j)=>values.reduce((total,v)=>total+v[field][j],0)/values.length);
+    group('Mean',{overlap:means('overlap'),unique:means('unique')},.8,.15);
+    card.append(node('div','Mean across '+values.length+' starting looks with sampled colors.','notes note-line'));
+  }
+  const rows=[['Look','Left peak overlap','Left min energy','Right peak overlap','Right min energy']];
+  for(const look of looks)rows.push([label(look),...plots.flatMap(p=>{
+    const m=measure(p.pick.value,look);
+    return m?[pct(Math.max(...m.overlap)),pct(Math.min(...m.unique))]:['—','—'];
+  })]);
+  table('by-look',rows);
+}
+const passing=new Set(D.passing);
+$('verdict').textContent=D.verdict;
+if(passing.size)$('verdict').className='pass';
+$('count').textContent=passing.size+' of '+D.designs+' designs passed';
+$('status').textContent=passing.size<2?'Fewer than two designs passed. The blind comparison stays closed.':
+  'Only distinct passing designs can enter the matched blind comparison.';
+for(const look of looks)$('look').add(new Option(label(look)+(photoLooks.has(look)?' · photos':''),look));
+for(const i of [0,1])register(i);
+$('look').onchange=load;$('range').onchange=draw;
+$('source').onchange=$('colors').onchange=$('split').onchange=stats;
+$('control').onchange=()=>{const b=document.querySelector('[data-step][aria-pressed=true]');apply(b?Number(b.dataset.step):null)};
+$('zero').onclick=()=>apply(0);$('reset').onclick=()=>apply(null);
+$('original').onclick=()=>{$('original').setAttribute('aria-pressed',$('original').getAttribute('aria-pressed')!=='true');photo()};
+$('jump').onclick=example;
+for(const btn of document.querySelectorAll('[data-step]'))btn.onclick=()=>apply(Number(btn.dataset.step));
+for(const [key,rows] of Object.entries(D.tables)){
+  if(key!=='screen'){
+    const section=node('section'), frame=node('div',undefined,'wrap');
+    const title=key.replaceAll('_',' ');
+    section.append(node('h2',title[0].toUpperCase()+title.slice(1)));
+    if(key.endsWith('_refits'))section.append(node('p','Changes are relative to the corresponding reference fit. The mean increase over nine grades must stay within 5%, the worst within 15%, with no increase in Grade limits or blocked controls combined.'));
+    if(key==='all_weighted_colors')section.append(node('p','These checks include every chart color with positive photographic weight. Peak contribution is the largest share of one slider’s response energy contributed by a single color in any look.'));
+    if(key==='frozen_look_replay')section.append(node('p','The exact coordinate changes must reproduce every frozen look. Each row reports the worst error across those changes before any new curve is fitted.'));
+    if(key==='independent_energy_with_separate_per_look_compensation')section.append(node('p','The first three columns cancel overlap separately in each training look. The ceilings optimize each slider separately, keeping the Brightness direction fixed. The three ceilings may be mutually incompatible. Both calculations ignore travel and the requirement to use one mapping for every scene.'));
+    if(key==='measured_edits_on_validation')section.append(node('p','These are actual open AP1 changes on validation samples at the same direction and strength, measured from each starting look. Missing edits are omitted. The local response tests determine eligibility.'));
+    if(key==='locking_one_slider')section.append(node('p','Each look retains its original setting for the locked slider. The remaining pair still competes with Midtones and Midtone Contrast. These measurements cover all weighted colors. They describe the separation of two edits before any refit or automatic setting is introduced.'));
+    if(key==='independent_replay')section.append(node('p','The signed and nonnegative parts add up to the photographic validation error. The last columns measure round-trip errors after storing open AP1 values.'));
+    frame.id=key;section.append(frame);$('extra').append(section);
+  }
+  table(key,rows);
+}
+example();
+</script>
+</body>
+</html>
