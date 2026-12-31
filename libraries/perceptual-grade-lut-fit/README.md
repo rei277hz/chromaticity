@@ -3050,6 +3050,56 @@ buck2 build --remote-only --show-output "$fit:pg012_capacity[report]" "$fit:pg01
 buck2 test --remote-only "$fit:pg012_output_tests" "$fit:pg012_reference_tests"
 ```
 
+### PG 0.1.3 practical-range gamut study
+
+The study adds DaVinci Wide Gamut, ACES2065-1, ARRI Wide Gamut 3 and 4,
+S-Gamut3 and S-Gamut3.Cine alongside the three existing spaces. It leaves
+the product tables, controls and working spaces unchanged.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only --show-output "$fit:pg013-gamut-study[report]" \
+    "$fit:pg013-gamut-study[summary]" "$fit:pg013-gamut-study[tables]"
+buck2 test --remote-only "$fit:pg013_gamut_tests"
+```
+
+Use the Markdown report for comparisons. The JSON summary identifies the
+matrix, grid, table hash, limiting cells, precision and failed candidates.
+Use the candidate's `prefix` in the NPZ archive to read its `table` or
+packed `angles`, `scale` and `words` with
+[`decode`](src/pg013_gamut_atlas.py). The `shipping` candidates use the
+original row grid. All study tables place 33 rows uniformly in
+`u = r / (r + 0.5)` from black to 10,000 neutral-equivalent nits.
+
+**The domain applies to both lookups.** Use the neutral luminance of
+`abs(J)` and `abs(J′)`, up to and including 10,000 nits. This bounds
+the precision report and Density analysis without imposing a channel
+peak. Above that, the study lookup continues using the final M/r ratio.
+There is no accuracy or monotonicity claim outside the domain.
+
+The [signed ray reference](src/pg013_gamut_rays.py) follows the first
+connected RGB interval from neutral. Some hues leave the gamut and
+later re-enter, which can make the first exit jump between neighboring
+hues. The inner variant also requires nonnegative adapted cones. A
+constrained fit can keep a continuous interpolant inside the sampled
+boundary while giving up substantial M near a jump.
+
+The [integer audit](src/pg013_gamut_bounds.py) bounds the log slope
+of absolute M in every decoded cell, including the moving hue edges.
+It checks ideal interpolation of the stored numbers. The separate RGB
+and precision checks use samples. At fixed input, Knee and Density,
+increasing Strength cannot increase absolute M before Clip Negative
+in the passing range. Moving Density can change absolute M either way.
+
+**Study result.** The selected nine packed tables use 46,368 bytes.
+They pass the slope test for Density from −0.70 to +1 with at least
+0.059 margin. The three existing gamuts plus ARRI Wide Gamut 4 and
+S-Gamut3 use 25,760 bytes in the new packed layout. These five stayed
+below 0.40% maximum sampled boundary loss. The regression test allows
+0.50% for this shortlist. Defer the remaining four pending better
+treatment of disconnected intervals. These percentages describe
+available M at the boundary. They do not predict changes to every pixel.
+
 ### Historical PG 0.1 calibration
 
 The earlier [frozen samples](b27_cone_samples.npy) apply to modCAM16.
