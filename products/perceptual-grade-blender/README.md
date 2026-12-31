@@ -118,10 +118,10 @@ nits, spaced in J. Reset on the Tone page leaves Linear Exposure unchanged.
 ### Toning and Appearance
 
 On the Warp page, drag the outline of any Toning ring to adjust its a/b
-offset. From largest to smallest the rings are silver for Shadows and Low
-Midtones, pearl gray for Midtones, and ivory for White and Highlights.
-Hover to see the tone name. Hold the ring to isolate its lightness band
-in the trace and release to see all tones again.
+offset. From largest to smallest the rings are blue for Shadows and Low
+Midtones, cyan for Midtones, and ivory for White and Highlights. Hover to
+see the tone name. Hold the ring to isolate its lightness band in the
+trace and release to see all tones again.
 
 Shadows, Low Midtones, Midtones and White sit at −9.5, −5.25, −2 and 0 EV
 relative to 203 nits.

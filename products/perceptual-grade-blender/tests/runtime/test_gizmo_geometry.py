@@ -519,7 +519,7 @@ class GizmoGeometryTests(unittest.TestCase):
         toning = self.kernel.ToningSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.), (.4, 1.)))
         box = self.geometry.layout("WARP", 1200, 900)
         state = SimpleNamespace(warp=tuple(object() for _ in range(6)))
-        colors = ("silver", "silver", "pearl", "ivory", "ivory")
+        colors = ("B", "B", "C", "ivory", "ivory")
 
         def render(active=None, held=False, locale="en"):
             draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock(), text=Mock())

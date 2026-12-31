@@ -383,7 +383,7 @@ def check_warp_pixels(settings):
                              settings.warp, settings.toning, active_ring=2 if held else None, ring_held=held)
                 pixels = framebuffer.read_color(0, 0, width, height, 4, 0, "FLOAT")
                 rgb = np.asarray(pixels).reshape(height, width, 4)[..., :3]
-                for i, color in enumerate(("silver", "silver", "pearl", "ivory", "ivory")):
+                for i, color in enumerate(("B", "B", "C", "ivory", "ivory")):
                     band = rgb[abs(distance - radii[i]) < .7]
                     if held and i != 2:
                         assert band.max() < .7, ("Ring did not dim", side, i, band.max())
