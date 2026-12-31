@@ -160,19 +160,11 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
         else:
             controls_x = scope_x + side + 12 * scale
             controls_width = max(0., px + panel_width - 12 * scale - controls_x)
-            selector = _rect(controls_x, scope_y + side - 28 * scale,
-                             controls_width, 22 * scale)
-            selector_gap = 2 * scale
-            selector_width = max(0., (controls_width - 5 * selector_gap) / 6.)
-            row_top = selector[1] - 18 * scale
+            row_top = scope_y + side - 18 * scale
             rows = len(FIELD_RANGES) + 1
             row_height = min(36 * scale, (row_top - py - 27 * scale) / rows)
             result.update({
                 "warp_controls": _rect(controls_x, scope_y, controls_width, side),
-                "warp_tones": tuple(_rect(
-                    controls_x + index * (selector_width + selector_gap), selector[1],
-                    selector_width, selector[3],
-                ) for index in range(6)),
                 "warp_anchor_title": _rect(controls_x, row_top, controls_width, 14 * scale),
                 "warp_sliders": {
                     field: _rect(controls_x, row_top - (index + 1) * row_height,

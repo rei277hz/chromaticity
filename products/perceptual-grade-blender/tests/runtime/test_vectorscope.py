@@ -3282,25 +3282,74 @@ class VectorscopeTests(unittest.TestCase):
         toning = self.kernel.ToningSettings(targets=targets)
         web = geometry.web(warp, toning)
         rect = (0., 0., 800., 800.)
+        radii = geometry.ring_radii(rect[2], 1.)
         for index, point in enumerate(web.centers):
             np.testing.assert_allclose(geometry.center_values(index, point), targets[index], atol=1.e-12)
-            self.assertEqual(geometry.handle_at(rect, warp, index, 400.*(1.+point), 1.,
-                                                toning=toning), ("center", index))
+            outline = 400. * (1. + point) + [radii[index], 0.]
+            self.assertEqual(geometry.handle_at(rect, warp, outline, 1., toning=toning), ("center", index))
         for kind, points in (("radial", web.corners), ("midpoint", web.midpoints)):
             self.assertFalse(points.flags.writeable)
             for index, point in enumerate(points):
-                self.assertEqual(geometry.handle_at(rect, warp, None, 400.*(1.+point), 1.,
+                self.assertEqual(geometry.handle_at(rect, warp, 400.*(1.+point), 1.,
                                                     toning=toning), (kind, index))
                 self.assertIs(geometry.project_handle(warp, index, point, midpoint=kind=="midpoint"), warp)
-        self.assertEqual(web.edges.shape, (12, 2, 2))
-        np.testing.assert_array_equal(web.edges[:,1], np.roll(web.edges[:,0], -1, axis=0))
-        with self.assertRaises(ValueError):
-            geometry.handle_at(rect, warp, 5, (0.,0.), 1., toning=toning)
+        self.assertEqual(web.edges.shape, (6, 2, 2))
+        np.testing.assert_array_equal(web.edges[:, 0], web.corners)
+        np.testing.assert_array_equal(web.edges[:, 1], np.roll(web.corners, -1, axis=0))
+        np.testing.assert_array_equal(web.spokes[:, 0], np.zeros_like(web.midpoints))
+        np.testing.assert_array_equal(web.spokes[:, 1], web.midpoints)
         for bad in ((np.nan,1.), (0.,), (1.,np.inf)):
             with self.assertRaises(ValueError):
                 geometry.project_handle(warp, 0, bad)
 
-    def test_midpoint_density_and_hue_are_relative_to_both_adjacent_anchors(self):
+    def test_toning_outlines_scale_together_and_ties_pick_the_smaller_ring(self):
+        geometry = self.warp_geometry
+        warp, toning = self.kernel.Warp6Settings(), self.kernel.ToningSettings()
+        for side, scale in ((96., 1.), (340., 1.), (900., 1.), (680., 2.)):
+            rect = (0., 0., side, side)
+            step = min(4. * scale, .03 * side)
+            radii = geometry.ring_radii(side, scale)
+            np.testing.assert_allclose(radii, step * np.arange(5, 0, -1))
+            for i, radius in enumerate(radii):
+                point = (side * .5 + radius, side * .5)
+                self.assertEqual(geometry.handle_at(rect, warp, point, scale, toning=toning), ("center", i))
+        rect = (0., 0., 340., 340.)
+        for distance, expected in ((0., None), (6., ("center", 4)), (18., ("center", 1)),
+                                   (23., ("center", 0)), (23.1, None)):
+            hit = geometry.handle_at(rect, warp, (170. + distance, 170.), 1., toning=toning)
+            self.assertEqual(hit, expected)
+
+    def test_warp_markers_are_accessible_when_a_toning_outline_crosses_them(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings()
+        rect = (0., 0., 800., 800.)
+        for kind, marker in (("radial", geometry.radial_point(warp, 0)),
+                             ("midpoint", geometry.midpoint_point(warp, 0))):
+            target = geometry.center_values(0, marker - [20. / 400., 0.])
+            toning = self.kernel.ToningSettings(targets=(target,) + ((0., 0.),) * 4)
+            point = 400. * (1. + marker)
+            self.assertEqual(geometry.handle_at(rect, warp, point, 1., toning=toning), (kind, 0))
+            self.assertEqual(geometry.handle_at(rect, warp, point - [40., 0.], 1., toning=toning), ("center", 0))
+
+    def test_midpoint_travel_uses_reset_radius_and_leaves_the_hexagon_fixed(self):
+        geometry = self.warp_geometry
+        toning = self.kernel.ToningSettings()
+        default = self.kernel.Warp6Settings()
+        base = replace(default, radial_density=(-95., 150., 40., -70., 35., -12.))
+        radius = np.linalg.norm(geometry.radial_point(default, 0))
+        original = geometry.web(base, toning)
+        np.testing.assert_array_equal(original.midpoints, geometry.web(default, toning).midpoints)
+        for density, fraction in ((-1., .25), (-.5, .375), (0., .5), (1., .75)):
+            edit = replace(base, midpoint_density=(density,) * 6, midpoint_hue=(45.,) * 6)
+            view = geometry.web(edit, toning)
+            np.testing.assert_array_equal(view.edges, original.edges)
+            np.testing.assert_allclose(np.linalg.norm(view.midpoints, axis=1), fraction * radius)
+            for index, point in enumerate(view.midpoints):
+                projected = geometry.project_handle(base, index, point, midpoint=True)
+                self.assertAlmostEqual(projected.midpoint_density[index], density)
+                self.assertAlmostEqual(projected.midpoint_hue[index], 45.)
+
+    def test_midpoint_hue_tracks_both_adjacent_anchors_across_the_seam(self):
         geometry = self.warp_geometry
         base = self.kernel.Warp6Settings(radial_density=(44., -36., 0., 0., 0., 0.),
                                           radial_hue_offset=(10., -10., 0., 0., 0., 0.))
@@ -3308,6 +3357,11 @@ class VectorscopeTests(unittest.TestCase):
             for density, hue in ((1.,90.),(-1.,-90.),(.35,15.)):
                 goal = replace(base, midpoint_density=(density,)*6, midpoint_hue=(hue,)*6)
                 point = geometry.midpoint_point(goal,index)
+                start = 30. + 60. * index + base.radial_hue_offset[index]
+                end = 90. + 60. * index + base.radial_hue_offset[(index + 1) % 6]
+                expected = np.radians(start + (end - start) * (.5 + .005 * hue))
+                np.testing.assert_allclose(point / np.linalg.norm(point),
+                                           (-np.sin(expected), np.cos(expected)), atol=1.e-12)
                 projected = geometry.project_handle(base, index, point, midpoint=True)
                 np.testing.assert_allclose(geometry.midpoint_point(projected, index), point, atol=1.e-7)
                 self.assertEqual(projected.radial_density, base.radial_density)

@@ -63,9 +63,11 @@ uses the same Balance sign as the DCTL for both axes.
 
 The six anchors are Red, Yellow, Green, Cyan, Blue and Magenta at 30°, 90°,
 150°, 210°, 270° and 330°. In the [Warp scope](docs/GIZMO_DESIGN.md#warp-saturation-scope),
-drag a circle to edit an anchor or a diamond to shape the transition to
-its next neighbor. For example, pull the Red–Yellow diamond inward to
-desaturate orange while leaving Red and Yellow unchanged.
+drag a vertex of the hexagon to edit an anchor. Each diamond on a spoke
+edits the transition to the next hue. Pull the Red–Yellow diamond inward
+to desaturate orange while leaving Red and Yellow unchanged. The diamond
+starts at half the reset primary radius. Its distance from neutral shows
+Midpoint Density, independent of the two primary density settings.
 
 | Control | Range | Effect |
 | --- | --- | --- |
@@ -91,7 +93,8 @@ controls the slope at 203 nits, below the 1,000-nit Highlights anchor.
 
 Drag the diamond or the curve between black and Midtones vertically to
 adjust **Toe Lift EV**. Drag up to lighten the shadows and down to deepen
-them. The floor and the curve from Midtones upward stay fixed. A +1 EV
+them. Moving one sixth of the plot height changes the setting by 1 EV.
+The floor and the curve from Midtones upward stay fixed. A +1 EV
 edit halves the input luminance that maps to the Toe destination.
 
 Drag Midtones horizontally to change its input and vertically to change
@@ -114,8 +117,14 @@ nits, spaced in J. Reset on the Tone page leaves Linear Exposure unchanged.
 
 ### Toning and Appearance
 
-The Warp page includes five a/b Toning targets. Shadows, Low Midtones,
-Midtones and White sit at −9.5, −5.25, −2 and 0 EV relative to 203 nits.
+On the Warp page, drag the outline of any Toning ring to adjust its a/b
+offset. From largest to smallest the rings are blue for Shadows and Low
+Midtones, cyan for Midtones and White, and ivory for Highlights. Hover to
+see the tone name. Hold the ring to isolate its lightness band in the
+trace and release to see all tones again.
+
+Shadows, Low Midtones, Midtones and White sit at −9.5, −5.25, −2 and 0 EV
+relative to 203 nits.
 Highlights sits at 1,000 nits. The color offset fades smoothly to zero at
 black and continues linearly beyond Highlights.
 

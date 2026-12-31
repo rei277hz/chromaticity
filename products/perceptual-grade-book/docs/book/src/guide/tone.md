@@ -46,7 +46,8 @@ Drag the curve's **left endpoint** vertically to set Black Level. To
 adjust Toe Lift, grab the **diamond** or the curve between black and
 Midtones. Drag up to lift shadows or down to deepen them. The diamond
 sits 45% of the way from zero to the Midtones input along the horizontal
-axis. Start there if the curve has little travel near black.
+axis. Both gestures change Toe Lift by 1 EV per sixth of the plot height.
+The diamond stays on the curve, so its movement depends on the grade.
 
 Drag the Midtones circle horizontally for input EV and vertically for
 contrast. A diagonal drag changes both in one undo step. Drag the White

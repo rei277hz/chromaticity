@@ -46,12 +46,12 @@ underlying low knot moves within 0.00125–50 nits. Positive Toe Lift
 halves the input luminance per EV. The automatic low tangent follows,
 leaving the Midtones anchor, Midtones tangent and black floor fixed.
 
-At press time the Gizmo samples 200 legal Toe positions on each side
-of the starting value, including both limits. For the grabbed input J
-it records the output of Tone followed by Black Level. Each pointer
-move selects the closest sampled output to the requested height. A
-return to the starting height restores the exact original value.
-These samples control the gesture only. The Grade evaluates the spline.
+The diamond and the whole shadow arc share the same sensitivity.
+The Gizmo adds `6 × vertical travel / plot height` EV to the value at
+press, subject to the slider limits and the gap below Midtones. Horizontal
+motion has no effect. The diamond stays on the evaluated curve, so it can
+travel less than the pointer. Returning to the starting height restores
+the original EV.
 
 Hovering over a handle replaces the legend with its name and value.
 The handle stays active throughout the drag. Use the sidebar for numeric
@@ -150,32 +150,37 @@ The Warp chart places neutral at the center, with positive JMh opponent
 projects raw saturation using the same
 spacing as Appearance Distribution. Infinite saturation lies on the rim.
 The six outlined targets lie at 30°, 90°, 150°, 210°, 270° and 330°.
-All six primary handles and six midpoint handles share a circle at reset.
+The six primary handles form a hexagon. The only spokes run from neutral
+to the six midpoint diamonds. Editing a diamond leaves the hexagon fixed.
 
 The colored trace bins the selected Grade's final output pixels. Color
 comes from measured RGB, and intensity shows alpha-weighted pixel density.
-**All** opens with the full trace. Select **S** (Shadows), **LM** (Low
-Midtones), **M** (Midtones), **W** (White) or **H** (Highlights) to see
-one band and edit its Toning center. The bands use the nearest Toning
-anchor in final `|J|`, breaking ties toward the higher anchor. Switching
-bands reuses the capture.
+The full trace remains visible until the pointer presses a Toning ring.
+Pressing immediately shows the ring's band and dims the other four rings.
+Release or cancellation restores the full trace. The bands use the nearest
+Toning anchor in final `|J|`, breaking ties toward the higher anchor.
+All six traces share a capture. Holding still previews the band without
+editing the Grade.
 
-A circle edits one of Red, Yellow, Green, Cyan, Blue and Magenta. Drag it
+A hexagon vertex edits one of Red, Yellow, Green, Cyan, Blue and Magenta. Drag it
 outward to increase Density or around the center to change Hue. Each hue
 must stay between its immediate neighbors. The edit stops before a sector
 can fold, including across the Magenta–Red seam. Density scales the plotted
 ratio `M / |J|` while preserving `J² + 50 M`. This changes the pixel's
 lightness as well as its colorfulness. At J = 0 the radius M stays fixed.
 
-A diamond edits the transition between two consecutive circles. Drag it
+A diamond edits the transition between two consecutive vertices. Drag it
 inward to desaturate the intermediate color while keeping both endpoints.
+Its distance from neutral is `(0.5 + 0.25 × Midpoint Density) × R`, where
+`R` is the reset primary radius. This maps −1, 0 and +1 stops to 25%, 50%
+and 75% of R. Changing either primary's Density leaves the diamond in place.
 At zero Midpoint Density, its gain is the geometric mean of the endpoint
 gains. Midpoint Density multiplies that gain by `2^stops` over ±1 stop.
 Midpoint Hue places the transition between 5% and 95% of the angular gap.
 The default is halfway. Density gain varies linearly on each side of the
 midpoint. Hue follows a monotone rational quadratic spline.
 
-Selecting a circle or diamond exposes the Hue, Density, Exposure, Midpoint
+Selecting a vertex or diamond exposes the Hue, Density, Exposure, Midpoint
 Hue and Midpoint Density sliders. The midpoint settings refer to the
 interval from this hue to the next one. A handle keeps its grab offset
 during a drag. Retracing to the starting point restores the original
@@ -184,11 +189,21 @@ settings, including properties that were unset before the press.
 Warp Exposure interpolates stops between the six fixed hues using the hue
 after Toning and Saturation. **Exposure · Protect Gray** sets the raw saturation at which
 half the interpolated adjustment applies. Raising it reduces the influence
-of Exposure near neutral. The slider is available in every band and **All**.
+of Exposure near neutral. This slider is always available.
 Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.
 
-The cyan center edits the selected Toning a/b pair. Toning uses five fixed
-levels at −9.5, −5.25, −2 and 0 EV relative to 203 nits, then 1,000 nits.
+The five Toning rings show their a/b offsets at the corresponding fixed
+lightness. All start at neutral. From largest to smallest, their radii in
+logical pixels are 20 and 16 for Shadows and Low Midtones (blue), 12 and 8
+for Midtones and White (cyan), and 4 for Highlights (ivory). The common
+step shrinks to 3% of the plot width if that is smaller than four pixels.
+Hovering highlights the nearest outline within three logical pixels and
+names the tone above the sliders. Ties favor the smaller ring. Direct hits
+on a vertex or diamond take priority. Dragging translates the ring's
+center while retaining the initial grab offset.
+
+Toning uses five fixed levels at −9.5, −5.25, −2 and 0 EV relative to
+203 nits, then 1,000 nits.
 After Black Level, the Grade interpolates offsets in the JMh opponent
 plane by absolute lightness. The offset fades smoothly from black to
 Shadows and continues linearly beyond Highlights.

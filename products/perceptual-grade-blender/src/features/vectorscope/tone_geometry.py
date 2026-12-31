@@ -1,13 +1,12 @@
 """Shared screen geometry for the PG 0.1.3 Tone spline and Black Level."""
 
-from dataclasses import dataclass
 from functools import lru_cache
 import math
 
 import numpy as np
 
 from ...kernel.pg013_spec import LIMITS, TONE_J, black_endpoint, neutral, nits
-from ...kernel.prepare import black_level, rational, toe_tangent
+from ...kernel.prepare import black_level
 from ...kernel.settings import TONE_DESTINATIONS
 from ...kernel.tone_ui import TONE_CONTRAST_FIELDS, TONE_LEVEL_FIELDS, TONE_LIMITS, clamp_tone_anchor
 from . import geometry
@@ -35,49 +34,6 @@ def initial_slope(model):
 
 def toe_limits(tone):
     return tuple(clamp_tone_anchor(tone.input_ev, 0, v) for v in TONE_LIMITS[0])
-
-
-@dataclass(frozen=True, eq=False)
-class ToeDrag:
-    """A response table at the grabbed input, held fixed until release or reset."""
-    source: float
-    values: np.ndarray
-    outputs: np.ndarray
-
-    def value(self, dy, height):
-        target = self.outputs[200] + dy * TONE_J[-1] / height
-        if dy == 0.:
-            return float(self.values[200])
-        return float(self.values[np.argmin(np.abs(self.outputs - target))])
-
-
-def toe_drag(tone, rect, point=None, *, source=None):
-    """Sample each side of the exact starting slope in equal log steps."""
-    model = geometry.tone_model(tone)
-    m = model.source[2] * 100.
-    if source is None:
-        source = (point[0] - rect[0]) / rect[2] * TONE_J[-1]
-        if not 0. < source < m:
-            source = .45 * m
-    lower, upper = toe_limits(tone)
-    low, mid = TONE_J[:2]
-    first = model.source[1] * 100.
-    def position(ev):
-        return neutral(TONE_DESTINATIONS[0] * 2.**-ev)
-    x = np.r_[np.geomspace(position(lower), first, 201)[:-1],
-              np.geomspace(first, position(upper), 201)]
-    ev = np.array([math.log2(TONE_DESTINATIONS[0] / nits(j)) for j in x])
-    ev[0], ev[200], ev[-1] = lower, tone.toe_lift_ev, upper
-    slope = toe_tangent(x, m)
-    # Only the first two intervals move. The Midtones tangent stays fixed.
-    start = low / x
-    end = (mid - low) / (m - x)
-    left = low * rational(np.minimum(1., source / x), start, start, slope)
-    right = low + (mid - low) * rational(np.maximum(0., (source - x)/(m - x)), end, slope, model.slopes[2])
-    outputs = black_level(np.where(source <= x, left, right), tone.merged_black_level)
-    ev.setflags(write=False)
-    outputs.setflags(write=False)
-    return ToeDrag(source, ev, outputs)
 
 
 @lru_cache(maxsize=8)
@@ -139,9 +95,9 @@ def control_at(box, tone, selected, point):
 
 
 def drag_value(field, value, dx, dy, rect, tone):
-    """Use the drawn J axis for source levels and independent vertical slope travel."""
+    """Move input landmarks along J and adjust Toe Lift and contrast vertically in stops."""
     if field == "toe_lift_ev":
-        raise ValueError("Toe Lift requires the press-time curve")
+        return clamp_tone_anchor(tone.input_ev, 0, value + 6. * dy / rect[3]) if dy else value
     if field in TONE_LEVEL_FIELDS:
         if dx == 0:
             return value

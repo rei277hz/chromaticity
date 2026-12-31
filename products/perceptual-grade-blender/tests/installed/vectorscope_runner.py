@@ -175,16 +175,15 @@ def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_
 vectorscope_ui.display._draw_tone = track_tone_draw
 
 # Observe completed draws, including the actual density texture passed to Blender.
-warp_draws = {}
+warp_draws = []
 output_draws = []
 draw_trace = vectorscope_ui.display._draw_trace
 
 
 def track_scope_trace(rect, trace, key, **kwargs):
     draw_trace(rect, trace, key, **kwargs)
-    if isinstance(key, tuple) and key[-1] == "warp":
-        selection = vectorscope_ui._editors[key[0]].warp_tone
-        warp_draws[selection] = trace
+    if key == (vectorscope_ui.editor.key(window, area), "warp"):
+        warp_draws[:] = [trace]
     elif key == (vectorscope_ui.editor.key(window, area), "output"):
         output_draws[:] = [trace]
 
@@ -368,29 +367,79 @@ def check_additive_trace_pixels():
     report["additive_trace_pixels"] = True
 
 
+def check_warp_pixels(settings):
+    """Check the five concentric rings at reset and with Midtones held."""
+    display = vectorscope_ui.display
+    for width, height in ((548, 484), (304, 256)):
+        box = vectorscope_ui.editor.geometry.layout("WARP", width, height)
+        x, y, side, _ = box["scope"]
+        radii = display.warp_geometry.ring_radii(side, box["scale"])
+        yy, xx = np.ogrid[:height, :width]
+        distance = np.hypot(xx + .5 - x - side / 2, yy + .5 - y - side / 2)
+        with offscreen_plot(width, height) as (surface, framebuffer, key):
+            for held in (False, True):
+                framebuffer.clear(color=(0., 0., 0., 1.))
+                display.draw(surface, box, None, key, "WARP", settings.linear, None, None, 1, None,
+                             settings.warp, settings.toning, active_ring=2 if held else None, ring_held=held)
+                pixels = framebuffer.read_color(0, 0, width, height, 4, 0, "FLOAT")
+                rgb = np.asarray(pixels).reshape(height, width, 4)[..., :3]
+                for i, color in enumerate(("B", "B", "C", "C", "ivory")):
+                    band = rgb[abs(distance - radii[i]) < .7]
+                    if held and i != 2:
+                        assert band.max() < .7, ("Ring did not dim", side, i, band.max())
+                    else:
+                        error = np.min(np.max(abs(band - display._PALETTE[color][:3]), axis=-1))
+                        assert error < .15, ("Missing Toning ring", side, held, i, error)
+    report["warp_ring_pixels"] = True
+
+
 def exercise_warp_controls():
     before = pointer.settings(grade)
     yield from pointer.click_control("warp_tab", grade)
-    preferences = vectorscope_ui._editors[vectorscope_ui.editor.key(window, area)]
-    assert preferences.stage == "WARP" and preferences.warp_tone == 5
+    key = vectorscope_ui.editor.key(window, area)
+    preferences = vectorscope_ui._editors[key]
+    assert preferences.stage == "WARP"
     original_position = preferences.position
     preferences.position = (88., 64.)
     box = pointer.box()
     assert box["rect"][:2] != (24., 24.)
     report["warp_page_switch"] = True
-    for selection in range(6):
-        yield from pointer.click_control(f"warp_tone_{selection}", grade)
-        assert preferences.warp_tone == selection
-        yield from wait_for(
-            lambda: (view := state()) is not None and view.status == "current"
-            and view.warp is not None and warp_draws.get(selection) is view.warp[selection],
-            f"Warp filter {selection} did not draw its current density",
-        )
-    # The fixture contains one solid color. Only its band and All carry density.
-    assert sum(bool(np.any(warp_draws[i][..., 3])) for i in range(5)) == 1
-    assert np.any(warp_draws[5][..., 3])
+    assert "warp_tones" not in box
+    check_warp_pixels(before)
+    x, y, width, height = box["scope"]
+    radii = vectorscope_ui.display.warp_geometry.ring_radii(width, box["scale"])
+    points = [(x + width / 2 + r, y + height / 2) for r in radii]
+
+    def drawn(index):
+        view = state()
+        return (view is not None and view.status == "current" and view.warp is not None
+                and warp_draws and warp_draws[0] is view.warp[index])
+
+    yield from wait_for(lambda: drawn(-1), "Warp did not open with the full trace")
+    traces = state().warp
+    # The solid color contributes to one band and to the full trace.
+    assert sum(bool(np.any(trace[..., 3])) for trace in traces[:-1]) == 1
+    assert np.any(traces[-1][..., 3])
+    for index, point in enumerate(points):
+        yield from pointer.move_to(point)
+        assert vectorscope_ui._interaction.toning_feedback(
+            key, window, grade, box, before.warp, before.toning,
+        ) == (index, False)
+        assert drawn(-1)
+        yield from pointer.press_at(point, "warp_center", grade)
+        assert vectorscope_ui._interaction.drags[key[0]].token is None
+        yield from wait_for(lambda: drawn(index), f"Missing Warp slice {index} on press", 5.)
+        pointer.event_at("LEFTMOUSE", "RELEASE", point)
+        yield from wait_for(lambda: drawn(-1), "Warp slice remained after click", 5.)
+        assert state().warp is traces and nodes._gesture_token(key[0]) is None
+    yield from pointer.press_at(points[0], "warp_center", grade)
+    yield from wait_for(lambda: drawn(0), "Shadow ring failed to show its trace", 5.)
+    pointer.event_at("ESC", "PRESS", points[0])
+    pointer.event_at("ESC", "RELEASE", points[0])
+    pointer.event_at("LEFTMOUSE", "RELEASE", points[0])
+    yield from wait_for(lambda: drawn(-1), "Cancelling a press kept the Warp slice", 5.)
     assert pointer.settings(grade) == before
-    report["warp_tone_filters"] = True
+    report["warp_toning_rings"] = True
 
     control = "warp_neutral_protection"
     was_set = grade.is_property_set(control)
@@ -413,7 +462,6 @@ def exercise_warp_controls():
     pointer.event_at("LEFTMOUSE", "RELEASE", start)
     assert pointer.settings(grade) == before and grade.is_property_set(control) == was_set
 
-    yield from pointer.click_control("warp_tone_1", grade)
     adjusted = yield from pointer.drag_control(control, grade, (15, 0), cancel=True)
     assert adjusted.warp.neutral_protection > before.warp.neutral_protection
     assert adjusted == replace(before, warp=replace(
@@ -422,9 +470,9 @@ def exercise_warp_controls():
     assert preferences.warp_anchor == selected_anchor
     report["warp_neutral_protection"] = True
 
-    _, _, width, height = pointer.box()["scope"]
     dx, dy = 15, 11
-    adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), cancel=True)
+    adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), start=points[1], cancel=True)
+    yield from wait_for(lambda: drawn(-1), "Cancelling a Toning edit kept the Warp slice", 5.)
     ja = vectorscope_ui.display.warp_geometry.TONING_J[1]
     center = appearance_scope.saturation_coordinates(ja, adjusted.toning.targets[1])
     np.testing.assert_allclose(center, (2. * dx / width, 2. * dy / height), atol=1e-6)
@@ -433,6 +481,16 @@ def exercise_warp_controls():
     assert adjusted == replace(before, toning=replace(before.toning, targets=targets))
     assert pointer.settings(grade) == before
     report["warp_center_drag_offset_cancel"] = True
+
+    # Move through another outline and keep the original band until release.
+    yield from pointer.press_at(points[4], "warp_center", grade)
+    pointer.event_at("MOUSEMOVE", "NOTHING", points[0])
+    assert pointer.settings(grade).toning.targets[4] != before.toning.targets[4]
+    yield from wait_for(lambda: drawn(4), "Warp changed bands while dragging Highlights", 10.)
+    pointer.reset_drag_at(points[0])
+    assert pointer.settings(grade) == before
+    pointer.event_at("LEFTMOUSE", "RELEASE", points[0])
+    yield from wait_for(lambda: drawn(-1), "Releasing a reset ring kept the Warp slice", 10.)
 
     center = pointer.control_point("warp_radial", grade)
     dx, dy = 11, -9
@@ -874,10 +932,14 @@ def exercise_gizmo_controls():
     assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
     assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
     yield from pointer.hover_tone_control("toe_lift_ev", grade, "SCROLL_Y")
-    adjusted = yield from pointer.drag_control("toe_lift_ev", grade, (0, 12), cancel=True)
-    assert adjusted.tone.toe_lift_ev > baseline.tone.toe_lift_ev
+    adjusted = yield from pointer.drag_control("toe_lift_ev", grade, (17, 12), cancel=True)
+    expected = baseline.tone.toe_lift_ev + 6. * 12 / box["curve"][3]
+    np.testing.assert_allclose(adjusted.tone.toe_lift_ev, expected, atol=1.e-6)
     assert adjusted.tone.merged_black_level == baseline.tone.merged_black_level
     assert adjusted.tone.input_ev[1:] == baseline.tone.input_ev[1:]
+    arc = vectorscope_ui.display.tone_geometry.segments(box["curve"], baseline.tone)[1, 60]
+    moved = yield from pointer.drag_control("toe_lift_ev", grade, (0, 12), start=tuple(arc), cancel=True)
+    assert moved.tone == adjusted.tone
     index, control, contrast = 1, "input_midtones_ev", "midtone_contrast"
     yield from pointer.hover_tone_control(control, grade, "SCROLL_XY")
     for dx, dy in ((8, 0), (0, 15), (8, 15)):

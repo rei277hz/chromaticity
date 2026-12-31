@@ -6,11 +6,8 @@ from ...kernel.pg013_spec import TONING_J
 from . import analysis, appearance_scope
 
 
-TONES = ("S", "LM", "M", "W", "H", "All")
-
-
 def analyze(final_rgb, appearance, space, *, size=analysis.SIZE):
-    """Return immutable S/LM/M/W/H/All traces on the JMh saturation disk."""
+    """Return the five immutable Toning traces followed by the full trace."""
     rgb = np.asarray(final_rgb, dtype=np.float64)
     cam = np.asarray(appearance, dtype=np.float64)
     if rgb.ndim != 3 or rgb.shape[-1] != 3 or min(rgb.shape[:2]) < 1:
@@ -49,7 +46,7 @@ def analyze(final_rgb, appearance, space, *, size=analysis.SIZE):
     traces = []
     all_mass = np.zeros((size, size), dtype=np.float64)
     all_energy = np.zeros((size, size, 3), dtype=np.float64)
-    for band in range(5):
+    for band in range(len(TONING_J)):
         selected = bands == band
         mass, energy = analysis.bin_colors(
             bins[selected], (size, size), weights[selected], code[selected],
@@ -68,7 +65,7 @@ def _trace(mass, energy):
 def _empty_traces(size):
     empty = np.zeros((size, size), dtype=np.float64)
     return tuple(_trace(empty, np.zeros((*empty.shape, 3), dtype=np.float64))
-                 for _ in TONES)
+                 for _ in range(len(TONING_J) + 1))
 
 
-__all__ = ("TONES", "analyze")
+__all__ = ("analyze",)

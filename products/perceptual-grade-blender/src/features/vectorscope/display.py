@@ -154,11 +154,14 @@ def _lines(points, color, width=1., *, cache=None):
     batch.draw(shader)
 
 
-def _circle(center, radius, color, width=1., *, cache=None):
+def _circle(center, radius, color, width=1., *, cache=None, clip=None):
     cx, cy = center
     step = 4 if radius <= 8 else 1
     points = [(cx + radius * dx, cy + radius * dy) for dx, dy in _CIRCLE[::step]]
-    _lines([p for segment in zip(points, points[1:]) for p in segment], color, width, cache=cache)
+    segments = zip(points, points[1:])
+    if clip is not None:
+        segments = ((a, b) for a, b in segments if geometry.contains(clip, a) and geometry.contains(clip, b))
+    _lines([p for segment in segments for p in segment], color, width, cache=cache)
 
 
 def _target_corners(point, half, arm):
@@ -626,12 +629,14 @@ def _warp_slider(rect, label, value, limits, scale):
     _lines(((knob, rail - 2 * scale), (knob, rail + 2 * scale)), _PALETTE["orange"], 2 * scale)
 
 
-def _draw_warp(box, state, key, warp, toning, tone, selection, anchor, family):
+_RING_COLORS = ("B", "B", "C", "C", "ivory")
+
+
+def _draw_warp(box, state, key, warp, toning, anchor, family, *, active_ring=None, ring_held=False):
     rect, scale = box["scope"], box["scale"]
     x, y, side, _ = rect
     radius = side * .5
     center = (x + radius, y + radius)
-    tone_index = None if selection == 5 else selection
     view = warp_geometry.web(warp, toning)
 
     def screen(point):
@@ -645,12 +650,25 @@ def _draw_warp(box, state, key, warp, toning, tone, selection, anchor, family):
     _lines(((x, center[1]), (x + side, center[1]), (center[0], y), (center[0], y + side)),
            _PALETTE["grid"], scale, cache=("warp axes", rect))
     if state is not None and state.warp is not None:
-        _draw_trace(rect, state.warp[selection], (key, "warp"))
+        trace = state.warp[active_ring] if ring_held else state.warp[-1]
+        _draw_trace(rect, trace, (key, "warp"))
     _lines(segments(view.spokes), (*_PALETTE["reference"][:3], .43), .8 * scale)
     _lines(segments(view.edges), _PALETTE["orange"], scale)
     for point in view.reference:
         _lines(_target_corners(screen(point), 6 * scale, 2.5 * scale),
                _PALETTE["reference"], scale)
+    radii = warp_geometry.ring_radii(side, scale)
+    for index, point in enumerate(view.centers):
+        if index != active_ring:
+            color = _PALETTE[_RING_COLORS[index]]
+            if ring_held:
+                color = (*color[:3], .3)
+            _circle(screen(point), radii[index], color, 1.4 * scale, clip=rect)
+    if active_ring is not None:
+        point = screen(view.centers[active_ring])
+        color = _PALETTE[_RING_COLORS[active_ring]]
+        _circle(point, radii[active_ring], _PALETTE["ink"], 4 * scale, clip=rect)
+        _circle(point, radii[active_ring], color, 2.4 * scale, clip=rect)
     for index, point in enumerate(view.midpoints):
         color = _PALETTE["text" if index == anchor and family == "midpoint" else "orange"]
         px, py = screen(point)
@@ -661,8 +679,6 @@ def _draw_warp(box, state, key, warp, toning, tone, selection, anchor, family):
     for index, corner in enumerate(view.corners):
         radial_color = _PALETTE["text" if index == anchor and family == "radial" else "orange"]
         _circle(screen(corner), 4 * scale, radial_color, 2 * scale)
-    if tone_index is not None:
-        _circle(screen(view.centers[tone_index]), 5 * scale, _PALETTE["C"], 2 * scale)
     for label, px, py in (("+a", center[0] + 4 * scale, y + side - 11 * scale),
                           ("−a", center[0] + 4 * scale, y + 3 * scale),
                           ("+b", x + 3 * scale, center[1] + 4 * scale),
@@ -670,17 +686,16 @@ def _draw_warp(box, state, key, warp, toning, tone, selection, anchor, family):
         _text(label, px, py, 8 * scale, _PALETTE["muted"], 16 * scale)
     _text(localization.tr("scope.warp.title"), x, y - 20 * scale, 10 * scale,
           _PALETTE["text"], side)
-    filters = (*TONING_NAMES, "all")
-    for index, (button, band) in enumerate(zip(box["warp_tones"], filters)):
-        bx, by, bw, bh = button
-        label = localization.tr("scope.warp.filter_" + band)
-        _fill(button, _PALETTE["blue" if index == selection else "header"])
-        _text(label, bx + bw * .5, by + bh * .3, 9 * scale, _PALETTE["text"], bw, align=.5)
+    title_x, title_y, width, _ = box["warp_anchor_title"]
+    if active_ring is not None:
+        label = localization.tr("tone." + TONING_NAMES[active_ring])
+        _text(label, title_x + width, title_y, 9 * scale, _PALETTE[_RING_COLORS[active_ring]],
+              width * .5, align=1.)
+        width = width * .5 - 3 * scale
     if anchor is not None:
         label = localization.tr("hue." + HUES[anchor])
         if family == "midpoint":
             label += "–" + localization.tr("hue." + HUES[(anchor + 1) % 6])
-        title_x, title_y, width, _ = box["warp_anchor_title"]
         _text(label, title_x, title_y, 9 * scale, _PALETTE["text"], width)
         for field, rail in box["warp_sliders"].items():
             _warp_slider(rail, localization.tr("property.warp_" + field),
@@ -784,8 +799,8 @@ def _draw_status(box, state):
 
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
-         warp=None, toning=None, warp_tone=5, warp_anchor=None, warp_family="radial",
-         output=None, output_only=False):
+         warp=None, toning=None, warp_anchor=None, warp_family="radial", *,
+         active_ring=None, ring_held=False, output=None, output_only=False):
     """Draw only the supplied view, with GPU state restored on exit."""
     import gpu
     from mathutils import Matrix
@@ -805,8 +820,10 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
             if stage == "LINEAR":
                 _draw_linear(box, state, key, linear)
             elif stage == "WARP":
-                _draw_warp(box, state, key, warp, toning, tone, warp_tone, warp_anchor,
-                           warp_family)
+                # Drawing the header text can disable blending for the Toning rings.
+                gpu.state.blend_set("ALPHA")
+                _draw_warp(box, state, key, warp, toning, warp_anchor, warp_family,
+                           active_ring=active_ring, ring_held=ring_held)
             elif stage == "OUTPUT":
                 _draw_output(box, state, key, output, active_control)
             else:

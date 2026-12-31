@@ -10,17 +10,25 @@ Blue and Magenta. Keep them distinct and in circular order. To desaturate
 orange while keeping red and yellow fixed, reduce **Red–Yellow Midpoint Density**.
 **Midpoint Hue** moves the intermediate color toward either neighbor.
 
-In Blender's Warp Gizmo, drag a disk for a primary or a diamond for a
-midpoint. The selected sector offers controls for Hue, Density, Exposure,
-Midpoint Hue and Midpoint Density. The **All** view shows the full selection.
+In Blender's Warp Gizmo, drag a vertex of the hexagon to edit a primary.
+Each spoke ends in a diamond that controls the transition between two
+primaries. Turn the diamond toward either neighbor to change Midpoint Hue.
+Pull it inward to reduce Midpoint Density or outward to raise it.
+At −1, 0 and +1 stops the diamond sits at 25%, 50% and 75% of the reset
+primary radius. Moving a diamond leaves the hexagon fixed.
 
 ## Tint by lightness
 
 After Black Level, **Toning** adds a pair of a/b offsets at each of
-Shadows, Low Midtones, Midtones, White and Highlights. In Blender use
-**S**, **LM**, **M**, **W** and **H** to edit the corresponding Toning
-center. Check both grays and saturated colors. The tint fades to zero
-at black and continues the final slope above Highlights.
+Shadows, Low Midtones, Midtones, White and Highlights. The tint fades to
+zero at black and continues the final slope above Highlights.
+
+In Blender, five rings start at the center of the Warp plot. From largest
+to smallest, the blue pair controls Shadows and Low Midtones, the cyan
+pair controls Midtones and White, and the ivory ring controls Highlights.
+Hover over a ring's outline to see its name. Hold it to see only that
+lightness band in the trace. Drag the ring to tint the band or release
+without moving to preview it. Releasing restores the full trace.
 
 The Toning anchors use 203 nits as their reference. Shadows and Low Midtones
 sit at −9.5 and −5.25 stops. Midtones sits at −2 stops. White and

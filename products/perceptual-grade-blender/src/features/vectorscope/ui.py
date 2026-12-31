@@ -309,21 +309,24 @@ def _draw():
     callbacks = _interaction.callbacks
     output_only = editor.output_only(node)
     linear = None if output_only else callbacks.linear_settings(node)
-    tone = callbacks.tone_settings(node) if not output_only and preferences.stage in {"TONE", "WARP"} else None
+    tone = callbacks.tone_settings(node) if not output_only and preferences.stage == "TONE" else None
     appearance = (callbacks.appearance_settings(node)
                   if not output_only and preferences.stage == "TONE" else None)
     warp = callbacks.warp_settings(node) if not output_only and preferences.stage == "WARP" else None
     toning = callbacks.toning_settings(node) if not output_only and preferences.stage == "WARP" else None
     output = callbacks.output_settings(node) if preferences.stage == "OUTPUT" else None
     active_control = None
+    active_ring, ring_held = None, False
     if output is not None:
         active_control = _interaction.active_output_control(key, box, output[0])
     elif appearance is not None:
         active_control = _interaction.active_tone_feedback(key, box, tone, appearance)
+    elif warp is not None:
+        active_ring, ring_held = _interaction.toning_feedback(key, context.window, node, box, warp, toning)
     display.draw(region, box, state, key, preferences.stage, linear, tone, appearance,
                  preferences.tone_anchor, active_control, warp, toning,
-                 preferences.warp_tone, preferences.warp_anchor,
-                 preferences.warp_family, output=output, output_only=output_only)
+                 preferences.warp_anchor, preferences.warp_family,
+                 active_ring=active_ring, ring_held=ring_held, output=output, output_only=output_only)
     if (_runtime.timing is not None and state is not None
             and state.status == "current" and state.rgba is not None):
         _runtime.record_draw(key, state.rgba)

@@ -20,7 +20,6 @@ class Preferences:
     position: tuple[float, float] = HOME
     sizes: dict[str, float | tuple[float, float]] = field(default_factory=dict)
     tone_anchor: int = TONE_LEVEL_FIELDS.index("input_midtones_ev")
-    warp_tone: int = 5
     warp_anchor: int = 0
     warp_family: str = "radial"
     inspection_binding: tuple | None = None
