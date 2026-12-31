@@ -99,7 +99,7 @@ A midpoint lies between 5% and 95% of its destination interval, and all
 primary and midpoint density gains are positive. These constraints let
 the inverse locate a unique half-sector, recover the source hue and undo
 the density gain. Warp Exposure runs after global saturation. Its common
-positive gain preserves the ratio used by Neutral Protection.
+positive gain preserves the ratio used by **Exposure · Protect Gray**.
 
 ![Blender Warp authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
 
@@ -476,7 +476,7 @@ only `closed` has the absorbing-state border.
 One selector switches each native Grade kernel between two parameter banks.
 Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
 The image stores conversion matrices, Tone anchors and spline coefficients,
-stage flags, Warp anchors and interpolation coefficients, Neutral Protection,
+stage flags, Warp anchors and interpolation coefficients, the Warp Exposure protection threshold,
 five Toning targets and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
@@ -667,7 +667,7 @@ fingerprint version makes older receipts stale while keeping their valid baked
 Images selectable.
 
 The bake settings digest uses the same Linear, Tone, and Grade field lists as
-the host. It records Warp anchors and Neutral Protection, Tone controls,
+the host. It records Warp anchors and the Warp Exposure protection threshold, Tone controls,
 five Toning targets, Appearance controls, and Output settings. The
 target, its enabled Stack entries, and live upstream Grades or Stacks
 therefore contribute their numerical settings to the receipt.

@@ -65,6 +65,10 @@ become collinear.
 
 ### Tone and Black Level
 
+The sliders follow the curve from dark to light. Black Level and Toe Lift EV
+come first, then Input Midtones EV, Midtone Contrast, White Contrast and
+Input Highlights EV.
+
 Tone maps the magnitude of J along each signed color ray with a
 monotone rational quadratic spline. Its linear tail starts at
 Highlights. At J = 0 the initial slope scales M.
@@ -122,6 +126,9 @@ contrast above 1 increases saturation above the pivot and decreases it below.
 
 ### Warp
 
+Color badges identify the Hue, Density and Exposure controls of each
+anchor. Midpoint sliders name both neighboring hues.
+
 | Color | Input hue | Following midpoint |
 |---|---:|---|
 | 🟥 Red | 30° | Red–Yellow |
@@ -142,9 +149,10 @@ contrast above 1 increases saturation above the pivot and decreases it below.
   **Midpoint Density** trims the geometric mean of neighboring gains by
   ±1 stop. The two linear halves in each sector share a single midpoint
   to avoid rounding errors when switching halves.
-- **Exposure** interpolates ±2 stops on the final hue. **Neutral Protection**
+- **Exposure** interpolates ±2 stops on the final hue. **Exposure · Protect Gray**
   sets the raw saturation `M / |J|` at which half the interpolated stops
-  apply. The default is 0.25. Neutrals receive zero Warp Exposure.
+  apply. The default is 0.25. Neutrals receive zero Warp Exposure. This
+  slider leaves Hue and Density unchanged.
 
 ## Output
 

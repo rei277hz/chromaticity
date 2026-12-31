@@ -70,10 +70,16 @@ def controls(messages):
     for i, hue in enumerate(spec.HUES):
         for field in spec.WARP_FIELDS:
             pattern, tip = messages[field]
-            label = BADGES[i] + " " + pattern.format(color=colors[hue], next=colors[spec.HUES[(i+1) % 6]])
+            label = pattern.format(color=colors[hue], next=colors[spec.HUES[(i+1) % 6]])
+            if not field.startswith("midpoint_"):
+                label = BADGES[i] + " " + label
             text[spec.warp_name(field, i)] = label, tip
-    for control in spec.controls():
-        name = control["name"]
+    # Reorder only the UI declarations. The transform still packs controls by name.
+    sliders = {c["name"]: c for c in spec.controls()}
+    tone = iter(spec.TONE_SLIDER_ORDER)
+    for key in sliders:
+        name = next(tone) if key in spec.TONE_SLIDER_ORDER else key
+        control = sliders[name]
         args = ", ".join(number(control[k]) for k in ("default", "min", "max", "step"))
         yield name, "DCTLUI_SLIDER_FLOAT", args, *text[name]
     for name in ("clip_negative", "tone_curve_overlay"):

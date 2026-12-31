@@ -54,10 +54,11 @@ Output. Hover over either circle to compare additional saturation samples.
 
 ## Refine exposure by final hue
 
-The six Warp **Exposure** values apply just before Output. **Neutral
-Protection** sets the raw saturation, `M / |J|`, at which half the
-interpolated stops apply. Its default is 0.25. Raise it to protect more
-low-saturation colors. Exact neutrals stay unchanged.
+The six Warp **Exposure** values apply just before Output.
+**Exposure · Protect Gray** sets the raw saturation, `M / |J|`, at which
+half the interpolated stops apply. Raise it from the default of 0.25 to
+protect more low-saturation colors. Exact neutrals receive zero Warp
+Exposure. The slider leaves Hue and Density unchanged.
 
 ## Compress for the output gamut
 

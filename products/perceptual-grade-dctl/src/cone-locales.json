@@ -92,7 +92,7 @@
     ],
     "exposure_stops": [
       "{color} Exposure",
-      "Adjust exposure by up to two stops in either direction based on the final hue before Output. Neutral Protection reduces the effect near gray."
+      "Adjust exposure by up to two stops in either direction based on the final hue before Output. Protect Gray reduces the effect near gray."
     ],
     "midpoint_hue": [
       "{color}–{next} Midpoint Hue",
@@ -103,8 +103,8 @@
       "Trim the midpoint gain in stops relative to the geometric mean of these two density gains."
     ],
     "warp_neutral_protection": [
-      "Neutral Protection",
-      "Set the raw saturation M/|J| where half the interpolated Warp Exposure applies. Higher values protect more colors near gray."
+      "Exposure · Protect Gray",
+      "Reduce Warp Exposure near gray. At this saturation M/|J|, half the interpolated stops apply. Higher values protect more colors. Hue and Density are unaffected."
     ],
     "toe_lift_ev": [
       "Toe Lift EV",
@@ -144,7 +144,7 @@
     ],
     "compression_strength": [
       "Compression Strength",
-      "Raise Strength to reduce chroma at fixed Density and Knee. Zero bypasses compression. Partial strength can leave colors outside the selected gamut. Clip Negative works independently."
+      "Zero bypasses compression. With Knee and Density fixed, raising Strength can only reduce absolute chroma or leave it unchanged. Partial strength can leave colors outside the selected gamut. Clip Negative works independently."
     ]
   },
   "zh_HANS": {
@@ -209,7 +209,7 @@
       "shadows": "阴影",
       "low_midtones": "低中间调",
       "midtones": "中间调",
-      "white": "白点",
+      "white": "参考白",
       "highlights": "高光"
     },
     "toning_label": "{level} {axis}",
@@ -240,7 +240,7 @@
     ],
     "exposure_stops": [
       "{color} 曝光",
-      "按输出处理前的最终色相调整曝光，最多可增减两档。中性色保护会降低近灰色的调整幅度。"
+      "按输出处理前的最终色相调整曝光，最多可增减两档。中性色保护会减弱近灰色的曝光调整。"
     ],
     "midpoint_hue": [
       "{color}–{next} 中点色相",
@@ -251,8 +251,8 @@
       "以两个锚点密度增益的几何平均值为基准，以档为单位微调中点增益。"
     ],
     "warp_neutral_protection": [
-      "中性色保护",
-      "当原始饱和度 M/|J| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
+      "曝光 · 中性色保护",
+      "仅减弱扭曲中的曝光调整，不影响色相和密度。饱和度 M/|J| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
     ],
     "toe_lift_ev": [
       "趾部提亮 EV",
@@ -292,7 +292,7 @@
     ],
     "compression_strength": [
       "压缩强度",
-      "保持密度和膝点不变时，提高强度可降低彩度。设为 0 时不压缩。部分压缩时颜色仍可能超出所选色域。裁切负值可独立启用。"
+      "设为 0 时不压缩。保持膝点和密度不变时，提高强度只会使绝对彩度降低或保持不变。部分压缩时颜色仍可能超出所选色域。裁切负值可独立启用。"
     ]
   }
 }

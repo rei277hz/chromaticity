@@ -74,16 +74,20 @@ desaturate orange while leaving Red and Yellow unchanged.
 | Midpoint Hue | ±90% | Shift the midpoint by this fraction of half the destination gap. |
 | Midpoint Density | ±1 stop | Adjust the geometric mean of the two neighboring gains. |
 | Exposure | ±2 stops | Interpolate stops between the six fixed hues using the final hue. |
-| Neutral Protection | 0.008–1.5 | Set the raw saturation `M / \|J\|` at which half the interpolated Exposure applies. |
+| Exposure · Protect Gray | 0.008–1.5 | Set the raw saturation `M / \|J\|` at which half the interpolated Exposure applies. |
 
 Hue follows a monotone rational quadratic spline. Density gain varies
 linearly on each side of a midpoint. On a positive-lightness color, raising
 Density increases colorfulness and lowers J. Hue alone leaves J unchanged.
-This compensation applies only to Warp. **Neutral Protection** defaults to
-0.25 and applies to all six Exposure controls. Raise it to protect more
-low-saturation colors. Neutrals receive zero Warp Exposure.
+This compensation applies only to Warp. **Exposure · Protect Gray** defaults
+to 0.25 and affects only the six Warp Exposure controls. Raise it to protect
+more low-saturation colors. Neutrals receive zero Warp Exposure.
 
 ### Tone and Black Level
+
+The sidebar follows the curve from Black Level to Input Highlights EV.
+Midtone Contrast follows Input Midtones EV. White Contrast
+controls the slope at 203 nits, below the 1,000-nit Highlights anchor.
 
 Drag the diamond or the curve between black and Midtones vertically to
 adjust **Toe Lift EV**. Drag up to lighten the shadows and down to deepen
@@ -143,7 +147,9 @@ Changing them does not rebake the Stack LUT. Baked images record the settings.
 Compression uses **relative chroma**. For a given hue, the amount of chroma
 the gamut can hold changes with lightness. Strength and Knee set the fraction
 of that capacity to keep. Density changes lightness while keeping the same
-fraction at the new lightness.
+fraction at the new lightness. Lowering Density can therefore increase
+absolute chroma. With Density and Knee fixed, raising Strength can only
+reduce absolute chroma or leave it unchanged before clipping.
 
 | Control | Default | Effect |
 | --- | ---: | --- |

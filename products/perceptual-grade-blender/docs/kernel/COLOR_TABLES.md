@@ -17,7 +17,7 @@ through private inputs.
 | 13–15 | Decode matrix rows with neutral gains in alpha |
 | 16 | Tone active, Warp rotates, Grade identity and Warp scales flags |
 | 17–22 | Toning origin and five targets in native M opponents, with lightness and reciprocal outgoing interval width |
-| 23 | Saturation Contrast, linear saturation gain, raw saturation pivot and Warp Neutral Protection |
+| 23 | Saturation Contrast, linear saturation gain, raw saturation pivot and Warp Exposure protection threshold |
 | 24–41 | Six Warp sectors with three texels each |
 | 42–53 | Twelve forward half-sectors with angular offset, arc width, normalized left tangent and curvature |
 | 54–59 | Exposure at each primary and the change to the next one |
@@ -47,7 +47,7 @@ The curvature slot holds `L + R − 2`. These are exact segment coefficients.
 There is no color grid or sampled hue approximation.
 
 Exposure uses the final hue to interpolate the six stops linearly. For
-colorfulness `M`, lightness `J` and Neutral Protection `h`, the effective stops
+colorfulness `M`, lightness `J` and **Exposure · Protect Gray** threshold `h`, the effective stops
 are `exposure × M² / (M² + (h × J)²)`. Neutral colors, including black,
 receive zero stops. At saturation `M / |J| = h`, half the exposure applies.
 The gain scales all three chart coordinates.

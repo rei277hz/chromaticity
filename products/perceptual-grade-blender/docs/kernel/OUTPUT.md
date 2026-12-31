@@ -29,6 +29,9 @@ At full Strength, `u` approaches capacity asymptotically. The ratio `u/b`
 sets the output chroma as a fraction of the capacity at the new lightness.
 For example, with input chroma at the boundary, Knee 0.5 and full Strength,
 the output uses 62.5% of the available capacity at every Density setting.
+For an AP1 boundary color at J = 75 and hue 32°, input M is 119.38.
+Lowering Density from 0 to −0.6 raises output M from 74.61 to 88.27.
+The brighter color has more available capacity and still uses 62.5% of it.
 
 Density ranges from −0.6 to +1. At fixed Density, increasing Strength
 cannot increase absolute chroma in the three calibrated tables. Density

@@ -207,11 +207,11 @@ def numeric_figures(author):
                               effectiveness=effectiveness)
     body = [r"\begin{axis}[book axis,width=140mm,height=65mm,xlabel={Incoming saturation $M/|J|$},"
             r"ylabel={Exposure effectiveness},title={Warp Exposure Effectiveness},xmin=0,xmax=2,ymin=0,ymax=1.05]",
-            line(warp_table, "effectiveness", "Neutral Protection = 0.25", "bookblue", x="saturation"),
+            line(warp_table, "effectiveness", "Protect Gray = 0.25", "bookblue", x="saturation"),
             coordinates(((0.25, 0), (0.25, 0.5)), "bookgray,dashed,no marks"),
             r"\end{axis}"]
     author.plot("warp-exposure-effectiveness", "Warp exposure effectiveness across saturation",
-                "Neutral Protection sets the input saturation at which half the interpolated Warp Exposure applies. All six anchors share the default of 0.25.", body)
+                "Exposure · Protect Gray sets the saturation at which half the interpolated Warp Exposure applies. All six anchors share the default of 0.25.", body)
 
     input_ratio = np.linspace(0., 2., 301)
     rgb = np.column_stack((1. - input_ratio, np.ones_like(input_ratio), np.ones_like(input_ratio)))

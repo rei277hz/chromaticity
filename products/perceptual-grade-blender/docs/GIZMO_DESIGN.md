@@ -182,7 +182,7 @@ during a drag. Retracing to the starting point restores the original
 settings, including properties that were unset before the press.
 
 Warp Exposure interpolates stops between the six fixed hues using the hue
-after Toning and Saturation. **Neutral Protection** sets the raw saturation at which
+after Toning and Saturation. **Exposure · Protect Gray** sets the raw saturation at which
 half the interpolated adjustment applies. Raising it reduces the influence
 of Exposure near neutral. The slider is available in every band and **All**.
 Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.

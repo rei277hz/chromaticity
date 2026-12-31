@@ -7,6 +7,7 @@ import sys
 from types import SimpleNamespace
 
 import addon_utils
+import blf
 import bpy
 
 
@@ -31,6 +32,14 @@ assert all(panel.is_registered for panel in stage_panels)
 assert [panel.bl_order for panel in stage_panels] == list(range(6))
 assert localization.tr("node.grade.title", locale="zh_CN") == "调色"
 assert localization.resolve_locale("zh_CN") == "zh_HANS"
+
+# The Warp rail reserves its rightmost 32 pixels for the numeric value.
+geometry = importlib.import_module(extension.__name__ + ".features.vectorscope.geometry")
+rail = geometry.layout("WARP", 1200, 900)["warp_neutral_protection"]
+blf.size(0, 9)
+for locale in ("en", "zh_HANS"):
+    label = localization.tr("property.warp_neutral_protection", locale=locale)
+    assert blf.dimensions(0, label)[0] <= rail[2] - 32, (label, blf.dimensions(0, label))
 
 view = bpy.context.preferences.view
 old_language = view.language

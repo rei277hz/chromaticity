@@ -56,6 +56,12 @@ class FixedOutputInterfaceTests(unittest.TestCase):
     def test_slider_budget_and_ranges(self):
         numeric = spec.controls()
         names = ["ui_mode", *("ui_" + c["name"] for c in numeric), "ui_clip_negative", "ui_tone_curve_overlay"]
+        sliders = names.copy()
+        first = names.index("ui_toe_lift_ev")
+        sliders[first:first + 6] = [
+            "ui_merged_black_level", "ui_toe_lift_ev", "ui_input_midtones_ev",
+            "ui_midtone_contrast", "ui_white_contrast", "ui_input_highlights_ev",
+        ]
         self.assertEqual(names[-5:-2], ["ui_compression_" + k for k in ("strength", "knee", "density")])
         self.assertEqual(names[-2:], ["ui_clip_negative", "ui_tone_curve_overlay"])
         for locale in LOCALES:
@@ -70,7 +76,7 @@ class FixedOutputInterfaceTests(unittest.TestCase):
                 slider = next(r for r in rows if r["name"] == key)
                 self.assertEqual((slider["min"], slider["max"]), (-2., 2.))
                 self.assertIn("stops" if locale == "en" else "档", slider["label"])
-            self.assertEqual([r["name"] for r in rows], names)
+            self.assertEqual([r["name"] for r in rows], sliders)
             self.assertEqual((rows[-3]["min"], rows[-3]["max"]), (-.6, 1.))
             self.assertEqual(re.findall(r"\bui_\w+", entry(oracle.source(locale))), names)
             self.assertEqual(Counter(r["type"] for r in rows), {
@@ -80,6 +86,25 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertEqual(rows[0]["options"][0], ["PG_OPEN_FORWARD", "PG_OPEN_INVERSE",
                                                      "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709"])
             self.assertEqual([r["default"] for r in (rows[0], *rows[-2:])], [0.] * 3)
-            for row, control in zip(rows[1:-2], numeric, strict=True):
+            by_name = {r["name"]: r for r in rows}
+            for control in numeric:
+                row = by_name["ui_" + control["name"]]
                 for field in ("default", "min", "max", "step"):
                     self.assertAlmostEqual(row[field], control[field], delta=1.e-9)
+
+    def test_warp_badges_belong_to_single_hues_only(self):
+        badges = "🟥🟨🟩🧊🟦🟪"
+        for locale in LOCALES:
+            labels = {r["name"]: r["label"] for r in oracle.ui(locale)}
+            for index, badge in enumerate(badges):
+                for field in spec.WARP_FIELDS:
+                    label = labels["ui_" + spec.warp_name(field, index)]
+                    if field.startswith("midpoint_"):
+                        self.assertTrue(set(badges).isdisjoint(label), label)
+                    else:
+                        self.assertTrue(label.startswith(badge + " "), label)
+            self.assertEqual(labels["ui_warp_neutral_protection"],
+                             "Exposure · Protect Gray" if locale == "en" else "曝光 · 中性色保护")
+            if locale == "zh_HANS":
+                for axis in "ab":
+                    self.assertEqual(labels["ui_toning_white_" + axis], "参考白 " + axis)

@@ -13,6 +13,11 @@ from .jmh_contract import (
 MODEL = "PG 0.1.3"
 WARP_HK = 50.
 TONE_NITS = (REFERENCE * 2.**-12.5, REFERENCE * .18, 1000.)
+# Presentation order only. The fitted vector keeps the three input EVs together.
+TONE_SLIDER_ORDER = (
+    "merged_black_level", "toe_lift_ev", "input_midtones_ev",
+    "midtone_contrast", "white_contrast", "input_highlights_ev",
+)
 DESTINATIONS = dict(zip(SOURCE_LIMITS, TONE_NITS, strict=True))
 TONING_NITS = (REFERENCE * 2.**-9.5, REFERENCE * 2.**-5.25, REFERENCE * 2.**-2, REFERENCE, 1000.)
 BLACK_START = 35.

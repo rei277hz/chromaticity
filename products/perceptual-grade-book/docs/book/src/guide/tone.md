@@ -1,5 +1,8 @@
 # Tone
 
+In Blender and Resolve, the sliders run from Black Level through Toe Lift EV,
+Input Midtones EV, Midtone Contrast and White Contrast to Input Highlights EV.
+
 ## Place Midtones and Highlights
 
 Start with **Input Midtones EV**. At zero, 18% grey maps to itself. At

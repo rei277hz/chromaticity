@@ -202,6 +202,24 @@ class GradeNumericalTests(unittest.TestCase):
                         self.assert_xyz_close(result, expected, pixels)
                         np.testing.assert_array_equal(result[below].view("u4"), pixels[below].view("u4"))
 
+    def test_lower_density_can_raise_absolute_chroma_below_the_input(self):
+        # A boundary color at half-capacity Knee retains 5/8 of capacity.
+        for mode, gamut in ref.GAMUTS.items():
+            with self.subTest(gamut=gamut):
+                original = pg013_model.capacity(32., 75., gamut)
+                pixel = ref.polar(75., original, 32.)
+                values = []
+                for density in (0., pg013_spec.DENSITY_MIN):
+                    settings = ui(mode=mode, compression_knee=.5, compression_strength=1.,
+                                  compression_density=density)
+                    j, a, b = ref.enter(oracle.run(pixel, settings))[0]
+                    m = np.hypot(a, b)
+                    self.assertAlmostEqual(m / pg013_model.capacity(32., j, gamut), .625, delta=1.e-5)
+                    values.append(m)
+                self.assertLess(values[0], values[1])
+                self.assertLess(values[1], original)
+                print(f"{gamut} boundary M {original:.3f}, Density 0 → −0.6: {values[0]:.3f} → {values[1]:.3f}")
+
     def test_strength_reduces_absolute_chroma_at_both_density_endpoints(self):
         def chroma(xyz):
             points = oracle.run(xyz, enter_only=True)

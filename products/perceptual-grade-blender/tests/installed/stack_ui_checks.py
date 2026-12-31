@@ -116,6 +116,12 @@ def check_stage_panels(nodes, tree):
         shared.pg_grade = grade
         assert_settings(shared, grade.pg_settings)
         assert_settings(local, local)
+        tone = Layout()
+        nodes._draw_tone_settings(local, tone)
+        assert [name for _, name in tone.properties] == [
+            "merged_black_level", "toe_lift_ev", "input_midtones_ev",
+            "midtone_contrast", "white_contrast", "input_highlights_ev",
+        ]
         assert_settings(stack, None)
         entry = stack.pg_stack_entries.add()
         entry.grade = grade

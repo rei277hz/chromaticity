@@ -529,7 +529,7 @@ class GizmoGeometryTests(unittest.TestCase):
                                    settings.tone, selection, None, "radial")
             draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
             draw.slider.assert_called_once_with(
-                box["warp_neutral_protection"], "Neutral Protection", settings.warp.neutral_protection,
+                box["warp_neutral_protection"], "Exposure · Protect Gray", settings.warp.neutral_protection,
                 (.008, 1.5), box["scale"],
             )
             return draw

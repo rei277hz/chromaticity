@@ -67,7 +67,7 @@ from ...kernel.grade_parameters import (
 from .stack.lut_gpu import PreparedStack as _PreparedStack
 from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
-from ...kernel.pg013_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
+from ...kernel.pg013_spec import HUES, TONE_SLIDER_ORDER, TONING_NAMES, LIMITS as MODEL_LIMITS
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (
     TONE_SHAPE_LIMITS, TONE_DEFAULTS, TONE_FIELDS,
@@ -6486,7 +6486,7 @@ def _draw_tone_settings(node, layout):
     settings = _tone_controls(owner if owner is not None else node)
     column = layout.column()
     column.enabled = owner is not None
-    for field in TONE_FIELDS:
+    for field in TONE_SLIDER_ORDER:
         column.prop(settings, field, slider=True)
     column.label(text=localization.tr("label.reference"))
     column.operator(PG_OT_reset_tone.bl_idname, icon="LOOP_BACK")

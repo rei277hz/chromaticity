@@ -105,7 +105,7 @@ to a display position.
 
 Use the final hue to interpolate Exposure stops linearly between the six
 primary angles. The weighting depends on saturation after Toning and global adjustments,
-\(S=M/|J|\). For interpolated stops \(e\) and Neutral Protection \(h\),
+\(S=M/|J|\). For interpolated stops \(e\) and the **Exposure · Protect Gray** threshold \(h\),
 
 $$
 w=\frac{S^2}{S^2+h^2},\qquad g=2^{ew}.

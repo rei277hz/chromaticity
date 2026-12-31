@@ -55,6 +55,9 @@ class LocalizationTests(unittest.TestCase):
         self.assertEqual(messages[(localization.CONTEXT, "Compression Density")], "压缩密度")
         self.assertIn("色域边界", localization.tr("tooltip.compression_knee", locale="zh_CN"))
         self.assertEqual(messages[(localization.CONTEXT, "Exposure")], "曝光")
+        self.assertEqual(messages[(localization.CONTEXT, "Exposure · Protect Gray")], "曝光 · 中性色保护")
+        self.assertEqual(messages[(localization.CONTEXT, "White Contrast")], "参考白对比度")
+        self.assertEqual(localization.tr("tone.white", locale="zh_CN"), "参考白")
         self.assertEqual(messages[(localization.CONTEXT, "Grade")], "调色")
         self.assertEqual(
             messages[("*", "Exposure in stops. +1 doubles linear RGB values.")],
