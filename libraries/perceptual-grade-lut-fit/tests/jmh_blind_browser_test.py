@@ -1,4 +1,4 @@
-"""Exercise the anonymous shadow packet from disk, without access to a web server."""
+"""Exercise anonymous preference and matching packets without a web server."""
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +14,10 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const root = resolve(process.env.JMH_REVIEW);
 const key = JSON.parse(await readFile(process.env.JMH_KEY, 'utf8'));
+const matching = key.pairs[0].first === 'R';
+const toningReview = key.label.startsWith('PG-Toning-');
+const blockReview = toningReview || key.label.startsWith('PG-HK-');
+const query = blockReview || key.label.startsWith('PG-Tone-') ? '?study=' + key.study_id : '';
 const viewer = pathToFileURL(resolve(root, 'index.html')).href;
 const {chromium} = await import(pathToFileURL(resolve(process.env.NPM,'node_modules/playwright-core/index.mjs')).href);
 const browser = await chromium.launch({executablePath:resolve(process.env.BROWSER,'chrome'),
@@ -23,7 +27,9 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => {
-    if (r.url() !== viewer && !/\/pairs\/\d{3}-(O|[AB][12])\.jpg$/.test(r.url())) errors.push(r.url());
+    if (r.url() === viewer) return;
+    const {pathname, search} = new URL(r.url());
+    if (!/\/pairs\/\d{3}-(O|[ABR][12])\.jpg$/.test(pathname) || search !== query) errors.push(r.url());
   });
   const el = id => page.locator('#' + id);
   const press = key => page.keyboard.press(key);
@@ -32,12 +38,22 @@ try {
     await page.waitForFunction(pair => !document.querySelector('#rating').disabled &&
       document.querySelector('#jump').value === pair && document.querySelector('#loading').hidden, key.pairs[i].pair);
     const item = key.pairs[i];
-    assert.equal(await el('instruction').innerText(), (item.direction === 'deeper' ? 'Deepen' : 'Lift') + ' the darkest tones');
+    assert.equal(await el('instruction').innerText(), item.instruction ??
+      (item.direction === 'deeper' ? 'Deepen' : 'Lift') + ' the darkest tones');
+    if (!matching && item.instruction) {
+      assert.equal(await el('topic').innerText(), toningReview ? 'Shadow toning' : blockReview ? 'Color & tone' : 'Tone');
+      if (toningReview) assert.match(await el('guide').textContent(), /same tint settings/);
+      assert.equal(await page.title(), key.label + ' · Blind review');
+      const caption = await page.locator('h1 .caption').innerText();
+      if (blockReview) assert.equal(caption, '/ Block ' + item.block + ' of 3 · ' + (1 + i % 32) + ' / 32');
+      else assert(caption.endsWith(key.label.split('-').pop()));
+      assert.equal(await page.locator('[data-view=R]').count(), 0);
+    }
     assert.equal(await page.locator('#views [aria-pressed=true]').getAttribute('data-view'), item.first);
   };
   const view = async (id, suffix) => {
     assert(await el(id).isVisible());
-    assert.equal(await el(id).locator('img').getAttribute('src'), 'pairs/001-' + suffix + '.jpg');
+    assert.equal(await el(id).locator('img').getAttribute('src'), 'pairs/001-' + suffix + '.jpg' + query);
   };
   const download = async id => {
     const event = page.waitForEvent('download');
@@ -48,6 +64,17 @@ try {
   };
   await page.goto(viewer);
   await ready(0);
+  if (matching) {
+    await view('A','R2');
+    await press('4');
+    await view('A','R1');
+    await press('2');
+    await view('B','B1');
+    await press('r');
+    await view('A','R1');
+    await press('5');
+    await view('A','R2');
+  }
   await press('1');
   await view('A','A2');
   await press('0');
@@ -64,6 +91,11 @@ try {
   await page.mouse.move(x+40,y+25);
   await page.mouse.up();
   const after = await position('A');
+  if (matching) {
+    await press('r');
+    await view('A','R1');
+    assert.deepEqual(await position('A'),after);
+  }
   await press('2');
   await view('B','B1');
   assert.deepEqual(await position('B'),after);
@@ -118,6 +150,29 @@ try {
   await page.waitForFunction(() => document.querySelector('#bar').value === 1);
   await ready(key.pairs.length > 1 ? 1 : 0);
   assert.deepEqual(JSON.parse(await download('json')),scores);
+  if (blockReview) {
+    for (const n of [32,64,96]) {
+      const partial = key.pairs.map(({pair},i) => [pair,i < n-1 ? 'Same' : '','',key.study_id].join(','));
+      await upload(['pair,choice,notes,study_id', ...partial].join('\n'));
+      await ready(n-1);
+      await press('s');
+      if (n < 96) {
+        await ready(n);
+        assert(await el('rest').isVisible());
+        await press('a');
+        await press('ArrowLeft');
+        await ready(n);
+        await el('rest').locator('button').click();
+      } else {
+        assert(!(await el('rest').isVisible()));
+        assert.equal(await el('count').innerText(), 'Complete');
+        assert(JSON.parse(await download('json')).scores.every(r => r.choice === 'Same'));
+      }
+      await voteCount(n);
+    }
+    await upload(csv);
+    await ready(1);
+  }
   if (key.pairs.length > 1) {
     // Delay one small image and fail another. Neither case may expose a partial pair.
     await page.evaluate(() => {
@@ -125,7 +180,7 @@ try {
       const gate = new Promise(resolve => {window.release = resolve});
       HTMLImageElement.prototype.decode = async function() {
         await decode.call(this);
-        if (this.src.endsWith('001-A1.jpg')) {
+        if (new URL(this.src).pathname.endsWith('001-A1.jpg')) {
           if (window.fail) throw Error('Deliberate failure');
           window.waiting = true;
           await gate;
@@ -158,16 +213,17 @@ try {
   phone.on('pageerror', e => errors.push(e.message));
   await phone.goto(viewer);
   await phone.waitForSelector('#rating:enabled');
-  for (const mode of ['A','B','both']) {
+  for (const mode of (matching ? ['R','A','B','both'] : ['A','B','both'])) {
     const button = phone.locator('[data-view=' + mode + ']');
     await button.tap();
     await button.tap();
     assert.equal(await button.getAttribute('aria-pressed'), 'true');
-    assert(await button.evaluate(b=>b.getBoundingClientRect().width >= 95 && getComputedStyle(b).touchAction === 'manipulation'));
+    assert(await button.evaluate((b,min)=>b.getBoundingClientRect().width >= min &&
+      getComputedStyle(b).touchAction === 'manipulation', matching ? 75 : 95));
     assert(await phone.evaluate(()=>visualViewport.scale===1 && document.documentElement.scrollWidth<=390));
   }
   await phone.locator('[data-level="0"]').tap();
-  assert.equal(await phone.locator('.pane img[src$="-O.jpg"]').count(),2);
+  assert.equal(await phone.locator('.pane img[src$="-O.jpg' + query + '"]').count(),2);
   assert.deepEqual(errors,[]);
 } finally {
   await browser.close();

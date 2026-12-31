@@ -106,12 +106,13 @@ def select(scenes):
                 groups=sorted({group(r) for r in candidates}))
 
 
-def rendered(replays):
+def rendered(replays, *, manifest="replay.json", allow_rejected=False):
     result = {}
     for folder in replays:
-        for row in read(folder / "replay.json")["candidates"]:
+        for row in read(folder / manifest)["candidates"]:
             name = row["id"]
-            if name in result or set(row["images"]) != set(ROLES):
+            rejected = allow_rejected and not row["images"]
+            if name in result or (not rejected and set(row["images"]) != set(ROLES)):
                 raise ValueError("Duplicate replay or missing bracket")
             paths = {}
             for role, filename in row["images"].items():
@@ -186,17 +187,17 @@ def finalize(selection, replays):
     return key, summary
 
 
-def check_key(key):
+def check_key(key, label=LABEL):
     pairs = key["pairs"]
-    if (not pairs or key["label"] != LABEL or key["study_id"] != fingerprint([LABEL, pairs]) or
+    if (not pairs or key["label"] != label or key["study_id"] != fingerprint([label, pairs]) or
             any(p["pair"] != f"{i:03d}" for i, p in enumerate(pairs, 1))):
         raise ValueError("Missing or inconsistent review key")
 
 
-def package(key, template, replays, output):
+def package(key, template, replays, output, *, label=LABEL, load=rendered):
     """Only anonymous image files and directions are exposed in the public directory."""
-    check_key(key)
-    inputs = rendered(replays)
+    check_key(key, label)
+    inputs = load(replays)
     (output / "pairs").mkdir()
     tasks, csv = [], ["pair,choice,notes,study_id"]
     for row in key["pairs"]:
@@ -206,15 +207,18 @@ def package(key, template, replays, output):
             if digest(paths[role]) != row["hashes"][name]:
                 raise ValueError("Published JPEG differs from screened edit")
             copyfile(paths[role], output / "pairs" / f"{pair}-{name}.jpg")
-        tasks.append(dict(pair=pair, direction=row["direction"], first=row["first"]))
+        if "instruction" in row:
+            tasks.append(dict(pair=pair, instruction=row["instruction"], first=row["first"]))
+        else:
+            tasks.append(dict(pair=pair, direction=row["direction"], first=row["first"]))
         csv.append(f"{pair},,,{key['study_id']}")
     html = template.read_text().replace("__TASKS__", json.dumps(tasks)).replace("__STUDY__", key["study_id"])
-    (output / "index.html").write_text(html.replace("__LABEL__", LABEL))
+    (output / "index.html").write_text(html.replace("__LABEL__", label))
     (output / "scores.csv").write_text("\n".join(csv) + "\n")
 
 
-def resolve(key, scores):
-    check_key(key)
+def resolve(key, scores, label=LABEL):
+    check_key(key, label)
     votes = {r["pair"]: r for r in scores["scores"]}
     if (scores["study_id"] != key["study_id"] or len(votes) != len(scores["scores"]) or
             votes.keys() != {p["pair"] for p in key["pairs"]}):

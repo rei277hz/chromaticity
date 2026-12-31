@@ -71,6 +71,8 @@ figcaption {text-align: center; font-size: 13px; font-weight: 600}
 #loading {position: absolute; inset: 0; display: grid; place-items: center; background: #232323}
 #switches .buttons {width: clamp(338px, 35vw, 470px)}
 #switches button {font-size: 15px; font-weight: 550; min-height: 44px}
+#views [data-view="R"] {flex: 1.7; color: var(--accent)}
+#views [data-view="R"][aria-pressed=true] {background: var(--accent); color: #191919}
 kbd {display: inline-block; font: 12px monospace; border: 1px solid; padding: 2px 4px;
      opacity: .7; border-radius: 4px; margin-right: 7px}
 footer {padding-top: 10px; border-top: 1px solid var(--line); align-items: end; gap: 12px}
@@ -122,7 +124,7 @@ dialog form {text-align: right}
 </head>
 <body>
 <header>
-  <h1>Deep shadows <span class="caption">/ Blind review</span></h1>
+  <h1><span id="topic">Deep shadows</span> <span class="caption">/ Blind review</span></h1>
   <div class="row"><progress id="bar" aria-label="Scored"></progress><span id="count"></span></div>
   <span id="save" role="status"></span>
   <div class="row">
@@ -138,7 +140,7 @@ dialog form {text-align: right}
     <button id="next" aria-label="Next pair">→</button>
     <button id="unanswered">Next unscored</button>
   </div>
-  <p id="prompt"><span id="instruction"></span> · Preserve the rest of the picture</p>
+  <p id="prompt"><span id="instruction"></span> · <span id="aim">Preserve the rest of the picture</span></p>
   <div class="row">
     <span id="zoom"></span>
     <div class="buttons">
@@ -168,7 +170,7 @@ dialog form {text-align: right}
 </div>
 <footer>
   <fieldset id="rating" disabled>
-    <legend>Which edit works better at both strengths?<span id="hint">Same = identical · Tie = no preference</span></legend>
+    <legend><span id="question">Which edit works better at both strengths?</span><span id="hint">Same = identical · Tie = no preference</span></legend>
     <div id="choices">
       <button data-choice="A"><kbd>A</kbd>Prefer A</button>
       <button data-choice="B"><kbd>B</kbd>Prefer B</button>
@@ -192,6 +194,11 @@ dialog form {text-align: right}
   <p>Progress stays in this browser. Export CSV for backup and import it to resume. Export JSON when finished.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
+<dialog id="rest" aria-labelledby="breakTitle">
+  <h2 id="breakTitle"></h2>
+  <p>Take a short break to rest your eyes. You can continue here or return in the same browser later.</p>
+  <form method="dialog"><button>Continue</button></form>
+</dialog>
 <input id="csvFile" type="file" accept=".csv" hidden>
 <script>
 'use strict';
@@ -200,6 +207,52 @@ const study = '__STUDY__', label = '__LABEL__', storage = label + '.' + study;
 const el = id => document.getElementById(id);
 const buttons = id => Array.from(el(id).children);
 const choices = buttons('choices');
+const matching = tasks[0].first === 'R';
+const toningReview = label.startsWith('PG-Toning-');
+const blockReview = toningReview || label.startsWith('PG-HK-');
+const blockSize = blockReview ? tasks.length / 3 : tasks.length;
+// Rounds share the same host and anonymous filenames. Keep cached JPEGs separate.
+const imageQuery = blockReview || label.startsWith('PG-Tone-') ? '?study=' + study : '';
+if (matching) {
+  document.title = 'Warp Density · Blind matching';
+  el('topic').textContent = 'Warp Density';
+  el('aim').textContent = 'Match PG 0.1';
+  el('views').insertAdjacentHTML('afterbegin', '<button data-view="R"><kbd>R</kbd>Reference</button>');
+  el('question').textContent = 'Which matches the reference at both strengths?';
+  el('hint').textContent = 'Same = identical · Tie = equally close';
+  choices[0].innerHTML = '<kbd>A</kbd>A closer';
+  choices[1].innerHTML = '<kbd>B</kbd>B closer';
+  choices[3].title = 'Visible difference, equally close';
+  choices[4].title = 'Neither matches the reference';
+  el('guide').querySelector('h2').textContent = 'Matching Warp Density';
+  const guide = el('guide').querySelectorAll('p');
+  guide[0].textContent = 'Start with Reference (R). It shows PG 0.1 after the named Density edit. Original (0) shows the photograph before that edit.';
+  guide[1].textContent = 'Switch between R, 1 and 2. Compare how the color deepens or lightens, how much color it gains or loses and what happens to nearby hues. Each strength uses the same setting across all three images.';
+  guide[4].textContent = 'Choose the closer match across both strengths with A or B. Use S if the alternatives look identical, T if they differ but match equally well or N if neither comes close. Add optional notes before voting.';
+} else if (blockReview) {
+  document.title = label + ' · Blind review';
+  el('topic').textContent = toningReview ? 'Shadow toning' : 'Color & tone';
+  el('aim').textContent = 'Which rendering do you prefer?';
+  el('guide').querySelector('h2').textContent = toningReview ? 'Comparing shadow tints' : 'Comparing color and tone';
+  const guide = el('guide').querySelectorAll('p');
+  if (toningReview) {
+    el('hint').textContent = 'Same = no visible difference · Tie = equally good';
+    guide[0].textContent = 'A and B use the same tint settings on the same photograph. Compare each with Original. Does the tint reach the intended shadows? Check the transition into neighboring tones and look for unwanted color in deep blacks.';
+  } else {
+    guide[0].textContent = 'A and B apply the same named edit to the same photograph. Compare both strengths with Original. Look for useful changes and any unwanted shifts in brightness, color or detail.';
+  }
+  guide[1].textContent = 'Choose the response you would prefer when grading this shot. Use Same if you cannot see a difference between A and B at either strength. If your preference changes with strength, describe it in Notes.';
+  guide[5].textContent = 'Take a break after each block of 32. Progress stays in this browser. Export CSV to back up your work or move it to another browser. Export one JSON file after all 96 choices.';
+} else if (tasks[0].instruction) {
+  document.title = label + ' · Blind review';
+  el('topic').textContent = 'Tone';
+  document.querySelector('h1 .caption').textContent = '/ Blind review ' + label.split('-').pop();
+  el('aim').textContent = 'Which rendering do you prefer?';
+  el('guide').querySelector('h2').textContent = 'Comparing Tone edits';
+  const guide = el('guide').querySelectorAll('p');
+  guide[0].textContent = 'A and B start from the same photograph. At each strength they apply the same curve to neutral greys. Compare what happens to colors, contrast and detail as you change strength.';
+  guide[1].textContent = 'Original shows the photograph before the edit. Small and Large show two strengths of the named edit. Pick the response you would prefer when grading this shot. If your preference changes with strength, describe it in Notes.';
+}
 const sides = ['A', 'B'], panes = sides.map(side => el(side).querySelector('.pane'));
 const options = tasks.map(({pair}) => {
   const option = new Option('Pair ' + pair, pair);
@@ -240,8 +293,13 @@ function update() {
   const done = scores.filter(row => row.choice).length;
   el('bar').value = done;
   el('count').textContent = done === tasks.length ? 'Complete' : done + ' / ' + tasks.length;
+  if (blockReview) {
+    document.querySelector('h1 .caption').textContent = '/ Block ' + (1 + Math.floor(current / blockSize)) +
+      ' of 3 · ' + (1 + current % blockSize) + ' / ' + blockSize;
+  }
   el('json').classList.toggle('done', done === tasks.length);
-  el('instruction').textContent = tasks[current].direction === 'deeper' ? 'Deepen the darkest tones' : 'Lift the darkest tones';
+  el('instruction').textContent = tasks[current].instruction ??
+    (tasks[current].direction === 'deeper' ? 'Deepen the darkest tones' : 'Lift the darkest tones');
   el('prev').disabled = current === 0;
   el('next').disabled = current === tasks.length - 1;
   el('undo').disabled = !historyStack.length;
@@ -259,6 +317,7 @@ function nextUnscored() {
 }
 function rate(choice) {
   if (el('rating').disabled) return;
+  const newVote = !scores[current].choice;
   if (scores[current].choice !== choice) {
     historyStack.push({index:current, choice:scores[current].choice});
     scores[current].choice = choice;
@@ -267,6 +326,11 @@ function rate(choice) {
   save();
   if (current + 1 < tasks.length && scores.some(row => !row.choice)) navigate(current + 1);
   else nextUnscored();
+  const done = el('bar').value;
+  if (blockReview && newVote && done < tasks.length && done % blockSize === 0) {
+    el('breakTitle').textContent = done + ' of ' + tasks.length + ' scored';
+    el('rest').showModal();
+  }
 }
 choices.forEach(button => {button.onclick = () => rate(button.dataset.choice)});
 el('undo').onclick = () => {
@@ -312,9 +376,11 @@ function draw() {
 }
 function display() {
   for (const [i, side] of sides.entries()) {
-    el(side).hidden = mode !== 'both' && mode !== side;
-    el(side).querySelector('figcaption').textContent = before ? 'Original' : side + (level === '1' ? ' · Small' : ' · Large');
-    if (images) panes[i].replaceChildren(before ? images[i ? 'copy' : 'O'] : images[side + level]);
+    const reference = mode === 'R' && i === 0;
+    el(side).hidden = mode !== 'both' && mode !== side && !reference;
+    const title = reference ? 'PG 0.1 reference' : side;
+    el(side).querySelector('figcaption').textContent = before ? 'Original' : title + (level === '1' ? ' · Small' : ' · Large');
+    if (images) panes[i].replaceChildren(before ? images[i ? 'copy' : 'O'] : images[(reference ? 'R' : side) + level]);
   }
   buttons('views').forEach(b => b.setAttribute('aria-pressed', mode === b.dataset.view));
   buttons('strength').forEach(b => b.setAttribute('aria-pressed', (before ? '0' : level) === b.dataset.level));
@@ -359,7 +425,7 @@ for (const pane of panes) {
 }
 new ResizeObserver(draw).observe(el('stage'));
 
-// Keep one bracket in memory. Publish all five images together, even on slow connections.
+// Publish the entire bracket together, even on slow connections.
 async function navigate(index, persist = true) {
   if (index < 0 || index >= tasks.length) return;
   const request = ++generation, {pair, first} = tasks[index];
@@ -379,11 +445,13 @@ async function navigate(index, persist = true) {
   display();
   if (persist) save();
   try {
-    const entries = await Promise.all(['O','A1','B1','A2','B2','copy'].map(async name => {
+    const names = ['O','A1','B1','A2','B2','copy'];
+    if (matching) names.push('R1', 'R2');
+    const entries = await Promise.all(names.map(async name => {
       const image = new Image();
       const id = name === 'copy' ? 'O' : name;
       image.alt = 'Pair ' + pair + ' · ' + (id === 'O' ? 'Original' : id);
-      image.src = 'pairs/' + pair + '-' + id + '.jpg';
+      image.src = 'pairs/' + pair + '-' + id + '.jpg' + imageQuery;
       await image.decode();
       return [name, image];
     }));
@@ -402,7 +470,7 @@ async function navigate(index, persist = true) {
   }
 }
 document.addEventListener('keydown', event => {
-  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || el('guide').open) return;
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return;
   if (event.target.matches('textarea, select, input')) {
     if (event.key === 'Escape') event.target.blur();
     return;
@@ -414,6 +482,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.repeat) return;
+  if (matching && key === 'r') return document.querySelector('[data-view="R"]').click();
   const shortcut = {'0':'[data-level="0"]','4':'[data-level="1"]','5':'[data-level="2"]',
     '1':'[data-view="A"]','2':'[data-view="B"]','3':'[data-view="both"]',z:'#native',f:'#fit'}[key];
   if (shortcut) document.querySelector(shortcut).click();
