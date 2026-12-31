@@ -24,8 +24,8 @@ Shadows, Low Midtones, Midtones, White and Highlights. The tint fades to
 zero at black and continues the final slope above Highlights.
 
 In Blender, five rings start at the center of the Warp plot. From largest
-to smallest, the blue pair controls Shadows and Low Midtones, the cyan
-pair controls Midtones and White, and the ivory ring controls Highlights.
+to smallest, the silver pair controls Shadows and Low Midtones, the pearl
+gray ring controls Midtones, and the ivory pair controls White and Highlights.
 Hover over a ring's outline to see its name. Hold it to see only that
 lightness band in the trace. Drag the ring to tint the band or release
 without moving to preview it. Releasing restores the full trace.

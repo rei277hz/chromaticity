@@ -3305,17 +3305,17 @@ class VectorscopeTests(unittest.TestCase):
     def test_toning_outlines_scale_together_and_ties_pick_the_smaller_ring(self):
         geometry = self.warp_geometry
         warp, toning = self.kernel.Warp6Settings(), self.kernel.ToningSettings()
-        for side, scale in ((96., 1.), (340., 1.), (900., 1.), (680., 2.)):
+        for side, scale, step in ((96., 1., 2.88), (160., 1., 4.8), (340., 1., 6.),
+                                  (900., 1., 6.), (680., 2., 12.)):
             rect = (0., 0., side, side)
-            step = min(4. * scale, .03 * side)
             radii = geometry.ring_radii(side, scale)
             np.testing.assert_allclose(radii, step * np.arange(5, 0, -1))
             for i, radius in enumerate(radii):
                 point = (side * .5 + radius, side * .5)
                 self.assertEqual(geometry.handle_at(rect, warp, point, scale, toning=toning), ("center", i))
         rect = (0., 0., 340., 340.)
-        for distance, expected in ((0., None), (6., ("center", 4)), (18., ("center", 1)),
-                                   (23., ("center", 0)), (23.1, None)):
+        for distance, expected in ((0., None), (9., ("center", 4)), (27., ("center", 1)),
+                                   (33., ("center", 0)), (33.1, None)):
             hit = geometry.handle_at(rect, warp, (170. + distance, 170.), 1., toning=toning)
             self.assertEqual(hit, expected)
 
@@ -3325,11 +3325,11 @@ class VectorscopeTests(unittest.TestCase):
         rect = (0., 0., 800., 800.)
         for kind, marker in (("radial", geometry.radial_point(warp, 0)),
                              ("midpoint", geometry.midpoint_point(warp, 0))):
-            target = geometry.center_values(0, marker - [20. / 400., 0.])
+            target = geometry.center_values(0, marker - [30. / 400., 0.])
             toning = self.kernel.ToningSettings(targets=(target,) + ((0., 0.),) * 4)
             point = 400. * (1. + marker)
             self.assertEqual(geometry.handle_at(rect, warp, point, 1., toning=toning), (kind, 0))
-            self.assertEqual(geometry.handle_at(rect, warp, point - [40., 0.], 1., toning=toning), ("center", 0))
+            self.assertEqual(geometry.handle_at(rect, warp, point - [60., 0.], 1., toning=toning), ("center", 0))
 
     def test_midpoint_travel_uses_reset_radius_and_leaves_the_hexagon_fixed(self):
         geometry = self.warp_geometry

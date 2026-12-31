@@ -194,9 +194,9 @@ Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.
 
 The five Toning rings show their a/b offsets at the corresponding fixed
 lightness. All start at neutral. From largest to smallest, their radii in
-logical pixels are 20 and 16 for Shadows and Low Midtones (blue), 12 and 8
-for Midtones and White (cyan), and 4 for Highlights (ivory). The common
-step shrinks to 3% of the plot width if that is smaller than four pixels.
+logical pixels are 30 and 24 for Shadows and Low Midtones (silver), 18 for
+Midtones (pearl gray), and 12 and 6 for White and Highlights (ivory). The common
+step shrinks to 3% of the plot width if that is smaller than six pixels.
 Hovering highlights the nearest outline within three logical pixels and
 names the tone above the sliders. Ties favor the smaller ring. Direct hits
 on a vertex or diamond take priority. Dragging translates the ring's

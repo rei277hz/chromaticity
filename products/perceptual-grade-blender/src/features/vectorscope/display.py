@@ -28,7 +28,7 @@ _PALETTE = {
         "output_plot": "000000",
         "plot_highlight": "393939",
         "outline": "575757", "grid": "404040", "text": "e6e6e6",
-        "ivory": "fff6e3", "ink": "101010",
+        "silver": "abb1b6", "pearl": "d6d5d1", "ivory": "fff6e3", "ink": "101010",
         "muted": "aaaaaa", "blue": "265787", "orange": "e87d0d",
         "reference": "9b9b9b", "hdr": "87a3bd",
         "R": "ff3352", "C": "4bc9cc", "M": "d66bd1",
@@ -629,7 +629,7 @@ def _warp_slider(rect, label, value, limits, scale):
     _lines(((knob, rail - 2 * scale), (knob, rail + 2 * scale)), _PALETTE["orange"], 2 * scale)
 
 
-_RING_COLORS = ("B", "B", "C", "C", "ivory")
+_RING_COLORS = ("silver", "silver", "pearl", "ivory", "ivory")
 
 
 def _draw_warp(box, state, key, warp, toning, anchor, family, *, active_ring=None, ring_held=False):

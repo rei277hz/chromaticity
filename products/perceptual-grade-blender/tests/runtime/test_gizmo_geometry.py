@@ -519,6 +519,7 @@ class GizmoGeometryTests(unittest.TestCase):
         toning = self.kernel.ToningSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.), (.4, 1.)))
         box = self.geometry.layout("WARP", 1200, 900)
         state = SimpleNamespace(warp=tuple(object() for _ in range(6)))
+        colors = ("silver", "silver", "pearl", "ivory", "ivory")
 
         def render(active=None, held=False, locale="en"):
             draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock(), text=Mock())
@@ -539,7 +540,8 @@ class GizmoGeometryTests(unittest.TestCase):
             )
             if active is not None:
                 label = display.localization.tr("tone." + display.TONING_NAMES[active], locale=locale)
-                self.assertIn(label, [call.args[0] for call in draw.text.call_args_list])
+                self.assertIn((label, display._PALETTE[colors[active]]),
+                              [(call.args[0], call.args[4]) for call in draw.text.call_args_list])
             return draw
 
         self.assertNotIn("warp_tones", box)
@@ -547,7 +549,6 @@ class GizmoGeometryTests(unittest.TestCase):
         x, y, side, _ = box["scope"]
         radius = side / 2
         view = display.warp_geometry.web(settings.warp, toning)
-        colors = ("B", "B", "C", "C", "ivory")
         for active in range(5):
             hover, held = render(active), render(active, True, "zh_HANS")
             for draw in (hover, held):
@@ -555,7 +556,7 @@ class GizmoGeometryTests(unittest.TestCase):
             for index, (cx, cy) in enumerate(view.centers):
                 center = x + radius + radius * cx, y + radius + radius * cy
                 tint = display._PALETTE[colors[index]]
-                r = 20. - 4. * index
+                r = 30. - 6. * index
                 idle.circle.assert_any_call(center, r, tint, 1.4, clip=box["scope"])
                 width = 2.4 if index == active else 1.4
                 hover.circle.assert_any_call(center, r, tint, width, clip=box["scope"])

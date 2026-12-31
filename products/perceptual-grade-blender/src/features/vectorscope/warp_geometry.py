@@ -126,7 +126,7 @@ def center_values(index, point):
 
 def ring_radii(side, scale):
     """Toning outlines from Shadows to Highlights, in screen pixels."""
-    step = min(4. * scale, .03 * side)
+    step = min(6. * scale, .03 * side)
     return tuple(step * i for i in range(len(TONING_J), 0, -1))
 
 
