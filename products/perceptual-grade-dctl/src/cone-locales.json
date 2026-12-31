@@ -88,7 +88,7 @@
     ],
     "radial_density": [
       "{color} Density",
-      "Change colorfulness M in percent at the input hue while preserving lightness J."
+      "Adjust saturation in percent at the input hue. Increasing Density deepens the color and lowers lightness for positive J."
     ],
     "exposure_stops": [
       "{color} Exposure",
@@ -236,7 +236,7 @@
     ],
     "radial_density": [
       "{color} 密度",
-      "按百分比调整输入色相处的彩度 M，同时保持明度 J。"
+      "按百分比调整输入色相处的饱和度。明度 J 为正时，增加密度会使颜色更浓，明度降低。"
     ],
     "exposure_stops": [
       "{color} 曝光",

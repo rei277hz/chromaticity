@@ -1,8 +1,8 @@
-"""Native PG 0.1.1 Grade graphs driven by two parameter banks."""
+"""Native PG 0.1.3 Grade graphs driven by two parameter banks."""
 
 import math
 
-from ..kernel import pg011_spec as spec
+from ..kernel import pg013_spec as spec
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -27,7 +27,7 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the PG 0.1.1 stages using sampled Grade parameters."""
+    """Evaluate the PG 0.1.3 stages using sampled Grade parameters."""
 
     def _state(self, j, a, b):
         return AppearanceSockets(j, a, b, self.hypot(a, b))
@@ -139,8 +139,22 @@ class ParameterGraph(Graph):
         c, s = self.op('COSINE', radians), self.op('SINE', radians)
         a = self.sub(self.mul(c, state.a), self.mul(s, state.b))
         b = self.madd(s, state.a, self.mul(c, state.b))
-        rotated = AppearanceSockets(state.j, a, b, state.chroma)
-        return self._radial(rotated, self.select(scales, gain, 1.))
+        # Positive root for J² s² + k M gain s = J² + k M. The same
+        # expression serves the inverse with the reciprocal sector gain.
+        # Auto can store J² in binary16 across a parameter lookup. Express
+        # the invariant in units of 32 J so HDR values remain in range.
+        unit = 32. if self.tree.bl_idname == "CompositorNodeTree" else 1.
+        j2 = self._square(self.mul(1. / unit, state.j))
+        k = spec.WARP_HK / unit**2
+        root = self.sqrt(self.madd(k, state.chroma, j2))
+        half = self.div(self.mul(.5 * k, self.mul(state.chroma, gain)), root)
+        scale = self.div(root, self.add(self.sqrt(self.madd(half, half, j2)), half))
+        # Safe division maps black to zero. A reset sector stores three
+        # exact unit gains, so only the common scale needs a bypass.
+        scale = self.select(scales, scale, 1.)
+        radial = self.mul(scale, gain)
+        return AppearanceSockets(self.mul(state.j, scale), self.mul(a, radial),
+                                 self.mul(b, radial), self.mul(state.chroma, radial))
 
     def expose(self, state, *, inverse=False):
         """Interpolate stops on the final hue, with rational neutral protection."""
@@ -170,13 +184,14 @@ class ParameterGraph(Graph):
         d, left, right = self.split(coeff)
         bounds, dy = self.parameters.indexed(TONE_BOUNDS_SLOTS[0], i)
         x0, y0, dx = self.split(bounds)
-        t = self.clamp(self.div(self.sub(h, y0 if inverse else x0), dy if inverse else dx))
+        delta = self.sub(h, y0 if inverse else x0)
+        t = self.clamp(self.div(delta, dy if inverse else dx))
         tail = self.lt(knots[-1], h)
         if inverse:
             t = self._inverse_rational(t, d, left, right)
-            return self.select(tail, self.add(x0, self.div(self.sub(h, y0), d)), self.madd(t, dx, x0))
+            return self.select(tail, self.add(x0, self.div(delta, d)), self.madd(t, dx, x0))
         value = self._rational(t, d, left, right)
-        return self.select(tail, self.madd(self.sub(h, x0), d, y0), self.madd(value, dy, y0))
+        return self.select(tail, self.madd(delta, d, y0), self.madd(value, dy, y0))
 
     def tone(self, state, *, inverse=False):
         height = self.abs(state.j)

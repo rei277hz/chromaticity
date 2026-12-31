@@ -1,12 +1,7 @@
-"""Physical contract for the PG 0.1.1 grading model.
-
-This file also ships inside Blender. Keep it self-contained and independent
-of the optimizer and its historical studies.
-"""
+"""Signed JMh coordinates and shared physical controls for Perceptual Grade."""
 import math
 
 
-MODEL = "PG 0.1.1"
 REFERENCE = 203.
 REC709_LUMA = (.2126, .7152, .0722)
 CB_SCALE = 1.8556
@@ -19,7 +14,7 @@ WHITE_RESPONSE = FL**.42 / (27.13 + FL**.42)
 OPPONENT_GAIN = 400. * 43. * .9
 AB_TO_RESPONSE = tuple(tuple(v / 1403. / OPPONENT_GAIN for v in row)
                        for row in ((451., 288.), (-891., -261.), (-220., -6300.)))
-# The adapted ACES matrices are reproduced by :pg011_capacity[report].
+# The adapted ACES matrices are reproduced by :pg012_capacity[report].
 TO_CONES = (
     (0.4098154748132447, 0.4576112646765544, 0.13257326051020085),
     (0.14265812159495467, 0.6868650570117645, 0.17047682139328077),
@@ -46,17 +41,7 @@ MIN_TONE_GAP = .1
 HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
 HUE_ANGLES = tuple(30. + 60. * i for i in range(6))
 SOURCE_LIMITS = {"low_midtones": (.00125, 50.), "midtones": (.1, 202.4), "highlights": (203.6, 10000.)}
-TONE_NITS = (REFERENCE * 2.**-13.25, REFERENCE * .18, 1000.)
-DESTINATIONS = dict(zip(SOURCE_LIMITS, TONE_NITS, strict=True))
 TONING_NAMES = ("shadows", "low_midtones", "midtones", "white", "highlights")
-TONING_NITS = (REFERENCE * 2.**-16.5, REFERENCE * 2.**-5, REFERENCE * 2.**-1.75, REFERENCE, 1000.)
-BLACK_START = 36.
-BLACK_ENDPOINT = 45.
-MAX_BLACK = BLACK_ENDPOINT * (1. - math.sqrt(MIN_SLOPE))
-# Contrast crosses identity at this native JMh saturation M/|J|.
-SATURATION_PIVOT = .59
-SATURATION = (.1, .175, .375, .525, 1.)
-REGIONAL_PEAK_NITS = 1000.
 KNEE_MAX = .99999
 # Keep absolute chroma nonincreasing with Strength across the three cone tables.
 DENSITY_MIN = -.6
@@ -99,13 +84,6 @@ def nits(j):
     return math.copysign(REFERENCE / FL * (27.13 * t)**(1. / .42), j)
 
 
-def black_endpoint(level):
-    return BLACK_START + (BLACK_ENDPOINT - BLACK_START) * level / MAX_BLACK
-
-
-TONE_J = tuple(map(neutral, TONE_NITS))
-TONING_J = tuple(map(neutral, TONING_NITS))
-REGIONAL_PEAK = neutral(REGIONAL_PEAK_NITS)
 WARP_FIELDS = {
     "radial_hue_offset": (-180., 180., .1),
     "radial_density": (-95., 150., .1),
@@ -122,7 +100,7 @@ def warp_name(field, index):
     return f"warp_{field}_{name}"
 
 
-def controls():
+def controls(destinations, max_black):
     """The 60 open Grade sliders followed by three forward-only Output sliders."""
     result = []
 
@@ -136,7 +114,7 @@ def controls():
                                   ("heading", -180., 180., .1)):
         for axis in ("cr", "yb"):
             add("Linear", axis + "_" + field, 0., low, high, step)
-    for name, dest in DESTINATIONS.items():
+    for name, dest in destinations.items():
         lo, hi = (math.log2(x / dest) for x in SOURCE_LIMITS[name])
         if name == "low_midtones":
             add("Tone", "toe_lift_ev", 0., -hi, -lo)
@@ -144,7 +122,7 @@ def controls():
             add("Tone", "input_" + name + "_ev", 0., lo, hi)
     for level in ("midtone", "white"):
         add("Tone", level + "_contrast", 0., -3., 3.)
-    add("Black Level", "merged_black_level", 0., 0., MAX_BLACK)
+    add("Black Level", "merged_black_level", 0., 0., max_black)
     for tone in TONING_NAMES:
         for axis in "ab":
             add("Toning", f"toning_{tone}_{axis}", 0., -100., 100.)
@@ -160,10 +138,3 @@ def controls():
     add("Output", "compression_knee", .65, 0., KNEE_MAX, .00001)
     add("Output", "compression_density", 0., DENSITY_MIN, DENSITY_MAX, .001)
     return result
-
-
-DEFAULTS = {c["name"]: c["default"] for c in controls()}
-CONTROL_NAMES = tuple(DEFAULTS)
-LIMITS = {c["name"]: (c["min"], c["max"]) for c in controls()}
-GRADE_NAMES = tuple(c["name"] for c in controls() if c["stage"] != "Output")
-OUTPUT_NAMES = tuple(c["name"] for c in controls() if c["stage"] == "Output")

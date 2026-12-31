@@ -116,7 +116,7 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
     )
     native.python_binary(name = "b22_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
     native.python_binary(name = "pg01_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
-    review_runner("pg011_fit", [":pg011_reference", ":ok_score"])
+    review_runner("pg012_fit", [":pg012_reference", ":pg013_reference", ":ok_score"])
     # Only the experimental runner needs the HK table and audit.
     native.python_binary(name = "b24_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit", ":b24_model"])
     native.python_test(
@@ -143,8 +143,10 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
     if len(targets) == 9:
         _pivot_study(targets, chart, validation, external)
     for version, objective, smoke in [
-        ("pg011", "photo", False),
-        ("pg011", "photo", True),
+        ("pg013", "photo", False),
+        ("pg013", "photo", True),
+        ("pg012", "photo", False),
+        ("pg012", "photo", True),
         ("pg01", "photo", False),
         ("pg01", "photo", True),
         ("pg01-xy", "photo", False),
@@ -156,19 +158,20 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
         ("b24", "photo", True),
     ]:
         prefix = version + ("-smoke" if smoke else "-uniform" if objective == "uniform" else "")
-        runner = "pg01" if version.startswith("pg01-") else version
-        steps = "2" if smoke else pg01_steps if runner in ("pg01", "pg011") else ""
+        runner = "pg012" if version == "pg013" else "pg01" if version.startswith("pg01-") else version
+        steps = "2" if smoke else pg01_steps if runner in ("pg01", "pg012") else ""
         fits = {}
         scores = {}
         for i, (grade, mode) in enumerate(targets):
             if smoke and grade not in ("ev0-rgc-5219", direct):
                 continue
-            common = ([] if version == "pg011" else ["--model", version]) + [
+            common = [
+                "--model", version,
                 "--chart", "$(location " + chart + ")",
                 "--grade", "$(location :control-grade-shadow-" + grade + ")",
                 "--profile", "$(location :current_profile)",
                 "--mode", mode,
-            ] + ([] if version == "pg011" else ["--objective", objective]) + ["--lane", str(i)]
+            ] + ([] if runner == "pg012" else ["--objective", objective]) + ["--lane", str(i)]
             fit = prefix + "-fit-" + grade
             generate(
                 name = fit,
@@ -200,12 +203,12 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
             )
             scores[grade + ".json"] = ":" + score + "[result]"
         source_tree(name = prefix + "-fit", srcs = fits)
-        if prefix == "pg011":
-            native.alias(name = "fit", actual = ":pg011-fit")
+        if prefix == "pg013":
+            native.alias(name = "fit", actual = ":pg013-fit")
         if len(scores) == len(fits):
             source_tree(name = prefix if smoke else prefix + "-score", srcs = scores)
-            if prefix == "pg011":
-                native.alias(name = "score", actual = ":pg011-score")
+            if prefix == "pg013":
+                native.alias(name = "score", actual = ":pg013-score")
     if len(targets) == 9 and all(["grades/validation-512/" + grade + ".exr" in external for grade, _ in targets]):
         _linear_study(targets, chart, validation, corpus)
 

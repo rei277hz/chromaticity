@@ -4,8 +4,8 @@ namespace PerceptualGrade
 noncomputable section
 
 -- f is the slider fraction. Both J and Black Level are normalized by
--- the same adaptive endpoint, from 36 to 45 J.
-def blackEnd (f : ℝ) := 36 + 9*f
+-- the same adaptive endpoint, from 35 to 45 J.
+def blackEnd (f : ℝ) := 35 + 10*f
 def blackRatio (f : ℝ) := 45 * (1 - Real.sqrt (1/10)) * f / blackEnd f
 
 theorem black_bounds {f : ℝ} (hf : f ∈ Set.Icc 0 1) :

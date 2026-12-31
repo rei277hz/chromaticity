@@ -9,7 +9,7 @@ The curve continues linearly above Highlights.
 
 | Anchor | Destination | Input control | Slope control |
 | --- | ---: | --- | --- |
-| Toe | 13.25 stops below White | Toe Lift EV | Automatic |
+| Toe | 12.5 stops below White | Toe Lift EV | Automatic |
 | Midtones | 36.54 nits (18% grey) | Input Midtones EV | Midtone Contrast |
 | White | 203 nits | Fixed | White Contrast |
 | Highlights | 1,000 nits | Input Highlights EV | Automatic |
@@ -29,7 +29,7 @@ higher.
 
 **Black Level** sets the floor after Tone. As you raise the floor
 from 0 to about 30.77 J, the lift fades out over a wider range.
-Its endpoint moves from 36 to 45 J. Recheck dark tints after a lift
+Its endpoint moves from 35 to 45 J. Recheck dark tints after a lift
 because Toning uses the adjusted lightness.
 
 **Midtone Contrast** and **White Contrast** set the slope at each

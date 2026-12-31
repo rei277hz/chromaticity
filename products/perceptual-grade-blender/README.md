@@ -8,10 +8,10 @@ or open its [Gizmo](docs/GIZMO_DESIGN.md). The supported scene working spaces
 are Linear Rec.709, Linear Rec.2020 and ACEScg.
 
 Blender and the [Resolve DCTL](../perceptual-grade-dctl/README.md)
-implement [PG 0.1.1](../../libraries/perceptual-grade-lut-fit/src/pg011_reference.py).
+implement [PG 0.1.3](../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py).
 The product version remains 0.2.0. This is a breaking model change with no
 automatic conversion of earlier settings or animation paths.
-Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg011_spec.py)
+Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg013_spec.py)
 in the extension. Blender evaluates the Grade with native Shader and Compositor
 nodes. The extension needs no fitter, training images or private LUTs at runtime.
 
@@ -70,14 +70,16 @@ desaturate orange while leaving Red and Yellow unchanged.
 | Control | Range | Effect |
 | --- | --- | --- |
 | Hue | ±180° | Rotate the anchor while keeping the six destinations in circular order. |
-| Density | −95% to +150% | Scale M while preserving lightness J. |
+| Density | −95% to +150% | Scale saturation while preserving J² + 50 M. |
 | Midpoint Hue | ±90% | Shift the midpoint by this fraction of half the destination gap. |
 | Midpoint Density | ±1 stop | Adjust the geometric mean of the two neighboring gains. |
 | Exposure | ±2 stops | Interpolate stops between the six fixed hues using the final hue. |
 | Neutral Protection | 0.008–1.5 | Set the raw saturation `M / \|J\|` at which half the interpolated Exposure applies. |
 
 Hue follows a monotone rational quadratic spline. Density gain varies
-linearly on each side of a midpoint. **Neutral Protection** defaults to
+linearly on each side of a midpoint. On a positive-lightness color, raising
+Density increases colorfulness and lowers J. Hue alone leaves J unchanged.
+This compensation applies only to Warp. **Neutral Protection** defaults to
 0.25 and applies to all six Exposure controls. Raise it to protect more
 low-saturation colors. Neutrals receive zero Warp Exposure.
 
@@ -94,7 +96,7 @@ Midtones and Highlights, +1 input EV doubles the source nits.
 
 | Anchor | Destination in nits | Source range in nits | Slope control |
 | --- | ---: | ---: | --- |
-| Toe | 203 × 2⁻¹³·²⁵ | 0.00125–50 | Automatic |
+| Toe | 203 × 2⁻¹²·⁵ | 0.00125–50 | Automatic |
 | Midtones | 36.54 | 0.1–202.4 | Midtone Contrast |
 | White | 203 | 203 | White Contrast |
 | Highlights | 1,000 | 203.6–10,000 | Fixed by the spline |
@@ -103,15 +105,19 @@ The first two inputs must stay at least 0.1 J apart. Both contrast
 controls span ±3 stops. +1 doubles the local slope. Drag the background
 horizontally for Exposure or the curve's left endpoint vertically for
 **Black Level**. As Black Level rises from 0 to about 30.77 J its
-influence extends from 36 to 45 J. Both axes show 0 to 1,000 equivalent
+influence extends from 35 to 45 J. Both axes show 0 to 1,000 equivalent
 nits, spaced in J. Reset on the Tone page leaves Linear Exposure unchanged.
 
 ### Toning and Appearance
 
 The Warp page includes five a/b Toning targets. Shadows, Low Midtones,
-Midtones and White sit at −16.5, −5, −1.75 and 0 EV relative to 203 nits.
+Midtones and White sit at −9.5, −5.25, −2 and 0 EV relative to 203 nits.
 Highlights sits at 1,000 nits. The color offset fades smoothly to zero at
 black and continues linearly beyond Highlights.
+
+PG 0.1.3 moves the peak of the Shadows tint to 0.280 nits. When reusing
+earlier settings, check the tint below Low Midtones. Both Shadows and
+Low Midtones contribute differently there.
 
 Appearance Distribution shows raw JMh saturation `M / |J|` from 0 to ∞.
 Use the two regional handles to adjust Shadow Saturation and Highlight
@@ -121,7 +127,7 @@ also acts on signed colors at J = 0. True black remains black.
 This adjustment precedes Black Level and Toning. The contours show regional
 and global saturation together. The measured trace includes later edits.
 Use either contrast handle to change Saturation Contrast from 0.1 to 4
-around the raw pivot of 0.59. Drag the background to adjust global
+around the raw pivot of 0.54. Drag the background to adjust global
 Saturation by up to three stops in either direction.
 Reset on this page restores Tone, Black Level and Appearance.
 
@@ -595,8 +601,9 @@ a limit of 0.02 within half-float range, with a tighter 0.01 check on
 neutral exposure. The test checks out-of-range channels separately because
 Auto can clip at ±65,504. Choose **Full** for critical highlight evaluation.
 
-On the PG 0.1.1 Viewer probes, the largest in-range Auto error was 1.24%
-in Blender 5.3.1 and 1.74% in 5.2.6 LTS. GPU Full peaked at 0.00050%
+On the PG 0.1.3 Viewer probes, the largest in-range Auto error was 1.24%
+in Blender 5.3.1 and 1.74% in 5.2.6 LTS. The 95th percentiles were
+0.85% and 0.99% respectively. GPU Full peaked at 0.00050%
 or less on both. The steep Highlights test expands a neutral input of
 2,048 to about 4.75 million in CPU Full. Auto clipped this to 65,504
 on both versions. These are measurements of the tested backends and
@@ -654,7 +661,7 @@ buck2 build --remote-only //products/perceptual-grade-blender:node_templates
 
 For a policy change, follow the [Grade proof workflow](POLICY.md#working-on-a-grade-proof)
 to check one claim and review any changes to the required proof inventory.
-Build the ZIP and run the full policy and PG 0.1.1 proof checks from the
+Build the ZIP and run the full policy and PG 0.1.3 proof checks from the
 repository root. The tests below cover packaging, installed behavior,
 numerical agreement with LUT-fit and the standard DCTL parity report.
 

@@ -443,7 +443,7 @@ python_test(
         "numerical/test_tone_ui.py",
     ],
     base_module = "tests.perceptual_grade_blender",
-    resources = {"pg011-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg011_fixtures[json]"},
+    resources = {"pg013-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg013-fixtures[json]"},
     deps = [
         "//products/perceptual-grade-blender:kernel_preparation",
         "//third_party:numpy",
@@ -493,7 +493,7 @@ python_test(
     name = "stack_cpu",
     srcs = ["numerical/test_stack_cpu.py"],
     base_module = "tests.perceptual_grade_blender",
-    resources = {"pg011-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg011_fixtures[json]"},
+    resources = {"pg013-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg013-fixtures[json]"},
     deps = [
         "//products/perceptual-grade-blender:grade_stack_runtime",
         "//third_party:numpy",
@@ -515,7 +515,7 @@ python_test(
     srcs = ["native/test_persistent.py"],
     base_module = "tests.perceptual_grade_blender",
     labels = ["native"],
-    resources = {"pg011-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg011_fixtures[json]"},
+    resources = {"pg013-fixtures.json": "//libraries/perceptual-grade-lut-fit:pg013-fixtures[json]"},
     deps = [
         "//products/perceptual-grade-blender:kernel_runtime",
         "//products/perceptual-grade-blender:template_build",
@@ -728,7 +728,7 @@ python_test(
         "dctl_sources": "//products/perceptual-grade-dctl:sources",
         "blender_sources": "//products/perceptual-grade-blender:book_reference_sources",
         "blender_tests": ":technical_report_audit_tests",
-        "reference_sources": "//libraries/perceptual-grade-lut-fit:pg011_sources",
+        "reference_sources": "//libraries/perceptual-grade-lut-fit:pg013_sources",
         "warp_proof": "//libraries/perceptual-grade-lut-fit/proofs:sources",
     },
     deps = ["//products/perceptual-grade-blender:technical_report_audit_code"],

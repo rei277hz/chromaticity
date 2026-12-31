@@ -1,10 +1,10 @@
-"""PG 0.1.1 forward-only Output in the consuming node's scene gamut."""
+"""PG 0.1.3 forward-only Output in the consuming node's scene gamut."""
 from functools import lru_cache
 
 import numpy as np
 
-from . import pg011_spec as spec
-from .pg011_capacity import TABLE
+from . import pg013_spec as spec
+from .pg012_capacity import TABLE
 from .settings import OutputSettings, Settings
 
 

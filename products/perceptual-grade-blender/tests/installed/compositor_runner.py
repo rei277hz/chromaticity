@@ -32,7 +32,7 @@ extension = importlib.import_module("bl_ext.pg_compositor.perceptual_grade")
 nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
 grade_bindings = importlib.import_module(extension.__name__ + ".kernel.grade_bindings")
 parameter_layout = importlib.import_module(extension.__name__ + ".kernel.grade_parameters")
-model = importlib.import_module(extension.__name__ + ".kernel.pg011_spec")
+model = importlib.import_module(extension.__name__ + ".kernel.pg013_spec")
 grade_publisher = importlib.import_module(extension.__name__ + ".features.grade.publisher")
 errors = []
 assert addon_utils.enable(

@@ -20,13 +20,18 @@ def _job(name, module, args, outputs = {}):
     generate(name = name, tool = ":" + module + "_runner", args = args, outputs = outputs)
     return "$(location :" + name + ")"
 
-def jmh_controls(common, validation, browser):
+def jmh_review_tools():
     native.python_library(
         name = "jmh_controls",
         srcs = {"jmh_controls.py": "src/jmh_controls.py"},
         base_module = "color_tools.perceptual_grade_lut_fit",
         deps = [":jmh_shadow"],
     )
+    review_runner("jmh_control_scenes", [":jmh_scenes", ":jmh_controls", ":b20_short"])
+    review_runner("jmh_blind", [":b21_selection", ":b20_short", ":b21_render", "//third_party:pillow"])
+    native.export_file(name = "jmh-toe-template", src = "src/jmh_blind_review/index.html")
+
+def jmh_controls(common, validation, browser):
     _test("jmh_controls")
     review_runner("jmh_control_study", [":jmh_controls", ":jmh_probes", ":jmh_frozen", ":ok_pair"])
     _test("jmh_control_study")
@@ -37,7 +42,6 @@ def jmh_controls(common, validation, browser):
         "--validation", "$(location " + validation + ")", "--validation-grades", "$(location :jmh-validation-grades)",
     ], {"data": "result.json"})
 
-    review_runner("jmh_control_scenes", [":jmh_scenes", ":jmh_controls", ":b20_short"])
     _test("jmh_control_scenes")
     shards, replays = [], []
     frames = b22_reserve()
@@ -59,8 +63,6 @@ def jmh_controls(common, validation, browser):
     ], {"html": "index.html", "report": "report.json", "summary": "summary.md"})
     _test("jmh_control_report", browser | {"STUDY": study})
 
-    review_runner("jmh_blind", [":b21_selection", ":b20_short", ":b21_render", "//third_party:pillow"])
-    native.export_file(name = "jmh-toe-template", src = "src/jmh_blind_review/index.html")
     _job("jmh-toe-selection", "jmh_blind", [
         "select", "--scenes", "$(location :jmh-controls-scenes[data])",
     ], {"data": "selection.json"})

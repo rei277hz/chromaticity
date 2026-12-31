@@ -1,7 +1,7 @@
 # Architecture and runtime
 
 The Blender extension prepares and publishes native node resources from
-Grade settings. Resolve runs PG 0.1.1 in a single DCTL. Both
+Grade settings. Resolve runs PG 0.1.3 in a single DCTL. Both
 products work with signed JMh coordinates and a 203-nit D65 reference.
 
 ![Perceptual Grade model, Blender runtime, and Resolve DCTL flow](../assets/illustrations/runtime-flow.svg)
@@ -10,9 +10,9 @@ products work with signed JMh coordinates and a 203-nit D65 reference.
 
 ## Model boundaries
 
-`libraries/perceptual-grade-lut-fit` owns PG 0.1.1, the grading model for
-product version 0.2.0. Its `pg011_spec` declares physical controls and
-landmarks. Its float64 `pg011_reference` maps physical
+`libraries/perceptual-grade-lut-fit` owns PG 0.1.3, the grading model for
+product version 0.2.0. Its `pg013_spec` declares physical controls and
+landmarks. Its float64 `pg013_reference` maps physical
 settings to the same grading functions used by the fitter. Public probes
 include isolated stage edits, hue seams, signed HDR colors, forward and
 inverse grades and all three Output gamuts. They require no training images.
@@ -95,12 +95,12 @@ following operations execute within one transform.
 | Operation | Effect |
 |---|---|
 | Linear | Apply the XYZ matrix and exposure, then enter the open appearance chart |
-| Hue and Density | Map six hue anchors and six midpoints, preserving J |
+| Hue and Density | Map six hue anchors and six midpoints, preserving J² + 50 M |
 | Tone | Map absolute J with Toe Lift, Midtone Contrast and White Contrast |
 | Regional Saturation | Apply a lightness-weighted gain in stops to raw saturation at fixed hue and J |
-| Black Level | Lift black with an adaptive fade ending at 36 to 45 J |
+| Black Level | Lift black with an adaptive fade ending at 35 to 45 J |
 | Toning | Shift cone opponents at five lightness anchors, from 9.5 stops below white to 1,000 nits |
-| Saturation | Apply contrast around the fixed JMh saturation pivot of 0.59, then scale chroma in stops |
+| Saturation | Apply contrast around the fixed JMh saturation pivot of 0.54, then scale chroma in stops |
 | Warp Exposure | Interpolate by final hue and protect neutrals |
 | Optional Output | Compress relative chroma for AP1, Rec.2020 or Rec.709, adjust lightness with Density, then optionally clip negative RGB after decoding |
 

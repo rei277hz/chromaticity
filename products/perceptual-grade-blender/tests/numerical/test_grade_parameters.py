@@ -43,7 +43,7 @@ from color_tools.kernel.grade_parameters import (
 )
 from color_tools.kernel.settings import SPACES
 from color_tools.kernel.warp6 import rational, sectors
-from color_tools.kernel.pg011_spec import REGIONAL_PEAK, SATURATION_PIVOT, black_endpoint
+from color_tools.kernel.pg013_spec import REGIONAL_PEAK, SATURATION_PIVOT, black_endpoint
 from color_tools.kernel.prepare import regional_gain, regional_position
 
 

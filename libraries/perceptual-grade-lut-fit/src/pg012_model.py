@@ -1,4 +1,4 @@
-"""The fixed PG 0.1.1 Grade and its forward-only Relative Chroma Output.
+"""The fixed PG 0.1.2 Grade and its forward-only Relative Chroma Output.
 
 All working coordinates are signed J, M cos h and M sin h. The optimizer
 keeps its existing physical nit coordinates. Only the slider interface
@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import alt_black, alt_order_knots, alt_tone, alt_toning, b02_color, b16_cone, f9_model, linear
-from . import ok_jmh, ok_model, pg01_model, pg011_spec as spec, warp_kernels, warp_pipeline
+from . import ok_jmh, ok_model, pg01_model, pg012_spec as spec, warp_kernels, warp_pipeline
 from .ok_jmh import enter, leave
 from .ok_model import decode
 from .pg01_model import CONTRAST, DENSITY, KNEE, STRENGTH, VIEW
@@ -64,16 +64,16 @@ def controls(d, theta, mode):
 
 
 def calibration_sha256():
-    return sha256(files(__package__).joinpath("pg011_capacity.npy").read_bytes()).hexdigest()
+    return sha256(files(__package__).joinpath("pg012_capacity.npy").read_bytes()).hexdigest()
 
 
 @lru_cache(maxsize=1)
 def tables():
-    with files(__package__).joinpath("pg011_capacity.npy").open("rb") as stream:
+    with files(__package__).joinpath("pg012_capacity.npy").open("rb") as stream:
         table = np.load(stream, allow_pickle=False)
     if (table.shape != (3, 33, 99) or table.dtype != np.float32
             or not np.all(np.isfinite(table) & (table > 0.))):
-        raise ValueError("Invalid PG 0.1.1 JMh capacity tables")
+        raise ValueError("Invalid PG 0.1.2 JMh capacity tables")
     table.flags.writeable = False
     return table
 
@@ -89,9 +89,9 @@ def compress(points, knee, density, strength, gamut="ap1"):
     return ok_model.relative_chroma(points, knee, density, strength, lambda h, j: capacity(h, j, gamut))
 
 
-def prepare(theta, target):
+def prepare(theta, target, *, neutral=ok_jmh.neutral):
     """Rational quadratic spline. Toe Lift moves the low input and its tangent only."""
-    x, m, peak = ok_jmh.neutral(theta[9:12])
+    x, m, peak = neutral(theta[9:12])
     source = jnp.stack((0., x, m, 100., peak))
     rates = jnp.diff(target) / jnp.diff(source)
     y, Y = target[1:3]
@@ -149,7 +149,7 @@ def prepare_stage(theta, design):
             return pg01_model._global_saturation(effective, points, spec.SATURATION_PIVOT, inverse)
         if token == "E":
             return warp_kernels.apply(token, effective, points, design.choice, inverse=inverse)
-        raise ValueError(f"Unknown PG 0.1.1 stage {token}")
+        raise ValueError(f"Unknown PG 0.1.2 stage {token}")
 
     return stage
 

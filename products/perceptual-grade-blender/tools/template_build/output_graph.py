@@ -1,7 +1,7 @@
-"""Emit PG 0.1.1 Output after the open Grade or the entire Stack lookup."""
+"""Emit PG 0.1.3 Output after the open Grade or the entire Stack lookup."""
 import math
 
-from ..kernel import pg011_spec as spec
+from ..kernel import pg013_spec as spec
 from ..kernel.grade_ui import OUTPUT_DEFAULTS, OUTPUT_INPUTS
 from ..kernel.output import capacity_pixels
 from ..kernel.settings import OUTPUT_LIMITS

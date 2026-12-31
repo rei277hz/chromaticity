@@ -1,18 +1,18 @@
 # Perceptual Grade LUT fitter
 
-**PG 0.1.1** is the standard grading model for new fits, the
+**PG 0.1.3** is the standard grading model for new fits, the
 [Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and the
 [Blender extension](../../products/perceptual-grade-blender/README.md).
 The product versions stay at 0.2.0. The LUT Editor remains on A02_1000.
 
-The [physical specification](src/pg011_spec.py) defines 60 open Grade
-sliders and three forward-only Output sliders. The [fitting model](src/pg011_model.py)
-and [public evaluator](#evaluate-the-reference-grade) implement the continuous
-shadow gain version of [Study 006](#pg-01-jmh--toe-lift-36-j-follow-up-006).
+The [physical specification](src/pg013_spec.py) defines 60 open Grade
+sliders and three forward-only Output sliders. The [fitting model](src/pg013_model.py)
+and [public evaluator](#evaluate-the-reference-grade) apply flat H–K
+compensation in Warp Density and place Toning Shadows at −9.5 EV.
 The evaluator, fixtures and product builds need no private charts or fits.
 For new training and replay see [Fit the standard model](#fit-the-standard-model).
 
-## PG 0.1.1 landmarks and controls
+## PG 0.1.3 landmarks and controls
 
 The signed ACES JMh chart uses J = 100 at 203 scene nits. After Linear,
 the remaining Grade stages operate on J and the two M components. The open
@@ -21,15 +21,16 @@ extensions below have analytical inverses.
 
 | Stage | Fixed values |
 |---|---|
-| Tone outputs | −13.25 EV, 18% grey, 203 nits, 1,000 nits |
-| Toning | −16.5 EV, −5 EV, −1.75 EV, 203 nits, 1,000 nits |
-| Black Level | 0 to 45(1 − √0.1) J, with the falloff endpoint moving from 36 to 45 J |
-| Regional Saturation | 0.1, 0.175, 0.375, 0.525 and 1 on the 1,000 nit lightness axis |
-| Saturation Contrast | M = 0.59 × abs(J) |
+| Warp Density | J² + 50 M, independent of hue |
+| Tone outputs | −12.5 EV, 18% grey, 203 nits, 1,000 nits |
+| Toning | −9.5 EV, −5.25 EV, −2 EV, 203 nits, 1,000 nits |
+| Black Level | 0 to 45(1 − √0.1) J, with the falloff endpoint moving from 35 to 45 J |
+| Regional Saturation | 0.075, 0.15, 0.375, 0.5 and 1 on the 1,000 nit lightness axis |
+| Saturation Contrast | M = 0.54 × abs(J) |
 
 EV landmarks are relative to 203 nits. **Toe Lift** replaces Input Low
 Midtones and Shadow Contrast. The low source is
-`203 × 2^(−13.25 − toe_lift_ev)` nits. Positive values lift shadows.
+`203 × 2^(−12.5 − toe_lift_ev)` nits. Positive values lift shadows.
 Keep the source at least 0.1 J below Input Midtones. The automatic
 [Lift tangent](#initial-slope-and-tangent) keeps the Midtones tangent
 fixed through a Toe edit. The study's log slope measurement differs
@@ -37,14 +38,1183 @@ from this public EV coordinate. The study replay negates the frozen
 low input EV. New settings reject both superseded names.
 
 Warp Density evaluates both halves of each sector around the same
-midpoint. Shadow Saturation extends through J = 0. Both changes retain
-the nine accepted curves. The remaining sensitivity of the inverse
+midpoint. Shadow Saturation extends through J = 0. The sensitivity of the inverse
 to rounding near a zero cone response is documented in [Study 006](#separating-control-response-from-safety).
 The reported inverse errors concern open Grade round trips with stored AP1.
 
 The earlier model comparisons below document decisions at the time of
 each study. Their PG 0.1 reference, original landmark searches and
 archived inputs remain reproducible under the `pg01` targets.
+
+### PG 0.1.3 · Flat H–K compensation in Warp Density
+
+The standard combines the
+[Warp Density comparison](#warp-density-matching-study) and the
+[hue weighting review](#pg-hk-001-results) with the coefficient audit
+and [Toning Shadows review](#pg-toning-001-results).
+
+Use [the reference evaluator](src/pg013_reference.py) with
+`JAX_ENABLE_X64=1`. Its `design()` reads the public specification.
+The [rounded positions and nine fitted looks](pg013_rounded.json) are
+also available as `:pg013-rounded`. Pass named physical
+settings to `pg013_reference.evaluate_ap1(rgb, controls)`. Use
+`inverse=True` for the open inverse or `gamut="ap1"` for forward
+Output. The placement initializer `pg012_chart.design("pg013")` uses
+the PG 0.1.2 landmarks for the matched comparison.
+
+Only Warp Density compensates for the perceived brightness of more
+colorful pixels. Let `M = hypot(a, b)` before Warp and `M′` be the
+radius after applying the native hue and density controls. Scale the
+warped `(J, a′, b′)` by the positive solution of
+
+```text
+J² s² + 50 M′ s = J² + 50 M
+```
+
+The [closed-form scale](src/jmh_density.py) preserves the sign of J.
+For a positive J, adding colorfulness lowers J. The coefficient is 50
+at every hue, so a pure hue rotation leaves J unchanged. On the J = 0
+plane the invariant fixes M, and black stays black. The inverse undoes
+the native Warp and applies the same scaling rule. Tone still remaps
+`abs(J)`. Regional Saturation, Black Level, Toning, global Saturation,
+Exposure and the Relative Chroma Output retain their JMh equations.
+
+#### Why the Warp coefficient is 50
+
+The number is empirical and depends on the JMh units. PG 0.1
+preserved `J_A² + 66 C` in a different chart. The [calibration](src/jmh_density_calibrate.py)
+replayed the same 48 Density edits at reset, matching the **change**
+in color produced by PG 0.1. The linear term alone fitted to
+**55.36296809** on the training half of the 256 chart. Rounding to 55
+increased that objective by 0.0010%. The nine target grades played
+no part in this calibration.
+
+The [coefficient sweep](src/pg013_density.py) varies only the
+multiplier of M. All settings use open AP1 with PG Output off. The
+original score averages three normalized squared errors in modCAM16-UCS,
+Oklch and Oklch+ Cartesian coordinates. The 256 holdout and 512 validation
+chart both use the same 100-scene weighting profile as calibration.
+Both score every integer from 47 through 61 within 1% of their minimum.
+
+| Original edits | Best tested | Error at 55 above minimum | Change from 55 to 50 | Change from 55 to 45 |
+|---|---:|---:|---:|---:|
+| 256 holdout | 53 | 0.070% | +0.090% | +1.245% |
+| 512 validation | 57 | 0.050% | +0.257% | +0.774% |
+| Reserve photos, normalized separately | 57 | 0.054% | +0.559% | +1.853% |
+
+The 18 reserve EXRs are outside the weighting corpus. Each contributes
+128 × 128 stratified native pixels. Keeping the chart normalization
+gives a pooled minimum at 105. One backlit bar frame
+(`ACES_OT_VWG_SampleFrames.0080.exr`) contributes 83.74% of the error
+at 55. Leaving it out moves the minimum to 55.36. The last row retains
+all frames and divides each metric by its own PG 0.1 response energy
+per photo. Resampling 18 whole frames 10,000 times gives a wide central
+95% range of 46–80 for this minimum. Switching from squared distance to
+mean distance also matters. Both evaluation charts then favor 42.
+
+**Brightness alone favors about 50.** Every candidate exactly preserves
+its own `J² + a M`, so that identity cannot validate `a`. Instead,
+convert the edited and reset AP1 colors back to PG 0.1 and measure
+the RMS change in `sqrt(J_A² + 66 C)`. White is 100 on this scale.
+This isolates brightness from differences in how the two charts apply
+the same hue and density settings.
+
+| Original H–K brightness | Best tested | RMS at 0 | RMS at 45 | RMS at 50 | RMS at 55 |
+|---|---:|---:|---:|---:|---:|
+| 256 holdout | 49 | 1.1200 | 0.3556 | 0.3528 | 0.3614 |
+| 512 validation | 50 | 1.2489 | 0.4889 | 0.4843 | 0.4885 |
+| Reserve photos | 51 | 1.2302 | 0.4492 | 0.4415 | 0.4457 |
+| Reserve photos, extra edits | 52 | 1.9641 | 0.7868 | 0.7705 | 0.7713 |
+
+The original 48 edits favor 50 over 55 on 13 of 18 photos for this
+measure. Resampling the photos puts the best coefficient between 46 and
+58 in the central 95% of draws. Restricting the original edits to
+nonnegative AP1 pixels moves the three respective minima to 47, 47 and 48.
+
+**Matching displayed edits favors a lower coefficient.** After ACES 2.0
+and OpenDRT v1.1.0 Standard at 100 nits, measure the squared Oklab error
+of the edit deltas in floating point before image encoding. The original
+edits favor 44 and 45 respectively. Switching from 55 to 45 lowers
+this error by 37.4% and 32.7%, with 16 of 18 photos improving under
+each transform. The direct RMS distances between 45 and 55 are only
+0.00120 and 0.00115 Oklab. A second set of 48 edits uses radial −90%,
+−10%, +10%, +125% and midpoint ±0.1 and ±1 stops. Both transforms favor
+44, with 45 beating 55 on 17 of 18 frames under each. Increasing Red
+Density alone favors 42–44 across the two SDR replays.
+
+The [blind scores](scores/JMh-Density-001-scores.json) favored the
+fitted linear term over the combined linear and quadratic terms 11–2,
+with three Same and two Tie. That test compared different formulas.
+It did not compare 45, 50 and 55. The standard uses 50 as a compromise.
+Moving from 55 to 50 raises open error by
+at most 0.26% on the two evaluation charts and reduces the original
+SDR squared errors by 25.9% and 24.4% relative to 55. The SDR results measure
+fidelity to the old model and leave visual preference between these
+numbers open. This audit isolates Warp edits at reset and does not
+compare refitted looks or HDR displays.
+
+Reproduce the [report](src/pg013_density_report.py) from the repository
+root with public inputs. The summary and JSON include the response
+curves, paired comparisons, resampling and leave-one-out checks.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:pg013-density-audit" --out buck-out/pg-0.1.3/density-audit
+buck2 test --remote-only "$fit:pg013_density_tests" "$fit:jmh_density_tests" "$fit:pg012_chart_tests"
+```
+
+#### Reproducing the adopted settings
+
+With the nine training and validation chart returns installed, the
+following target fits each grade from four starts with up to 500 main
+steps and replays the physical settings on holdout and validation.
+The landmark positions and Warp coefficient stay fixed.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:pg013-standard-export[selected]" --out buck-out/pg-0.1.3/pg013_rounded.json
+buck2 test --remote-only "$fit:pg013_reference_tests" "$fit:pg013_frozen_tests"
+```
+
+#### Adopted model results
+
+The nine fixed-landmark fits used the 100-scene photographic weights.
+Balanced error averages the two group means. The seven display grades
+use OpenDRT v1.1.0 Standard.
+
+| Chart | Open XYZ | Display | Balanced |
+|---|---:|---:|---:|
+| 256 holdout | 0.0412541 | 0.0347796 | 0.0380168 |
+| 512 validation | 0.0585783 | 0.0491691 | 0.0538737 |
+
+Against the PG 0.1.2 validation baseline below, display error fell 7.1%,
+Open XYZ rose 11.7% and balanced error rose 2.3%. Five Grade settings
+and six Output settings reached their limits. No Grade control was blocked.
+
+The open inverse check stores AP1 between passes and takes the maximum
+absolute channel error divided by one plus the absolute input channel.
+Of 2,359,296 validation round trips, 36 float32 results exceeded 0.01
+(maximum 0.348) and one float64 result exceeded 2 × 10⁻⁸ (maximum
+4.70 × 10⁻⁸). All involved signed inputs. No reserve-photo result exceeded
+either threshold across 2,654,208 round trips per precision.
+
+#### Historical refit and rounding procedure
+
+The search results below describe the earlier 55 M experiment with
+Toning Shadows initially selected at −7.5 EV. The standard adopts
+−9.5 EV after the photographic review. Re-running the exploratory
+`:pg013-study` target uses the current coefficient of 50 and may select
+different landmarks. The fixed export above is the product reference.
+
+The [study](pg012_chart.bzl) compares the original PG 0.1.2, PG 0.1.3
+with the old landmarks, independent continuous peaks, continuous
+1,000-nit peaks and the rounded model. Refitting the controls at the
+old landmarks isolates the effect of changing Warp. The new placements
+use four joint starts of up to 300 steps on the same nine grades.
+The free study fits all 15 positions. The rounded study pins the Tone,
+Toning and Regional Saturation peaks to 1,000 nits and fits the other
+12. Both searches widen artificial limits and repeat all starts if
+any start reaches one.
+
+The [rounding search](src/pg012_chart_grid.py) screens half- and
+quarter-stop grids on training data. It also tests the previous Black
+support with the previous and refitted Tone positions. Each finalist
+gets four fresh starts per grade, 12 pilot steps, up to 500 main steps
+and two constrained Linear starts. The [selection rules](src/pg012_chart_select.py)
+allow at most 2% mean and 10% worst individual holdout regression
+relative to the continuous 1,000-nit fit. They also check regional
+widths, Black and Toe response, overlap, spill and slider travel.
+If no layout passes, refine the closest two on an eighth-stop grid.
+If those fail, [vary Black support](src/pg013_support.py) independently
+at 18% grey. Among passing candidates, minimize Grade endpoint hits
+and blocked controls. Within one percentage point of the best mean at
+that count, prefer fewer Output endpoints, coarser ticks and exact grey.
+Then raise Toning Shadows to each higher half stop, repeat isolated
+failures and recheck the last pass before the first confirmed failure
+from fresh starts. If this fails, [check every intervening half stop](src/pg013_recheck.py)
+with four fresh starts and take the highest passing one. The 512 chart
+and 18 reserve EXRs are diagnostic only.
+
+Use the nine private [grade returns](#grade-a-chart-in-another-application)
+at both resolutions to reproduce the study.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:pg013-study" --out buck-out/pg-0.1.3/landmarks
+buck2 test --remote-only "$fit:pg012_chart_tests" "$fit:pg012_chart_grid_tests" \
+  "$fit:pg012_chart_report_tests" "$fit:pg013_reference_tests" "$fit:pg013_frozen_tests"
+```
+
+The [report](src/pg013_report.py) writes `summary.md` for comparison,
+`report.json` for the search and replays, and `selected.json` for
+the rounded settings. A failed selection writes JSON `null`.
+
+#### Historical 55 M landmarks
+
+| Landmark | PG 0.1.2 | Free peaks | 1,000-nit peaks | PG 0.1.3 rounded |
+|---|---:|---:|---:|---:|
+| Tone low anchor (EV) | −13.25 | −12.996 | −13.043 | −12.5 |
+| Tone Midtones (EV) | 18% grey | −3.430 | −3.578 | 18% grey |
+| Tone Highlights (nits) | 1,000 | 1,278 | 1,000 | 1,000 |
+| Toning Shadows (EV) | −8.5 | −9.369 | −9.843 | −7.5 |
+| Toning Low Midtones (EV) | −5 | −5.405 | −5.361 | −5.25 |
+| Toning Midtones (EV) | −1.75 | −1.970 | −2.068 | −2 |
+| Toning Highlights (nits) | 1,000 | 617 | 1,000 | 1,000 |
+| Black falloff (J) | 36 → 45 | 42.26 → 55.39 | 40.97 → 49.98 | 35 → 45 |
+| Saturation Contrast pivot | 0.59 | 0.5718 | 0.5410 | 0.54 |
+| Regional Saturation | 0.1, 0.175, 0.375, 0.525 | 0.0839, 0.1545, 0.3606, 0.4832 | 0.0793, 0.1517, 0.3713, 0.4936 | 0.075, 0.15, 0.375, 0.5 |
+| Regional peak (nits) | 1,000 | 18,211 | 1,000 | 1,000 |
+
+Tone and Toning White stay at 203 nits. Two starts hit the original
+10,000-nit regional peak ceiling. Repeating all four starts with a
+20,000-nit ceiling produced an interior winner. The top three placements
+put this peak between 11,490 and 18,211 nits, so the exact position is
+uncertain. Both continuous winners used all 300 joint steps and had no
+active landmark limits. Both exceeded 96% peak Black and Toe overlap
+on the reserve.
+
+#### Rounding at 1,000 nits
+
+The initial grids screened 908 and 1,031 placements, then confirmed
+nine candidates. All exceeded 90% peak overlap. The two local grids
+screened another 1,901 and 1,909 placements. All six finalists used
+−3.5 EV Tone Midtones and produced about 97% peak overlap. With Tone
+Midtones at 18% grey, the previous 36–45 J Black falloff came close
+at 90.57% in the mixed look. Crossing starts of 30 and 35 J with
+endpoints of 45 and 50 J on three grey layouts produced four passing
+choices in twelve trials. All 27 confirmations used the same limits.
+
+The selection rule chose 35–45 J with three Grade and seven Output
+endpoints. The other three passing layouts had four Grade endpoints
+each. One of them kept the earlier −13.25 EV Toe anchor with 35–50 J
+and cut Output endpoints to four. The 30–50 J alternatives had more
+margin against overlap, with maxima near 85%.
+
+The Toning Shadows sweep began at −9.75 EV. The first failure came
+at −6.5 EV with +2.32% mean regression against the warm origin. The
+four-start check at −7 EV reached +2.46% against continuous fixed
+peaks. Of the five lower half stops, −7.5 and −9.5 EV passed. The
+highest pass, **−7.5 EV**, gave +1.96% mean and +9.60% worst. This
+sequence was nonmonotone. The choice depends on the fit budget.
+The final Grade endpoints were Exposure twice and YB Balance once.
+Output reached Knee twice, Density once and Strength once. No Grade
+control was blocked.
+
+Final Black Level and Toe Lift overlap averaged 72.40% on holdout
+with a peak of 89.84%. The minimum independent energy was 7.76%.
+The independent chart and reserve photographs passed the same checks
+with peaks of 84.83% and 87.51%. No Midtones spill was measured.
+
+#### Historical 55 M results
+
+These photographic errors use the 100-scene profile. Each grade
+averages normalized modCAM16-UCS, Oklch and Oklch+ losses. Balanced
+weights the two Open XYZ grades and seven OpenDRT v1.1.0 display
+grades as two equal groups. Lower is better. The rounding gates
+instead average the nine individual percentage changes, so their
+2% limit does not bound the change in balanced loss.
+
+| Model | 256 Open XYZ | 256 Display | 256 Balanced | 512 Open XYZ | 512 Display | 512 Balanced |
+|---|---:|---:|---:|---:|---:|---:|
+| PG 0.1.2 | 0.0394596 | 0.0369311 | 0.0381953 | 0.0524609 | 0.0529124 | 0.0526866 |
+| PG 0.1.3 at old landmarks | 0.0421455 | 0.0345595 | 0.0383525 | 0.0550839 | 0.0477904 | 0.0514372 |
+| Independent peaks | 0.0376176 | 0.0342024 | 0.0359100 | 0.0505316 | 0.0481509 | 0.0493413 |
+| 1,000-nit peaks | 0.0393672 | 0.0341541 | 0.0367607 | 0.0575956 | 0.0491973 | 0.0533965 |
+| Rounded before raising Toning Shadows | 0.0411730 | 0.0350111 | 0.0380921 | 0.0595124 | 0.0502600 | 0.0548862 |
+| PG 0.1.3 rounded | 0.0429437 | 0.0350451 | 0.0389944 | 0.0664905 | 0.0500811 | 0.0582858 |
+
+Compared with PG 0.1.2, the rounded model reduced display error
+5.11% on holdout and 5.35% on the 512 chart. Open XYZ increased
+8.83% and 26.74% respectively. Balanced error rose 2.09% and 10.63%.
+On the 512 chart, both open grades regressed. The 5219 error rose
+26.34% and the smaller 8547 error rose 38.02%. The display gain came
+from the 2383-only look (−15.36%). The six other display looks regressed.
+
+The before-and-after fits differ in one landmark and the refitted
+grade settings. Raising Toning Shadows from −9.75 to −7.5 EV increased
+512 Open XYZ error by 11.73%. Open 5219 rose 12.63% while Open 8547 fell
+7.40%. Display error fell 0.36%. This moved the balanced 512 change
+from +4.17% to +10.63% relative to PG 0.1.2. The operational preference
+for the highest passing Shadows placement therefore has a measurable
+cost. The independent results do not affect the frozen selection.
+
+The open inverse stores AP1 between passes. On the 512 chart, 48
+of 2,359,296 float32 round trips exceeded a normalized error of 0.01,
+up from 26 with PG 0.1.2. Of these, 47 involved signed inputs. The
+worst per-grade photographic 99.9th percentile was 0.0000327 and the
+maximum was 0.167. One float64 round trip exceeded 2 × 10⁻⁸, reaching
+1.50 × 10⁻⁷. No reserve sample exceeded either threshold.
+
+#### PG-Toning-001 · Photographic review of Toning Shadows
+
+The [matched edits](src/pg013_toning.py) compare −7.5, −8.5 and
+−9.5 EV relative to 203 nits. Only the Toning Shadows knot moves.
+The other 14 positions come from the rounded PG 0.1.3 reference.
+All versions use the same physical controls. Original is the source
+before tinting. The Grade is otherwise neutral and PG Output is off.
+The standard uses the −9.5 EV option from this review.
+
+The Shadows tint fades smoothly to black and interpolates to Low
+Midtones at −5.25 EV. Moving the Shadows knot also moves the lower
+end of the Low Midtones tint. At and above Low Midtones all three
+versions agree. Each direction below is also tested in reverse.
+Warm uses the unit vector (0.6, 0.8) in the native JMh opponent plane.
+Cool uses its negative. Entries give the Shadows and Low Midtones
+offsets along that vector.
+
+| Task | Small | Large |
+|---|---:|---:|
+| Warm Shadows | +1.5, 0 | +4.5, 0 |
+| Warm Low Midtones | 0, +2 | 0, +6 |
+| Warm Shadows and cool Low Midtones | +1.5, −2 | +4.5, −6 |
+
+The [renderer](src/pg_hk_frames.py) screens the 100 pinned B22 EXRs
+at their original exposure, using ACES 2.0 and OpenDRT v1.1.0 SDR.
+For each task, direction and view, draw one **typical** photograph
+by seeded random priority among those with a visible Large edit at
+−8.5 EV versus Original. Reserve a second candidate if less than 1%
+of the preview meets the distance threshold. From the remaining
+photographs, select a **strong** example using the combined separation
+of all three matchups, with a second candidate where available.
+The [selection](src/pg_hk_select.py) uses the same visibility threshold
+and separation score as PG-HK-001. Recheck the edit on the actual
+full-frame, native-size sRGB JPEGs. Keep the first qualifying typical
+candidate and the highest scoring qualifying strong candidate.
+The typical sample describes scenes where the edit is visible.
+The strong sample explores sensitivity and overrepresents differences.
+
+All three pairings appear for each of 24 distinct photographs. The
+[schedule](src/pg_hk_review.py) balances sides and starting views over
+three blocks of 32 trials. Each block has 24 primary comparisons and
+eight reliability checks. The public directory contains only the
+anonymous review. Keep the inventory and analysis private.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+dest=buck-out/pg-0.1.3/toning-review-001
+buck2 test --remote-only "$fit:pg013-toning-tests"
+buck2 build --remote-only "$fit:pg013-toning-review" --out "$dest"
+```
+
+Use the [Docker example](#reproduction-and-blind-review) with the name
+`perceptual-grade-toning-review-001` and source `$PWD/$dest`. Compare
+each tint with Original (0) at Small (4) and Large (5). Choose the
+version you would prefer to grade with. Consider placement of the
+tint, transitions into neighboring tones and unwanted color near black.
+Vote once per pair. Use S for no visible difference, T for a visible
+difference with no preference and N if neither is acceptable. Record
+strength-dependent preferences in Notes before voting.
+
+After all 96 trials, save the export at
+`scores/PG-Toning-001-scores.json`. Run
+`buck2 build --remote-only "$fit:pg013-toning-votes" --out buck-out/pg-0.1.3/toning-votes-001`.
+The [report](src/pg_hk_report.py) checks the study fingerprint and
+separates primary preferences from identical and swapped checks.
+It reports the two samples separately, resamples whole photographs
+and applies Holm correction to the three typical-sample sign tests.
+One reviewer's weak preference cannot establish equivalence.
+
+#### PG-Toning-001 results
+
+The [completed review](scores/PG-Toning-001-scores.json) contains
+96 choices. The reviewer marked Same in 69 of 72 primary comparisons,
+including all 36 typical comparisons. On 23 of 24 photographs all
+three placements looked the same. Shadows alone and Low Midtones
+alone each received Same in all 24 comparisons.
+
+| Toning Shadows | Typical Same | Strong Same | Only preference | Pair |
+|---|---:|---:|---:|---:|
+| −7.5 vs −8.5 EV | 12/12 | 11/12 | −8.5 EV | 070 |
+| −7.5 vs −9.5 EV | 12/12 | 11/12 | −9.5 EV | 012 |
+| −8.5 vs −9.5 EV | 12/12 | 11/12 | −9.5 EV | 058 |
+
+All three preferences came from one photograph of two glass tumblers,
+`SRIC_arri.01007.exr`, under OpenDRT v1.1.0, with warm Shadows and
+cool Low Midtones. Every primary preference was for A. The swapped
+repeat of 012 (049) chose B, confirming the preference for −9.5 EV
+over −7.5 EV on this photograph. The other 11 swapped checks repeated
+Same. All 12 identical checks received Same.
+
+At both strengths the tint changes from warm to cool three sevenths
+of the way from Shadows to Low Midtones in absolute J. The zero
+crossing moves from 12.70 to 11.31 to 10.31 J as Shadows moves from
+−7.5 to −8.5 to −9.5 EV. The lower placement confines the warmth
+to deeper shadows. The scores give one preference across both
+strengths and contain no comments explaining the choice.
+
+The ordering on this one photograph favors −9.5 EV. There were no
+decisive votes on typical photographs, so this review cannot establish
+a general ranking. The earlier 256-chart rechecks gave +1.77% mean
+per-grade regression at −9.5 EV and +1.96% at −7.5 EV against the
+continuous 1,000-nit fit. Both passed with three Grade endpoint hits.
+Output reached seven endpoints at −9.5 EV and four at −7.5 EV.
+The −8.5 EV fit missed the 2% mean limit at +2.36%.
+
+### PG 0.1.2 modCAM16 study
+
+This [LUT-fit variant](src/pg012_chart.py) combines PG 0.1’s signed
+modCAM16 chart with PG 0.1.2’s two shadow controls. PG 0.1.2 JMh was
+the baseline for this study. The product model uses the signed JMh chart.
+
+* The modCAM16 chart uses signed `(J_A, a, b)`, `C = hypot(a, b)` and
+  `H = sqrt(J_A² + 66 C)`. Warp Density and regional saturation change
+  the ray at constant H. Tone remaps H along the original signed ray.
+  Toning uses the original cone-response tint interpolation. Global
+  Saturation Contrast uses the raw ratio `C / abs(J_A)`. Relative
+  Chroma Output uses the PG 0.1 gamut tables. The experimental JMh
+  compensation with coefficient 55 is excluded.
+* Both charts expose 60 Grade and three Output sliders. Toe Lift moves
+  the low input and its automatic tangent while preserving the Midtones
+  tangent. Black Level moves its falloff between two fitted positions.
+  The modCAM16 search starts from PG 0.1’s Tone, Toning and saturation
+  landmarks. Matching neutral nits converts the initial Black support
+  from 36 and 45 J to about 42.70 and 51.41 J_A.
+* Call `pg012_chart.design("cam", positions)` or
+  `pg012_chart.design("jmh", positions)` with the 15 native positions
+  from a result. `pg012_chart.evaluate_ap1(design, rgb, settings)`
+  accepts named physical settings. Use `inverse=True` for the open
+  inverse or `gamut="ap1"`, `"rec709"` or `"rec2020"` for forward
+  Output. Omitting positions uses the starting landmarks.
+
+#### Reproduce the chart comparison
+
+Use the nine private [grade returns](#grade-a-chart-in-another-application)
+at both resolutions, the 100-scene profile and the 18 pinned B21 reserve
+EXRs. The Buck targets for the study are available with the grade returns.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 test --remote-only "$fit:pg012_chart_tests" "$fit:pg012_chart_grid_tests" \
+  "$fit:pg012_chart_report_tests" "$fit:pg012_chart_frozen_tests"
+buck2 build --remote-only "$fit:pg012-chart-continuous" --show-output
+buck2 build --remote-only "$fit:pg012-chart-study" --out buck-out/pg-0.1.2/modcam16
+```
+
+`summary.md` compares only continuously fitted architectures. A separate
+section covers modCAM16 rounding. `report.json` includes the continuous
+placement trials, physical settings, paired scores and signed round trips.
+`selected.json` contains the rounded modCAM16 positions and nine settings
+if eligible, otherwise JSON `null`.
+
+1. [Fit](src/pg012_chart_fit.py) two Open XYZ and seven AP1 / OpenDRT
+   v1.1.0 display grades. For each chart, two initial starts per grade
+   get up to 250 main steps. [Place](src/pg012_chart_place.py) 15
+   independent landmarks, then separately fit 12 with the Tone, Toning
+   and regional peaks fixed at 1,000 nits. Each placement gets four
+   starts of up to 300 joint steps. Hitting an artificial limit widens
+   the search for all four starts. The physical source limits and
+   ordering constraints stay fixed.
+2. Confirm each layout from four fresh starts per grade with 12 pilot
+   and up to 500 main steps. Always run the same two constrained Linear
+   starts. Score each color space against its own ungraded training MSE.
+   Average the modCAM16-UCS, Oklch and Oklch+ scores. Give Open XYZ and
+   display equal weight in the balanced score.
+3. [Round](src/pg012_chart_grid.py) only the fixed-peak modCAM16 result
+   on the [JMh grids](#how-the-landmarks-are-chosen). Use 5, 1 and 0.5 J_A
+   for the new Black start. Require interior landmarks and enough travel
+   for a 0.2-stop shadow lift at reset and in the mixed look. Confirm up
+   to six candidates per round. If none pass, refine around the two
+   closest misses once.
+4. [Select](src/pg012_chart_select.py) on the photographic 256 holdout.
+   Mean per-grade regression from fixed-peak modCAM16 must be at most 2%
+   and the worst at most 10%. Require C² regional ramps with widths
+   strictly above 5%, 5%, 10% and 10%. Check [Black and Toe](src/pg012_chart_probe.py)
+   at reset, in a mixed look and in each grade. Require 0.1 and 0.2 stops
+   of Toe response in both directions, correct floor and direction,
+   and at most 0.025 EV Midtones spill. On training and holdout, limit
+   mean and maximum overlap to 80% and 90%, with mean and minimum
+   independent energy of at least 15% and 5%. Prefer fewer Grade endpoints
+   and blocked controls. Within one percentage point of the best mean at
+   that count, prefer fewer Output endpoints, coarser ticks and exact grey.
+5. A passing candidate triggers a [Toning Shadows sweep](src/pg012_chart_sweep.py)
+   upward in half stops with matched warm transfers. Repeat failures
+   followed by a pass from both neighbors. Check for [newly isolated
+   failures](src/pg012_chart_repeats.py) and repeat any remaining untested
+   failures below a passing position. Step back from the first confirmed
+   failure. Recheck a move from four fresh starts against continuous
+   fixed-peak modCAM16 and retain the origin if it fails.
+6. [Replay](src/pg012_chart_replay.py) the frozen settings on the 512
+   chart and 128 × 128 stratified original pixels per reserve EXR.
+   The reserve has no paired targets. It measures shadow response and
+   signed open Grade round trips with AP1 stored between passes.
+   Neither independent data source can influence the search or selection.
+
+#### Continuous comparison results
+
+These are normalized photographic losses. Lower is better. Each Δ is
+`100 × (modCAM16 / JMh − 1)` within the same peak policy and evaluation
+set. All four selected placement runs reached the 300-step budget, so
+the table compares the solutions found within that budget.
+
+| Peaks | Evaluation | Group | JMh | modCAM16 | Δ |
+|---|---|---|---:|---:|---:|
+| Free | 256 holdout | Open XYZ | 0.0381354 | 0.0474200 | +24.35% |
+| Free | 256 holdout | Display | 0.0369175 | 0.0368181 | −0.27% |
+| Free | 256 holdout | Balanced | 0.0375264 | 0.0421190 | +12.24% |
+| Free | 512 | Open XYZ | 0.0489771 | 0.0805560 | +64.48% |
+| Free | 512 | Display | 0.0532474 | 0.0518989 | −2.53% |
+| Free | 512 | Balanced | 0.0511123 | 0.0662274 | +29.57% |
+| 1,000 nits | 256 holdout | Open XYZ | 0.0391699 | 0.0488019 | +24.59% |
+| 1,000 nits | 256 holdout | Display | 0.0369251 | 0.0369471 | +0.06% |
+| 1,000 nits | 256 holdout | Balanced | 0.0380475 | 0.0428745 | +12.69% |
+| 1,000 nits | 512 | Open XYZ | 0.0497472 | 0.0796123 | +60.03% |
+| 1,000 nits | 512 | Display | 0.0545284 | 0.0517493 | −5.10% |
+| 1,000 nits | 512 | Balanced | 0.0521378 | 0.0656808 | +25.98% |
+
+JMh led in all three metrics on the balanced photographic holdout.
+On the 512 chart, modCAM16 reduced error on the 2383-only display
+grade by 33.61% with free peaks and 36.09% with pinned peaks. That
+single improvement outweighed losses on the other six display grades.
+JMh led on both Open XYZ grades. Weighting matters here. With uniform
+sample weight, modCAM16 reduced balanced holdout error by 4.67% with
+free peaks and 3.05% with pinned peaks.
+
+The continuous modCAM16 low Tone anchor went to −17.309 and −17.308 EV.
+Those placements leave essentially no positive Toe Lift travel at
+reset. The physical input minimum is 0.00125 nits. Fixed-peak modCAM16
+also placed its regional low landmark at zero. Both layouts failed the
+mixed look's +0.5 EV Toe request. With JMh the mixed look was feasible,
+but its peak Black and Toe overlap exceeded 90% on both independent
+datasets.
+
+All four continuous layouts stayed within 2 × 10⁻⁸ in float64 open
+round trips. With stored float32 AP1 on the 512 chart, error exceeded
+0.01 in 38 and 24 of 2,359,296 JMh round trips, versus 5 and 2 with
+modCAM16 (free and fixed peaks respectively). The worst per-grade
+photographic 99.9th percentiles favored JMh in both comparisons.
+These are maximum channel errors normalized by one plus the absolute
+channel input, measured before Output.
+
+#### Rounded modCAM16 research candidate
+
+The [selected settings](pg012_modcam16_rounded.json) are available as
+`:pg012-modcam16-rounded` without running a fit. The replay test reads
+the nine sets of physical sliders and scores both charts independently.
+
+| Landmark | Rounded position |
+|---|---|
+| Tone | −13 EV, −3.5 EV, 203 and 1,000 nits |
+| Toning | −11 EV, −5 EV, −1.5 EV, 203 and 1,000 nits |
+| Black support | 40 to 70 J_A |
+| Saturation Contrast pivot | 0.4 |
+| Regional Saturation | 0.05, 0.25, 0.4, 0.6 and 1 on the 1,000 nit axis |
+
+Only one of the six finalists passed all gates. Compared with continuous
+fixed-peak modCAM16, mean per-grade holdout error fell 0.82% and the
+worst increase was 1.55%. There were three Grade and five Output
+endpoint hits, with no blocked controls. The largest holdout overlap
+was 88.70%, with a 79.35% mean. Midtones spill reached 0.02251 EV.
+
+The half-stop sweep covered −11 through −5.5 EV. Repeating −10, −8.5
+and then −9 EV from their adjacent solutions removed three apparent
+failures. The first remaining failure was −7.5 EV. The −8 EV recheck
+from four fresh starts raised Open 5219 error by 14.61% and mean holdout
+overlap to 80.10%. Both exceed the limits. The selection therefore keeps
+the passing −11 EV origin. The sweep alone cannot establish the highest
+usable landmark under fresh starts.
+
+The independent shadow probes passed, with peak overlap of 85.6% on the
+512 chart and 89.5% on the reserve. One 512 display grade (−1 EV 8547
+followed by +1 EV 2383) regressed 24.02% relative to continuous
+fixed-peak modCAM16. Validation never changes the selection.
+
+### Matched Tone blind review
+
+**PG-Tone-001** compares the standard PG 0.1.2 JMh and the rounded
+PG 0.1.2 modCAM16 research model. The [Tone experiment](src/pg012_tone.py)
+starts both from the same scene-linear AP1 photograph. Only Tone operates.
+Black Level, Warp, the other Grade stages and PG Output are inactive.
+Both edits in a pair use the same display transform.
+
+Tone changes brightness along a fixed ray in each model. JMh maps
+`abs(J)` and modCAM16 maps `J_HK = sqrt(J_A² + 66 C)`. To match the
+entire grey curve, let one model supply its native spline. Convert the
+other model’s input brightness to neutral nits and then to the spline’s
+coordinates. After applying the spline, undo the coordinate conversion
+and use the second model’s own ray scaling. Each model supplies half
+the curves. Across 40 curves and 2,054 grey samples per curve from
+black to 100,000 nits, the largest decoded AP1 difference divided by
+one plus the absolute native channel value was 7.24 × 10⁻¹⁵ or less.
+The comparison includes the effect of each model’s color coordinates
+and ray scaling. It cannot attribute a preference solely to H–K.
+
+| Edit in either direction from reset | Small | Large |
+|---|---:|---:|
+| Toe Lift | 1 EV | 2.5 EV |
+| Input Midtones | 0.5 EV | 1.25 EV |
+| Input Highlights | 0.75 EV | 1.75 EV |
+| Midtone Contrast | 0.5 stop | 1.25 stops |
+| White Contrast | 0.5 stop | 1.25 stops |
+
+The [renderer](src/pg012_tone_scenes.py) screens 720 combinations on
+18 reserve EXRs. Of these, 528 passed the preview threshold. It renders
+88 candidates at native resolution, of which 79 qualify. For the large
+edit, A versus B, A versus Original and B versus Original must each
+reach an Oklab distance of 0.025 in at least 0.5% of 4×4 blocks or half
+of a 64×64 window in the delivered sRGB JPEGs. Small edits can be subtle.
+The review measures preference where differences are visible. It cannot
+estimate their frequency in ordinary footage.
+
+The [review](src/pg012_tone_review.py) selects 40 pairs across all 18
+photographs. Each edit direction gets both curve sources and both SDR
+views, ACES 2.0 and OpenDRT v1.1.0 Standard at 100 nits. Each model
+appears first once as A and once as B per direction of each edit.
+Only the anonymous directory goes on the server.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+dest=buck-out/pg-0.1.2/tone-review
+buck2 test --remote-only "$fit:pg012-tone-tests"
+buck2 build --remote-only "$fit:pg012-tone-review" --out "$dest"
+buck2 build --remote-only "$fit:pg012-tone-inventory[summary]" --out "$dest-summary.json"
+```
+
+Follow the [Docker example](#reproduction-and-blind-review) with
+container name `perceptual-grade-tone-review-001` and source `$PWD/$dest`.
+Use 0 for Original, 4/5 for Small/Large and 1/2/3 for A/B/Both. Give
+one vote for the rendering you prefer across both strengths. Choose S
+if they look the same, T if different and equally good, N if neither
+is acceptable. Enter notes before choosing. Export the completed JSON
+to `scores/PG-Tone-001-scores.json` to enable `:pg012-tone-votes[analysis]`
+and `:pg012-tone-votes[judgments]`. The analysis reports raw counts and
+gives each photograph equal total weight within each group. It separates
+control, edit direction, display transform, curve source and first view.
+
+#### PG-Tone-001 results
+
+The [completed review](scores/PG-Tone-001-scores.json) has 40 votes
+and 25 comments. Reproduce the decoded judgments and counts from the
+repository root with
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg012-tone-votes --out buck-out/pg-0.1.2/tone-votes
+```
+
+| Edit | JMh | modCAM16 | Same | Tie | Neither |
+|---|---:|---:|---:|---:|---:|
+| Lift the toe | 1 | 1 | 1 | 1 | 0 |
+| Deepen the toe | 0 | 1 | 2 | 1 | 0 |
+| Lift midtones | 2 | 2 | 0 | 0 | 0 |
+| Darken midtones | 3 | 1 | 0 | 0 | 0 |
+| Lift highlights | 1 | 2 | 0 | 0 | 1 |
+| Lower highlights | 3 | 0 | 1 | 0 | 0 |
+| Increase midtone contrast | 1 | 3 | 0 | 0 | 0 |
+| Reduce midtone contrast | 1 | 3 | 0 | 0 | 0 |
+| Increase contrast at white | 1 | 3 | 0 | 0 | 0 |
+| Reduce contrast at white | 3 | 1 | 0 | 0 | 0 |
+| **Total** | **16** | **17** | **4** | **2** | **1** |
+
+There is no clear overall preference. Giving each photograph a total
+weight of one yields 6.83 JMh and 8.17 modCAM16 across 18 scenes,
+with 3.00 remaining for Same, Tie and Neither. Five scenes favor JMh,
+six favor modCAM16 and seven split their decisive votes equally. Pair
+036 stays Neither despite a slight preference for JMh in the comment.
+The two native curve sources give similar results. JMh and modCAM16
+score 7–8 on the JMh curves and 9–9 on the modCAM16 curves.
+
+* **Midtone Contrast** favors modCAM16 6–2 across eight photographs,
+  3–1 in each direction and 3–1 under each display transform.
+* **Darkening midtones or lowering highlights** favors JMh 6–1 with
+  one Same across eight photographs. The corresponding lifts split
+  3–4 with one Neither.
+* **White Contrast** splits 4–4. Three of the four JMh wins come from
+  one photograph (004, 021, 039). Five of eight **Toe Lift** cases
+  received Same or Tie.
+
+JMh leads 9–5 with ACES 2.0 and modCAM16 leads 12–7 with OpenDRT.
+Only 004 and 039 repeat the same photograph, edit and neutral curve
+across transforms. Both favor JMh. The aggregate difference cannot
+establish a display-transform effect.
+
+Comments on 016 and 017 describe fluorescent red and faces with JMh.
+In 031 the fluorescent face occurs with modCAM16. Even within one
+photograph, 016 favors modCAM16 for reducing midtone contrast and
+034 favors JMh for reducing contrast at white. These results support
+evaluating Tone separately from Warp Density. They give little reason
+to replace the standard Tone response across all edits.
+
+#### PG-Tone-002 · H–K compensation within JMh
+
+This follow-up isolates the Tone brightness coordinate in PG 0.1.2.
+Both alternatives enter and leave the same signed ACES JMh chart.
+The native version applies the neutral curve to `abs(J)`. The
+[compensated version](src/pg012_tone.py) evaluates it at
+`H = sqrt(J² + 55 M)`, where M is native ACES colorfulness. Given
+the target height Y, scale J and both color components by the same
+positive factor s. The existing analytical ray formula solves
+`J² s² + 55 M s = Y²`, preserving hue and the sign of J. At zero J
+with nonzero M the equation is linear. Black stays black. The inverse
+uses the same formula with the inverse neutral curve. The coefficient
+55 comes from the Warp Density experiment and stays fixed throughout.
+
+The [renderer](src/pg012_tone_scenes.py) replays all 40 trials on
+the same 18 photographs, including the same two strengths and display
+transform. Twenty trials use each of the original neutral curve sources.
+In both cases the colored pixels use JMh. Warp, Black Level, other Grade
+adjustments and PG Output remain inactive. The maximum normalized AP1
+disagreement on the 2,054-sample neutral ramp across all 40 curves was
+2.27 × 10⁻¹⁵ or less.
+
+The first study's key fixes the trials independently of the scores.
+The [packager](src/pg012_tone_review.py) checks the settings and
+requires identical JPEG hashes for Original and both native JMh edits.
+Round 002 has a new order, side assignments, first views and browser
+storage. The Large A/B difference meets the same visibility threshold
+in 37 of 40 cases. Retain all 40 to keep the trials paired. The initial
+selection favored visible differences between JMh and modCAM16, so the
+results describe that selection. Familiar photographs can affect votes.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+dest=buck-out/pg-0.1.2/tone-review-002
+buck2 test --remote-only "$fit:pg012-tone-hk-tests"
+buck2 build --remote-only "$fit:pg012-tone-hk-review" --out "$dest"
+buck2 build --remote-only "$fit:pg012-tone-hk-inventory[summary]" --out "$dest-summary.json"
+```
+
+Serve only `$dest` with the same Docker setup using container name
+`perceptual-grade-tone-review-002`. Score as in round 001 and save
+`scores/PG-Tone-002-scores.json` to enable `:pg012-tone-hk-votes`.
+Join the decoded judgments across studies on `id`. The anonymous
+pair numbers are local to each round.
+
+#### PG-Tone-002 results
+
+The [completed review](scores/PG-Tone-002-scores.json) contains 40 votes
+and one comment. Rebuild the decoded scores from the repository root with
+
+```sh
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg012-tone-hk-votes --out buck-out/pg-0.1.2/tone-votes-002
+```
+
+| Edit | Native JMh | JMh with H–K | Same | Tie |
+|---|---:|---:|---:|---:|
+| Lift the toe | 0 | 1 | 3 | 0 |
+| Deepen the toe | 1 | 0 | 3 | 0 |
+| Lift midtones | 3 | 1 | 0 | 0 |
+| Darken midtones | 2 | 2 | 0 | 0 |
+| Lift highlights | 2 | 2 | 0 | 0 |
+| Lower highlights | 1 | 0 | 1 | 2 |
+| Increase midtone contrast | 1 | 3 | 0 | 0 |
+| Reduce midtone contrast | 2 | 2 | 0 | 0 |
+| Increase contrast at white | 0 | 3 | 0 | 1 |
+| Reduce contrast at white | 3 | 1 | 0 | 0 |
+| **Total** | **15** | **15** | **7** | **3** |
+
+No pair received Neither. The decisive votes split evenly for ACES 2.0
+(8–8) and OpenDRT (7–7). Native and compensated JMh scored 6–7 on the
+native neutral curves and 9–8 on the modCAM16 neutral curves. Giving
+each photograph one total vote yields 7.33 native, 6.33 compensated
+and 4.33 Same or Tie. Eight photographs favor native JMh, five favor
+compensation and five have equal win counts. The reviewer chose B on
+20 of 30 decisive trials, split 9 native to 11 compensated. The first
+image shown received 16 votes and the second received 14.
+
+Contrast increases give the clearest directional result. Across eight
+distinct photographs, compensation wins 6–1 with one Tie, including
+three wins under each display transform. For contrast reductions,
+native JMh wins 5–3 across six photographs. Six of eight Toe trials
+looked the same. Among the 37 cases that passed the visibility screen,
+native JMh and compensated JMh score 14–15 with six Same and two Tie.
+
+| Round 001 choice | Round 002 native JMh | Round 002 JMh with H–K | Round 002 Same or Tie |
+|---|---:|---:|---:|
+| Native JMh | 9 | 4 | 3 |
+| modCAM16 | 6 | 9 | 2 |
+| Same, Tie or Neither | 0 | 2 | 5 |
+
+Among 28 trials with a decisive vote in both rounds, nine favor native
+JMh both times, nine favor both alternatives over native JMh and ten
+switch. The alternatives never competed directly. This limits how much
+of the first round's preference can be attributed to H–K alone.
+
+Compensated JMh wins all three trials with a fluorescence complaint in
+round 001. The earlier complaint concerned native JMh on red (016 → 034)
+and faces (017 → 026), and modCAM16 on a face (031 → 012). The comment
+on 034, “Definitely B”, favors compensation for reducing midtone contrast.
+On the same photograph under ACES, reducing contrast at white (034 → 016)
+favors native JMh in both rounds. The scores establish the preference
+without identifying which artifact changed. This small subset and the
+contrast increases merit follow-up. The overall results support keeping
+native JMh as the default Tone response.
+
+### PG-HK-001 · Hue weighting in Warp and Tone
+
+This [LUT-fit trial](src/pg_hk.py) keeps the signed PG 0.1.2 JMh chart,
+60 Grade sliders, 3 Output sliders and rounded landmarks. It gives Warp
+and Tone a common measure of brightness
+
+```text
+H² = J² + 55 e(h) M
+```
+
+* **Flat** sets `e = 1`. This combines the rounded Warp Density
+  coefficient with the compensated Tone law from PG-Tone-002.
+* **ACES-inspired** uses the reciprocal of the hue series in
+  [ACES chroma compression](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl#L412-L472).
+  ACES divides colorfulness by a hue-dependent normalization during
+  rendering. Using that shape for H–K is an experimental choice here.
+  ACES leaves eccentricity out of the JMh input transform.
+* **modCAM16-inspired** uses the four harmonics in
+  [Hellwig's eccentricity factor](src/metric.py).
+
+Each weight has mean one over uniform hue. The ACES-inspired curve uses
+4,096 uniform angles for normalization. Equal means leave room for a
+different average effect in photographs with uneven hue distributions.
+The factor enters only H. The native saturation coordinate, hue mapping,
+regional controls and Relative Chroma Output keep their definitions.
+
+Warp first applies the usual hue and density moves. It then scales
+the resulting ray to retain **input** H. For a pure hue move this can
+change J when the destination hue has a different weight. Tone uses
+the existing spline on H and keeps its input ray. For either stage,
+the destination ray `(J′, M′, h′)` and target `T` give the scale
+
+```text
+d = 55 e(h′) M′
+s = 2 T² / (hypot(d, 2 J′ T) + d)
+```
+
+Use unit scale at the origin. Positive scaling preserves the sign of J
+and works at zero J with nonzero M. The reverse Warp undoes the native
+move and recomputes the term on the recovered ray. Reverse Tone uses
+the inverse spline. Neither stage requires a search. The API
+`pg_hk.evaluate_ap1` accepts `law="flat"`, `"aces_norm"` or `"hellwig"`
+and the usual PG 0.1.2 settings. The standard evaluator is unchanged.
+
+#### Photographs and edits
+
+The [design](src/pg_hk_edits.py) assigns one edit and one display
+transform per photograph. Eight photographs exercise each group.
+All start at reset and use the same slider values for all three laws.
+Each group covers both directions of the controls in aggregate.
+
+| Group | Edits | Small | Large |
+|---|---|---:|---:|
+| Tone | Input Midtones | ±0.5 EV | ±1.25 EV |
+| Tone | Input Highlights | ±0.75 EV | ±1.75 EV |
+| Tone | Midtone Contrast and White Contrast | ±0.5 stop | ±1.25 stops |
+| Warp Density | Six hue anchors | ±25% | –60% or +75% |
+| Warp Density | Two opposite midpoints | ±0.25 stop | ±0.75 stop |
+| Warp Hue | Six hue anchors | ±8° | ±20° |
+| Warp Hue | Two opposite midpoints | ±25% | ±65% |
+
+The [renderer](src/pg_hk_frames.py) screens 24 edits on each of the
+100 pinned B22 photographs. This excludes the 18 reserve frames used
+for the two Tone reviews. Each selected photograph gets a complete
+native-resolution render. The study bypasses PG Output. Each half uses
+equal numbers of ACES 2.0 and OpenDRT v1.1.0 Standard SDR 100-nit views,
+converted to sRGB JPEGs with an embedded profile.
+
+The [selection](src/pg_hk_select.py) requires a visible Large edit under
+flat compensation against Original. The threshold is an Oklab distance
+of 0.025 across at least 0.5% of 4×4 blocks or half of a 64×64 window.
+Each slot has a second candidate for native replay. The 12 **typical**
+photographs are selected first with seeded random priorities among
+eligible frames. Differences between the laws never influence this
+selection. For the remaining 12 **strong** photographs, maximize a
+combined score across the three comparisons. For each comparison add
+the threshold pass indicator, changed frame fraction, one tenth of
+the maximum local fraction, RMS distance and 99.5th percentile distance.
+Recheck the actual JPEGs, keep the first qualifying typical candidate
+and use the higher scoring qualifying strong candidate. Every slot
+retains its three comparisons, including subtle differences.
+
+#### Blind review and interpretation
+
+The [schedule](src/pg_hk_review.py) uses three blocks of 32. Each
+photograph contributes one primary comparison per block and all
+three matchups across the review. Each block balances which law is
+A and which appears first. Within each group, sample and matchup
+the four photographs cover all four combinations of those two choices.
+Separate checks use identical edits and swapped presentations. The
+site contains only the anonymous JPEGs, instructions, starting views,
+empty CSV and the study fingerprint. Only serve the review directory.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+dest=buck-out/pg-0.1.2/hk-review-001
+buck2 test --remote-only "$fit:pg-hk-tests"
+buck2 build --remote-only "$fit:pg-hk-review" --out "$dest"
+```
+
+Use the [Docker example](#reproduction-and-blind-review) with container
+name `perceptual-grade-hk-review-001` and source `$PWD/$dest`. Compare
+Original (0), Small (4) and Large (5) with A (1), B (2) or Both (3).
+Choose A or B across both strengths. Use S for visually indistinguishable,
+T for different but equally good and N if both are unacceptable. Enter
+notes before choosing. Arrow keys navigate. The browser saves progress
+locally. Export CSV for backup and export one JSON file after 96 choices.
+
+Save the complete export to `scores/PG-HK-001-scores.json` to enable
+`:pg-hk-votes`. Keep the following private until the review is complete.
+
+```sh
+buck2 build --remote-only "$fit:pg-hk-votes" --out buck-out/pg-0.1.2/hk-votes-001
+buck2 build --remote-only "$fit:pg-hk-diagnostics" --out buck-out/pg-0.1.2/hk-examples-001
+buck2 build --remote-only "$fit:pg-hk-inventory[measurements]" --out buck-out/pg-0.1.2/hk-measurements-001.json
+```
+
+The [report](src/pg_hk_report.py) verifies the fingerprint and requires
+one vote for every case. It counts only the 72 primary comparisons for
+preference. A, B and Tie indicate a visible difference. Same indicates
+none. Neither leaves visibility unknown. The detected fraction uses
+all trials in its denominator. The 12 identical checks measure false
+alarms and the 12 swapped repeats measure agreement after decoding.
+Review those results alongside first-view and side preferences.
+
+The primary analyses use 12 typical photographs per matchup. Estimate
+the net preference as the difference in win counts divided by all
+photographs in that matchup. Use 10,000 whole-photograph bootstrap
+resamples for 95% percentile intervals and exact two-sided sign tests
+on decisive votes, with Holm correction across the three matchups.
+The strong sample and subgroup counts are descriptive. Diagnostics
+include signed changes in J before display on a fixed 128×128 stratified
+sample, delivered JPEG differences and examples of large changes.
+
+Keep flat as the working candidate unless a hue-dependent law beats it
+on typical photographs after correction at 0.05 and the effect holds
+up on repeated presentations. Treat inconsistent votes or strong
+presentation biases as reasons to investigate. With one observer and
+few photographs, an inconclusive test cannot establish equivalence.
+This comparison isolates eccentricity within compensated JMh. It cannot
+decide whether compensation itself is preferable to preserving native J.
+
+#### PG-HK-001 results
+
+The [completed review](scores/PG-HK-001-scores.json) contains 96 scores
+and one comment. PG 0.1.3 adopts flat compensation in Warp Density only.
+The two hue-dependent weights won four direct comparisons against flat,
+all on just two photographs in the strong sample. Neither beat flat on
+any typical photograph.
+
+| Sample | Matchup | Wins in listed order | Same | Tie | Neither |
+|---|---|---:|---:|---:|---:|
+| Typical | Flat vs ACES-inspired | 1–0 | 11 | 0 | 0 |
+| Typical | Flat vs modCAM16-inspired | 0–0 | 12 | 0 | 0 |
+| Typical | ACES-inspired vs modCAM16-inspired | 0–1 | 11 | 0 | 0 |
+| Strong | Flat vs ACES-inspired | 0–2 | 9 | 1 | 0 |
+| Strong | Flat vs modCAM16-inspired | 1–2 | 8 | 1 | 0 |
+| Strong | ACES-inspired vs modCAM16-inspired | 1–1 | 9 | 1 | 0 |
+
+The reviewer saw differences in 2/36 typical comparisons (5.6%, 95%
+photograph bootstrap interval 0–13.9%) and 10/36 strong comparisons
+(27.8%, 5.6–52.8%). Each typical matchup had at most one decisive vote.
+All three Holm-adjusted p-values were 1, with the empty comparison
+assigned 1 by convention. There is too little preference evidence to
+rank the laws reliably. Eighteen of the 24 photographs received Same
+in all three comparisons. Six comparisons under each display transform
+showed a visible difference.
+
+| Edit | Flat wins | ACES-inspired wins | modCAM16-inspired wins | Same | Tie |
+|---|---:|---:|---:|---:|---:|
+| Tone | 0 | 1 | 2 | 21 | 0 |
+| Warp Density | 0 | 0 | 0 | 24 | 0 |
+| Warp Hue | 2 | 2 | 2 | 15 | 3 |
+
+All 12 identical checks received Same. All 12 swapped repeats reproduced
+the original outcome, including ten Same, one Tie and one decisive
+preference. Only that last case tested whether a preference repeated.
+Across the nine primary decisive votes, A won five and B won four.
+The first view won four and the second won five.
+
+* **Midtone Contrast** accounts for every Tone preference. On the
+  red and blue interior under OpenDRT (`SRIC_vwg_gamut-mapping.01018.exr`),
+  the reviewer ranked modCAM16-inspired above ACES-inspired above flat
+  (024, 035, 066). Pair 055 repeated 024 with swapped sides. At Large
+  the mean changes in signed J were −2.60, −3.30 and −2.13 respectively.
+* **Blue–Magenta midpoint Hue** on the portrait with a violet backdrop
+  (`ACES_OT_VWG_SampleFrames.0058.exr`) drew “Definitely A” in 062.
+  A used ACES-inspired weighting and B used flat. The reviewer also
+  chose modCAM16-inspired over flat in 089 and marked the two weighted
+  versions Same in 005. At Large the ACES-inspired and modCAM16-inspired
+  versions raised mean J by 1.15 and 0.78. Flat preserved J.
+* **Blue Hue** in the neon bar under OpenDRT produced a different
+  ordering. Flat and ACES-inspired looked the same (019) and both beat
+  modCAM16-inspired (050, 083). Green Hue accounted for all three Ties.
+  In the typical sample flat beat ACES-inspired on Yellow–Green midpoint
+  Hue (056) and modCAM16-inspired beat ACES-inspired on Red Hue (074).
+* **Density** received Same throughout, even though nine Large comparisons
+  passed the numerical screen. The screen can flag localized differences
+  that carry little weight in a whole-image judgment.
+
+Flat compensation keeps J unchanged on a pure Hue edit. The other laws
+can lighten or darken a color as its hue changes. The measured J changes
+help describe what differed, but the votes alone cannot identify why
+one rendition was preferred.
+
+### Warp Density matching study
+
+This [LUT-fit experiment](src/jmh_density.py) uses PG 0.1.2 as the
+baseline. PG 0.1 scaled the warped ray to preserve `J_A² + 66 C`. The
+PG 0.1.2 Warp changes M at fixed J. Increasing Red Density can
+therefore add considerable colorfulness with very little darkening.
+The experiment matches the **change produced by the same physical
+slider edit** in PG 0.1. It keeps all PG 0.1.2 landmarks, slider
+ranges, hue mapping and Output behavior.
+
+For a point `(J, u, v)` with `M = hypot(u, v)`, let `N` be the
+radius after native Warp. Scale all three resulting coordinates by
+the positive solution of
+
+```text
+E = J² + a M + b M²
+(J² + b N²) s² + a N s = E
+r = sqrt(E)
+t = a N / (2 r)
+s = r / (sqrt(J² + b N² + t²) + t)
+```
+
+Use scale 1 at zero energy. For nonnegative coefficients and positive
+Warp gains, the scale preserves hue and the sign of J. It also preserves
+the requested gain in M/|J| away from J = 0. The inverse recovers the
+input hue, applies the reciprocal density gain and uses the same root.
+At J = 0 with M > 0, every compensated variant retains M. Hue can still
+change. At black and on the neutral axis Density has no effect.
+
+The [calibration](src/jmh_density_calibrate.py) fits a alone, b alone
+and both together. Only this offline fit uses an optimizer. All 48 edits
+start at reset. Each of six radial controls moves by −25%, −60%, +25%
+and +75%. Each of six midpoint controls moves by ±0.25 and ±0.75 stops.
+The 256 chart uses the 100-scene photographic profile. For each of
+modCAM16-UCS, Oklch and Oklch+, compare the edit deltas in common
+coordinates, weight squared distances by the profile and normalize
+by the PG 0.1 training response energy. Average the three scores.
+The other half of the chart ranks the designs. Prefer one coefficient
+within 1% of the best score. Compare that lead with current PG 0.1.2
+and with the next distinct candidate.
+
+The [short refits](src/jmh_density_fit.py) use all nine private target
+grades and the standard solver. The two starting points get 12 pilot
+and up to 60 main iterations each. The solver may add a constrained
+refit when the free matrix falls outside the slider domain. A separate
+[budget check](src/jmh_density_budget.py) runs the same constrained
+refit for every design on grades where any design required it. Both comparisons use
+photographic holdout and independent 512 validation, with settings
+chosen on training only. The [precision replay](src/jmh_density_precision.py)
+separates isolated Warp errors from full open Grade errors in stored
+AP1. It also repeats float32 with the same sliders and compensation
+disabled. These numerical checks use the standard solver winners.
+
+The [photographic review](src/jmh_density_scenes.py) uses 18 reserve
+EXRs outside the weighting corpus, with the open Grade followed by
+either ACES 2.0 or OpenDRT v1.1.0 Standard at 100 nits. Both Rec.709
+SDR outputs are converted to tagged sRGB JPEGs at native resolution.
+The Large A/B comparison and the Large reference against Original
+must both pass the visibility screen on decoded images. An Oklab
+distance of at least 0.025 must cover 0.5% of the 4×4 blocks or half
+of one 64×64 region. The 36 selected cases emphasize increasing Red
+Density. Scores describe these visible cases.
+
+Build from the repository root. The review and tests use public
+inputs. The report also needs the private 256 and 512 target grades.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 build --remote-only "$fit:jmh-density-review" --out buck-out/pg-0.1.2/density-review
+buck2 test --remote-only "$fit:jmh-density-tests"
+buck2 build --remote-only "$fit:jmh-density-report" --out buck-out/pg-0.1.2/density-study
+```
+
+Serve only `density-review`. Keep `:jmh-density-inventory[key]` private.
+The numerical report contains `summary.md` and `report.json`, including
+the calibration, 768 swatches, fitted settings, limits and round trips.
+
+Use **R** for the edited PG 0.1 reference and **0** for the unedited
+photograph. Compare **1** (A), **2** (B) and **3** (both) at **4** (Small)
+and **5** (Large). Vote **A** or **B** for the closer match, **S** if
+the alternatives look identical, **T** if different but equally close,
+or **N** if neither matches. Export JSON after scoring every pair.
+Place the file in `scores/JMh-Density-001-scores.json` here and build
+`:jmh-density-votes` to get individual judgments and tallies by
+comparison, view and control. Scene-weighted counts give a photograph
+one total vote within each group.
+
+### PG 0.1.1 Toning Shadows experiment
+
+PG 0.1.2 raises Toning Shadows from −16.5 to **−8.5 EV**. At the new
+landmark (0.560714 nits, J = 6.20714), the same unclipped Gizmo drag
+produces 14.09 times the previous tint offset. The confirmation fits
+increased mean photographic holdout loss by 0.529% across nine grades.
+The largest increase was 4.853% on open XYZ 5219. Moving another half
+stop to −8 EV raised that grade’s loss by 13.643% over the same baseline.
+
+The [sweep](src/pg011_shadows_fit.py) moves only Toning Shadows, in half
+stops from −16.5 through −5.5 EV relative to 203 nits. Low Midtones stays at −5 EV.
+All 60 open Grade controls can move, plus three AP1 Output controls for
+the seven OpenDRT v1.1.0 display looks. The other two looks use open XYZ.
+
+The Shadows weight rises from black with a smoothstep, then falls
+linearly to zero at Low Midtones. For Shadows and Low Midtones at S and L in J,
+with tint pairs U and V, the transferred Shadows tint at S′ is
+`V + (U − V) × (L − S′) / (L − S)`. This preserves both opponent
+offsets for |J| at or above the higher Shadows landmark. The fit can
+then adjust the tint freely. Every position starts from the same nine
+[saved grades](pg01_jmh_toe_005.json), with Toe Lift expressed in the
+current sign convention.
+
+The screen adds one neutral start to this transfer and runs 12 pilot
+steps and up to 60 main steps per start. Confirmation adds four fresh
+starts to the transfer and uses 12 and 500 steps. Each budget has its
+own refitted baseline. The optimizer selects settings using the standard
+three-metric training objective. The [decision](src/pg011_shadows_report.py)
+uses only photographic 256 holdout loss. Compute each grade’s percentage
+change first, then average the nine changes. Stop at the first confirmed
+mean above +2% or individual change above +10% and move back half a stop.
+An isolated failure needs a repeat with both adjacent solutions as
+additional starts. The independent 512 replay, inverse, slider limits
+and pre-Toning lightness coverage are diagnostics.
+
+With the private 256 and 512 grades installed, run the study from the
+repository root. The tests use the public frozen settings alone.
+
+```sh
+fit=//libraries/perceptual-grade-lut-fit
+buck2 test --remote-only "$fit:pg011_shadows_tests"
+buck2 build --remote-only --show-output "$fit:pg011-shadows-screen[summary]"
+buck2 build --remote-only "$fit:pg011-shadows" --out buck-out/pg-0.1.1/toning-shadows
+```
+
+The output directory contains `summary.md` and `result.json`. The
+[Buck targets](pg011_shadows.bzl) index half-stops from 0 to 22.
+For example, `:pg011-shadows-screen-15` contains the nine −9 EV fits.
+The confirmation list records the positions used to bracket the crossing.
+If the data changes, update that list using the new screen and extend
+the bracket until the report can establish adjacent passing and failing
+positions or confirm the upper bound.
+
+#### Toning Shadows results
+
+**−8.5 EV** (0.560714 nits, J = 6.20714) is the last passing half-stop
+before three consecutive failures. The screen first failed at −8.5 EV.
+The longer fit brought the largest increase there down from 11.26% to
+4.85%. The table shows the longer fits. Each validation column averages
+the individual percentage changes within its group.
+
+| Shadows EV | Holdout mean | Worst grade | XYZ 512 | Display 512 | Decision |
+|---:|---:|---:|---:|---:|---|
+| −16.5 | 0 | 0 | 0 | 0 | Baseline |
+| −9 | −0.67% | +0.02% | −0.45% | +0.06% | Pass |
+| −8.5 | +0.53% | +4.85% | +2.21% | +0.07% | Pass |
+| −8 | +1.52% | +13.64% | +9.46% | +0.11% | First failure |
+| −7.5 | +1.92% | +10.26% | +12.67% | −3.09% | Fail |
+| −7 | +1.99% | +10.62% | +13.27% | −2.88% | Fail |
+| −6.5 | +1.56% | +8.57% | +10.08% | −2.35% | Later pass |
+
+Open XYZ 5219 sets the limit. Between the −8.5 and −8 EV fits, its
+photographic holdout weight in the smooth fade grew from 3.24% to
+21.04%. Its independent error rose by 4.43% and 18.91% respectively
+against baseline. Different starts won across positions. The later
+pass at −6.5 EV does not establish a continuous range of usable settings.
+
+At baseline, the fade carried zero holdout weight in all nine grades,
+while the falling segment carried 39.99% on average. At −8.5 EV these
+figures become 0.36% and 38.93%. For the same unclipped Gizmo drag,
+the Shadows tint displacement rises from 2.24% to 31.57% of
+Low Midtones, a factor of 14.09. This measures control sensitivity.
+It does not predict the magnitude of the visible edit. Both fits had
+five Grade and two Output limit hits. The −8.5 EV confirmation had
+zero inverse misses, with maximum normalized error 4.90 × 10⁻⁹.
 
 ## PG 0.1 JMh and the three continuous refits
 
@@ -76,7 +1246,7 @@ opponent coordinates even at J = 0. For each adapted cone response, let
 `t = (F_L × |cone|)^0.42 / 27.13`. Use the ACES magnitude `t / (1 + t)`
 up to t = 1, then `(1 + t) / 4`, restoring the sign in both branches.
 The join matches value and first derivative. Both branches have direct
-inverses. PG 0.1.1 retains both extensions.
+inverses. PG 0.1.2 retains both extensions.
 
 Relative Chroma uses a separate JMh boundary for AP1, Rec.2020 and
 Rec.709. Calibration locates RGB zero crossings offline. Each 33 × 96
@@ -1869,15 +3039,15 @@ The shoulder starts at Knee times the incoming gamut capacity. Strength
 sets how much of the shoulder to apply. Density ranges from −0.6 to +1 and
 defaults to zero. Positive values reduce the magnitude of signed lightness,
 negative values increase it. The compressed fraction of capacity follows the
-new lightness. The [offline calibration](src/pg011_capacity.py) builds
+new lightness. The [offline calibration](src/pg012_capacity.py) builds
 one conservative 33 × 96 table per gamut in the JMh chart. At run time,
 both lookups index the same table directly. The evaluator, Blender
 and DCTL use the identical float32 table bytes.
 
 ```sh
 fit=//libraries/perceptual-grade-lut-fit
-buck2 build --remote-only --show-output "$fit:pg011_capacity[report]" "$fit:pg011_capacity[table]"
-buck2 test --remote-only "$fit:pg011_output_tests" "$fit:pg011_reference_tests"
+buck2 build --remote-only --show-output "$fit:pg012_capacity[report]" "$fit:pg012_capacity[table]"
+buck2 test --remote-only "$fit:pg012_output_tests" "$fit:pg012_reference_tests"
 ```
 
 ### Historical PG 0.1 calibration
@@ -1917,14 +3087,15 @@ include AP1 Output and the OpenDRT v1.1.0 Standard view. Their historical
 the public scene-linear evaluator.
 
 ```sh
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg011-smoke --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg013-smoke --show-output
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit --show-output
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:score --show-output
 ```
 
 The smoke target fits and replays one open and one display grade.
-`:fit` and `:score` select `:pg011-fit` and `:pg011-score`. For one grade,
-build a target such as `:pg011-score-ev0-2383fix[result]`. Each format 7
+`:fit` and `:score` select `:pg013-fit` and `:pg013-score`. For one grade,
+build a target such as `:pg013-score-ev0-2383fix[result]`. Keep
+`:pg012-fit` and `:pg012-score` for the previous model. Each format 7
 record names the model, solver, view, chart, corpus, profile, calibration
 and table digest. For each grade, divide each squared color error by
 that metric's ungraded photographic training MSE, then average the three
@@ -3497,21 +4668,21 @@ Pivot Shape and the ergonomics of a linked adjustment open.
 
 ## Evaluate the reference grade
 
-The [PG 0.1.1 evaluator](src/pg011_reference.py) defines numerical behavior
+The [PG 0.1.3 evaluator](src/pg013_reference.py) defines numerical behavior
 for the Blender extension and standard DCTL.
 It calls the same float64 grading functions as the fitter. It requires
 no chart, photographs or optimizer run.
-The [physical specification](src/pg011_spec.py) owns the control names, defaults,
+The [physical specification](src/pg013_spec.py) owns the control names, defaults,
 ranges and fixed landmarks. Use `parameters` and `slider_values` to translate
 between physical settings and the fitter's internal vector.
 
-Depend on `//libraries/perceptual-grade-lut-fit:pg011_reference` and set
+Depend on `//libraries/perceptual-grade-lut-fit:pg013_reference` and set
 `JAX_ENABLE_X64=1` before importing JAX. Inputs and outputs are finite
 arrays of shape `(..., 3)`. The open grade preserves signed scene-linear
 colors with reference white at 203 nits.
 
 ```python
-from color_tools.perceptual_grade_lut_fit import pg011_reference as grade
+from color_tools.perceptual_grade_lut_fit import pg013_reference as grade
 
 settings = grade.Settings(toe_lift_ev=.5, input_highlights_ev=1., white_contrast=.5, toning_white_b=.25)
 forward = grade.evaluate_xyz([[.2, .18, .15]], settings)
@@ -3538,7 +4709,7 @@ The `:evaluate` binary reads one JSON object on stdin. It accepts `values`,
 `controls`, `inverse`, `space` (default `"XYZ D65"`) and `gamut`. Supply
 `grades`, optional `directions` and a separate `output` mapping for a stack,
 or `stage` for an isolated operation. This request returns graded `values`
-and model ID `PG 0.1.1`.
+and model ID `PG 0.1.3`.
 A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```json
@@ -3547,8 +4718,8 @@ A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```sh
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:evaluate
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:pg011_fixtures[json]'
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:pg011_reference_tests
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:pg013-fixtures[json]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:pg013_reference_tests
 ```
 
 For PG 0.1 use `:pg01_evaluate`, `:pg01_reference` and `:pg01_fixtures[json]`.

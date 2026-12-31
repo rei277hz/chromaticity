@@ -1,4 +1,4 @@
-# PG 0.1.1 Output
+# PG 0.1.3 Output
 
 Output is a forward-only operation on scene RGB. A Grade node runs it once
 after the open Grade. A Stack node runs it once after the composed LUT,
@@ -56,7 +56,7 @@ participates in Grade inversion. Alpha passes through unchanged.
 ## Binding and inspection
 
 The [CPU implementation](../../src/kernel/output.py) and [native graphs](../../tools/template_build/output_graph.py)
-consume the same Buck-generated `:pg011_capacity[table]` coefficients
+consume the same Buck-generated `:pg012_capacity[table]` coefficients
 as the standard DCTL. Calibration runs offline in LUT-fit. The
 immutable 103 × 33 scene image packs primary angles, the four corners of
 each inverse-radius cell and six matrix vectors. The runtime verifies

@@ -3,7 +3,10 @@
 load("@prelude//:prelude.bzl", "native")
 load("//build_defs:artifacts.bzl", "generate", "source_tree")
 load(":duo.bzl", "duo")
-load(":jmh_controls.bzl", "jmh_controls")
+load(":jmh_controls.bzl", "jmh_controls", "jmh_review_tools")
+load(":jmh_density.bzl", "jmh_density", "jmh_density_refits")
+load(":pg012_tone.bzl", "pg012_tone")
+load(":pg_hk.bzl", "pg_hk")
 load(":six.bzl", "six")
 load(":trio.bzl", "trio")
 
@@ -38,7 +41,7 @@ def _run(name, tool, args):
     generate(name = name, tool = ":" + tool + "_runner", args = args, outputs = {"result": "result.json"})
     return "$(location :" + name + "[result])"
 
-def ok_study(targets, chart, validation):
+def ok_study(targets, chart, validation, corpus):
     native.export_file(name = "pg01-jmh-rounded", src = "pg01_jmh_rounded.json", mode = "reference")
     _library("ok_space", ["ok_space"], [":pg01_reference"], "test_ok_space")
     _library("ok_jmh", ["ok_jmh"], [":pg01_reference"], "ok_jmh_test", test_deps = [":ok_jmh_audit"])
@@ -86,12 +89,17 @@ def ok_study(targets, chart, validation):
     audit = _run("pg01-oklch-audit", "ok_study", ["audit"])
     jmh_audit = _run("pg01-jmh-audit", "ok_study", ["audit-refits"])
     targets = targets + [("ev0-2383fix", "aces")]
+    jmh_review_tools()
+    jmh_density(chart, validation, _BROWSER)
+    pg012_tone(_BROWSER)
+    pg_hk(corpus, _BROWSER)
     if len(targets) != 9 or not all([
         native.glob(["grades/shadow-256/" + grade + ".exr"]) and native.glob(["grades/validation-512/" + grade + ".exr"])
         for grade, _ in targets
     ]):
         return
     common = ["--chart", "$(location " + chart + ")", "--profile", "$(location :current_profile)"]
+    jmh_density_refits(targets, common, chart, validation)
     _comparison(targets, common, validation, audit, False)
     _comparison(targets, common, validation, jmh_audit, True)
     _rounding(targets, common, chart, validation, jmh_audit)

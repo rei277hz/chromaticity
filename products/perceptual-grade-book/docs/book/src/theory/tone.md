@@ -1,12 +1,12 @@
 # Tone and Black Level
 
 Tone maps absolute lightness \(j=|J|\). Its five destination knots in
-neutral nits are 0, 203 × 2⁻¹³·²⁵, 36.54, 203 and 1,000. The middle
+neutral nits are 0, 203 × 2⁻¹²·⁵, 36.54, 203 and 1,000. The middle
 destination is 18% grey. Black and White stay fixed in this spline.
 A separate Black Level operation lifts the floor after regional saturation.
 
 **Toe Lift EV** \(e\) places the first interior source at
-\(203\cdot2^{-13.25-e}\) nits. Raising Toe Lift therefore moves the
+\(203\cdot2^{-12.5-e}\) nits. Raising Toe Lift therefore moves the
 input left and brightens the shadows. Input Midtones and Input Highlights
 use the opposite convention, multiplying their destinations by
 \(2^{\mathrm{EV}}\). A +1 EV Highlights setting maps 2,000 nits to 1,000.
@@ -76,7 +76,7 @@ neutral lightness curve unchanged.
 ## Black Level
 
 Let \(L\) be the lift in J, \(L_{\max}=45(1-\sqrt{0.1})\),
-and \(E=36+9L/L_{\max}\). The fade endpoint expands from 36 to 45 J.
+and \(E=35+10L/L_{\max}\). The fade endpoint expands from 35 to 45 J.
 For \(t=J/E\) and \(b=L/E\), leave \(|t|\ge1\) unchanged. Inside
 the interval add this amount to signed lightness, keeping both opponent
 coordinates fixed.

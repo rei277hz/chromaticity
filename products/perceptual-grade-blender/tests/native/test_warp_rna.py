@@ -71,7 +71,7 @@ class WarpRnaTests(unittest.TestCase):
 
     def test_tone_landmark_rna_minima_match_the_supported_ordered_ranges(self):
         expected = {
-            "toe_lift_ev": (.00125, 50., 203. * 2.**-13.25),
+            "toe_lift_ev": (.00125, 50., 203. * 2.**-12.5),
             "input_midtones_ev": (.1, 202.4, 36.54),
             "input_highlights_ev": (203.6, 10000., 1000.),
         }

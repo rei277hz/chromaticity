@@ -1,6 +1,6 @@
 # Perceptual Grade for DaVinci Resolve
 
-Use **PG 0.1.1** in a single Resolve DCTL node. This is the grading model
+Use **PG 0.1.3** in a single Resolve DCTL node. This is the grading model
 in product version **0.2.0**. The node accepts signed scene-linear XYZ D65
 and HDR values, with 203-nit reference white at Y = 1, and returns linear
 XYZ D65. Apply any display transform separately.
@@ -78,7 +78,7 @@ at +1 maps 2,000 nits to 1,000.
 
 | Landmark | Destination | Source range | Slope control |
 |---|---:|---:|---|
-| Toe | 13.25 stops below White | 0.00125–50 nits | Automatic |
+| Toe | 12.5 stops below White | 0.00125–50 nits | Automatic |
 | Midtones | 36.54 nits (18% grey) | 0.1–202.4 nits | Midtone Contrast |
 | White | 203 nits | Fixed | White Contrast |
 | Highlights | 1,000 nits | 203.6–10,000 nits | Automatic |
@@ -94,7 +94,7 @@ the overlay before rendering a clean image.
 
 **Black Level** sets the floor after Tone. As the lift rises from zero
 to its maximum of approximately 30.77 J, the magnitude of J where the
-effect fades to zero increases linearly from 36 to 45. The minimum
+effect fades to zero increases linearly from 35 to 45. The minimum
 slope of the Black Level stage is 0.1.
 
 ### Toning and Appearance
@@ -107,12 +107,16 @@ with J = 0 and nonzero M receives the full shadow adjustment. Neutrals
 remain neutral. These controls act before Black Level, Toning and
 global saturation.
 
-Toning adds an a/b pair at Shadows (−16.5 EV), Low Midtones (−5 EV),
-Midtones (−1.75 EV), White (203 nits) and Highlights (1,000 nits). The EV
+Toning adds an a/b pair at Shadows (−9.5 EV), Low Midtones (−5.25 EV),
+Midtones (−2 EV), White (203 nits) and Highlights (1,000 nits). The EV
 positions are relative to reference white. Toning fades to neutral at
 black and extends the last interval above Highlights.
 
-**Saturation Contrast** uses the fixed raw pivot `M / |J| = 0.59`. Raising
+PG 0.1.3 moves the peak of the Shadows tint to 0.280 nits. When reusing
+earlier settings, check the tint below Low Midtones. Both Shadows and
+Low Midtones contribute differently there.
+
+**Saturation Contrast** uses the fixed raw pivot `M / |J| = 0.54`. Raising
 contrast above 1 increases saturation above the pivot and decreases it below.
 **Saturation** then scales chroma in stops.
 
@@ -131,7 +135,10 @@ contrast above 1 increases saturation above the pivot and decreases it below.
   circular order. **Midpoint Hue** shifts the transition between two
   destinations by up to ±90% of their half-gap. A monotone rational
   quadratic spline interpolates hue between the anchors and midpoints.
-- **Density** adjusts M by −95% to +150% while retaining J.
+- **Density** adjusts saturation by −95% to +150% while preserving
+  `J² + 50 M`. Raising Density on a positive-lightness color increases M
+  and lowers J. Pure hue edits keep J fixed. At J = 0, M stays fixed.
+  This compensation applies only to Warp.
   **Midpoint Density** trims the geometric mean of neighboring gains by
   ±1 stop. The two linear halves in each sector share a single midpoint
   to avoid rounding errors when switching halves.
@@ -216,7 +223,7 @@ The `:dctl[en]` and `:dctl[zh_HANS]` subtargets each contain one standalone
 file. Buck2 validates and embeds the shared frozen capacity table.
 The installed files require no JAX or private grades. Numerical tests
 and the quality report compare the compiled float32 transform with
-live FP64 JAX evaluations of the fitter’s PG 0.1.1 model on synthetic colors.
+live FP64 JAX evaluations of the fitter’s PG 0.1.3 model on synthetic colors.
 
 For the FP32 DCTL, the maximum absolute XYZ error per pixel must stay
 within 0.1% of the largest absolute expected channel, with an absolute

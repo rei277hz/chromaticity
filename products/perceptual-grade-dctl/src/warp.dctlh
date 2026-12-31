@@ -99,8 +99,16 @@ __DEVICE__ float3 pg_warp(float3 q, PGSettings s, PGWarp wheel, int inverse) {
     float x = 2.0f*t-1.0f;
     float gain = mid + _fmaxf(-x, 0.0f)*(left-mid) + _fmaxf(x, 0.0f)*(right-mid);
     if (inverse) gain = 1.0f/gain;
-    result.y *= gain;
-    result.z *= gain;
+    if (gain == 1.0f) return result;
+    // Preserve J^2 + k M. The positive root works in both directions,
+    // including J = 0 with nonzero M. Neutral inputs returned above.
+    float km = PG_WARP_HK * pg_hypot(q.y, q.z);
+    float root = pg_hypot(q.x, _sqrtf(km));
+    float offset = 0.5f * km * gain / root;
+    float scale = root / (pg_hypot(q.x, offset) + offset);
+    result.x *= scale;
+    result.y *= gain * scale;
+    result.z *= gain * scale;
     return result;
 }
 

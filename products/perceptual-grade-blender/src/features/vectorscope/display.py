@@ -7,7 +7,7 @@ import numpy as np
 from ... import localization
 from ...color_core import linear as color_linear
 from ...kernel.settings import OutputSettings
-from ...kernel.pg011_spec import HUES, LIMITS, TONING_NAMES
+from ...kernel.pg013_spec import HUES, LIMITS, TONING_NAMES
 from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
 from . import (appearance_scope, distribution_geometry, geometry, output_geometry,

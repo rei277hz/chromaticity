@@ -2,7 +2,7 @@
 
 ## Blender
 
-Both hosts use the same PG 0.1.1 model. In Blender, start in **Linear**
+Both hosts use the same PG 0.1.3 model. In Blender, start in **Linear**
 with exposure and white balance. Use **Warp** to rotate a hue or adjust
 its density. Set the lightness curve in **Tone**. Use **Toe Lift EV**
 for shadow detail and **Black Level** for the floor. Use **Toning** to

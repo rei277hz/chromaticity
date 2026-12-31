@@ -154,7 +154,7 @@ def _host_graph(bpy, nodes, tree_type):
 
 @contextmanager
 def _trace_helpers(nodes, preparation, kernel_prepare):
-    """Time the PG 0.1.1 preparation and its parameter-image publication."""
+    """Time the PG 0.1.3 preparation and its parameter-image publication."""
     roles = {
         role: {"preparation_seconds": 0. if role in nodes.PARAMETER_ROLES else None,
                "writes": 0, "bytes_written": 0, "write_seconds": 0., "pack_seconds": 0.}

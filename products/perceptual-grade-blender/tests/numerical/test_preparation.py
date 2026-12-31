@@ -34,8 +34,8 @@ class PreparationTests(unittest.TestCase):
     def test_toning_interpolates_from_black_and_continues_beyond_white(self):
         targets = tuple((i, -i) for i in range(1, 6))
         grade = prepare(Settings(toning=ToningSettings(targets)))
-        from color_tools.kernel import pg011_spec
-        j = np.array([0., *pg011_spec.TONING_J, 2.*pg011_spec.TONING_J[-1]-pg011_spec.TONING_J[-2]])
+        from color_tools.kernel import pg013_spec
+        j = np.array([0., *pg013_spec.TONING_J, 2.*pg013_spec.TONING_J[-1]-pg013_spec.TONING_J[-2]])
         for sign in (-1., 1.):
             chart = np.column_stack((j*sign, np.zeros((len(j), 2))))
             mapped = grade._toning(chart)

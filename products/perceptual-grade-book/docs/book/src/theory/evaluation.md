@@ -1,6 +1,6 @@
 # Evaluation and interpolation
 
-The PG 0.1.1 evaluator in `libraries/perceptual-grade-lut-fit` is the numerical
+The PG 0.1.3 evaluator in `libraries/perceptual-grade-lut-fit` is the numerical
 reference for both Blender and Resolve. Its `evaluate_xyz`, `evaluate_ap1` and
 `evaluate_rgb` functions use physical controls and return the same linear
 encoding as their input.

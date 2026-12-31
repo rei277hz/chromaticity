@@ -1,6 +1,6 @@
 # Forward and inverse math
 
-Both products use [PG 0.1.1](architecture.md#resolve-dctl-product).
+Both products use [PG 0.1.3](architecture.md#resolve-dctl-product).
 Linear and chart opening precede Hue and Density. Tone maps brightness,
 regional saturation adjusts shadows and highlights, Black Level lifts
 shadows, Toning offsets opponent coordinates and global saturation adjusts
@@ -39,15 +39,16 @@ Undo Warp Exposure first. Its common positive scale leaves both hue and
 saturation unchanged, so the inverse can recover the same gain. Hue and
 Density are reversed just before Linear. The angular map has six positive
 destination gaps totaling one turn. Invert its monotone rational quadratic
-on the destination half-sector to recover the source hue, divide by the
-interpolated positive density gain at unchanged lightness. See
+on the destination half-sector to recover the source hue. Apply the
+reciprocal density gain and restore the same \(J^2 + 50M\) with the
+positive scale. See
 [Warp](../theory/color.md) for the anchor and midpoint rules.
 
 ## Tone and color inverses
 
 After undoing Warp Exposure, divide by the global saturation gain and use
-reciprocal contrast around the same raw saturation pivot of 0.59. The
-corresponding chroma pivot is \(0.59 |J|\). Toning preserves achromatic
+reciprocal contrast around the same raw saturation pivot of 0.54. The
+corresponding chroma pivot is \(0.54 |J|\). Toning preserves achromatic
 lightness, so its inverse subtracts the same interpolated cone-opponent offset.
 
 Black Level inverts the rational lift on the positive branch and the
@@ -108,7 +109,7 @@ when both capacities are positive. At full Strength, final chroma is at
 most the capacity at the adjusted lightness. The lightness multiplier
 stays positive and cannot increase with Density. The proof also
 establishes that clipping is nonnegative and idempotent.
-Separately, `pg011_capacity.py` checks the [capacity slope bounds](../theory/hk-guard.md)
+Separately, `pg012_capacity.py` checks the [capacity slope bounds](../theory/hk-guard.md)
 that keep absolute chroma from increasing with Strength at fixed Knee
 and Density across the current three gamut tables.
 The capacity estimate has its own approximation error, so these bounds

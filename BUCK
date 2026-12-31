@@ -101,7 +101,7 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# PG 0.1.1 mathematics and source-bound shared machine requirements.
+# PG 0.1.3 mathematics and source-bound shared machine requirements.
 verification_group(
     name = "verify",
     visibility = ["PUBLIC"],

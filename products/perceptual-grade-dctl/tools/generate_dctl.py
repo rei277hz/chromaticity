@@ -6,7 +6,7 @@ from pathlib import Path
 import tomllib
 
 from color_tools.color_core import linear
-from color_tools.perceptual_grade_lut_fit import pg01_linear, pg011_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg01_linear, pg013_spec as spec
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
@@ -30,7 +30,7 @@ def constants():
     values = {k: getattr(spec, k) for k in (
         "FL", "WHITE_RESPONSE", "GAMMA", "OPPONENT_GAIN", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT",
         "MIN_HUE_GAP", "MIN_TONE_GAP", "BLACK_START", "BLACK_ENDPOINT", "REGIONAL_PEAK",
-        "DENSITY_MIN", "DENSITY_MAX")}
+        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK")}
     values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
     values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
     values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})

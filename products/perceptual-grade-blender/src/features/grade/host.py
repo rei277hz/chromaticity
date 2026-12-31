@@ -67,7 +67,7 @@ from ...kernel.grade_parameters import (
 from .stack.lut_gpu import PreparedStack as _PreparedStack
 from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
-from ...kernel.pg011_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
+from ...kernel.pg013_spec import HUES, TONING_NAMES, LIMITS as MODEL_LIMITS
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (
     TONE_SHAPE_LIMITS, TONE_DEFAULTS, TONE_FIELDS,
@@ -188,7 +188,7 @@ _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
 _playback_serial = count(1)
-_KERNEL_SCHEMA = 34
+_KERNEL_SCHEMA = 36
 _KERNEL_KIND = "_perceptual_grade_kernel"
 _KERNEL_SIGNATURE = "_perceptual_grade_signature"
 _KERNEL_QUALITY = "_perceptual_grade_quality"

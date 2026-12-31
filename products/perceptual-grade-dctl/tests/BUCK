@@ -27,8 +27,8 @@ python_library(
     base_module = "tests.support",
     visibility = ["//products/perceptual-grade-dctl:"],
     deps = [
-        "//libraries/perceptual-grade-lut-fit:pg011_reference",
-        "//libraries/perceptual-grade-lut-fit:pg011_fixtures_code",
+        "//libraries/perceptual-grade-lut-fit:pg013_reference",
+        "//libraries/perceptual-grade-lut-fit:pg013_fixtures_code",
     ],
 )
 
@@ -41,7 +41,7 @@ python_test(
     name = "interface",
     srcs = ["test_interface.py"],
     base_module = "tests.dctl",
-    deps = [":support", "//libraries/perceptual-grade-lut-fit:pg011_spec"],
+    deps = [":support", "//libraries/perceptual-grade-lut-fit:pg013_spec"],
 )
 
 python_test(
@@ -50,7 +50,7 @@ python_test(
     base_module = "tests.dctl",
     env = {
         "REPORT": "$(location //products/perceptual-grade-dctl:quality_report)",
-        "MODEL": "PG 0.1.1",
+        "MODEL": "PG 0.1.3",
     },
 )
 

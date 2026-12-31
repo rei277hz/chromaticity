@@ -96,7 +96,7 @@ theorem grade_stages_exact {g : Grade} (h : ValidGrade g) :
   simp only [openStages, List.forall_mem_cons, List.not_mem_nil, false_implies,
     forall_const, and_true]
   exact ⟨matrix_exact h.enter, exact_of_left (chart_left_inverse h.fl h.aw h.gamma),
-    polar_exact _, ⟨fun _ _ _ => warp_forward, fun _ _ _ => warp_inverse h.warp.strict h.density⟩,
+    polar_exact _, ⟨fun _ _ _ => warp_forward h.density, fun _ _ _ => warp_inverse h.warp.strict h.density⟩,
     ⟨fun _ _ _ a b => a.symm.trans b,
      fun _ _ _ a b => tone_injective h.tone.strict h.tone_zero h.initial (a.trans b.symm)⟩,
     regional_exact g.region g.weight,

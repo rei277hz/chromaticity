@@ -1,4 +1,4 @@
-# PG 0.1.1 Output Gizmo
+# PG 0.1.3 Output Gizmo
 
 Let the grader inspect the final result in CIE 1931 xy and adjust the three
 [Output controls](docs/kernel/OUTPUT.md) and independent Clip Negative

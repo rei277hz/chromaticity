@@ -143,7 +143,7 @@ def solve(design, mode, rows, workers, steps, starts, pilot_steps, weight, *, ev
     return solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weight, evaluator=evaluator)
 
 
-def solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weight, *, evaluator=model):
+def solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weight, *, evaluator=model, always_refit=False):
     """Allow transferred AP1 matrices. The pilot calibrates only non-Linear travel."""
     search = Search(design, mode, rows, workers, evaluator)
     pilots, reachable, pilot_stats = search.run(initial, pilot_steps, 0., lane="pilot")
@@ -158,7 +158,7 @@ def solve_offsets(design, mode, rows, workers, steps, initial, pilot_steps, weig
     candidates.extend(valid)
     free = snapshot(_winner(fitted))
     fallback = None
-    if not free["decomposition"]["reachable"]:
+    if always_refit or not free["decomposition"]["reachable"]:
         incumbent = _winner(candidates)
         seeds = [np.asarray(incumbent["point"]), unit_for(free, warm=True)]
         refit, _, work = search.run(seeds, steps, scale, domain=matrix.PRODUCT, lane="refit")

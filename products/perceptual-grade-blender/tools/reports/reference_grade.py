@@ -1,4 +1,4 @@
-"""Independent lut-fit PG 0.1.1 reference for native Blender display measurements."""
+"""Independent lut-fit PG 0.1.3 reference for native Blender display measurements."""
 
 import os
 
@@ -9,10 +9,10 @@ def reference_rgb(settings, rgb):
     # Only benchmark launchers load the independent evaluator. The installed
     # extension never needs the fitter or its JAX runtime to grade an image.
     os.environ.update(JAX_ENABLE_X64="1", JAX_PLATFORMS="cpu", OPENBLAS_NUM_THREADS="1")
-    from color_tools.perceptual_grade_lut_fit.pg011_reference import evaluate_rgb
+    from color_tools.perceptual_grade_lut_fit.pg013_reference import evaluate_rgb
 
     gamut = {"Linear Rec.709": "rec709", "Linear Rec.2020": "rec2020", "ACEScg": "ap1"}[settings.space]
-    return evaluate_rgb(rgb, settings.pg011_controls(), space=settings.space, gamut=gamut)
+    return evaluate_rgb(rgb, settings.pg013_controls(), space=settings.space, gamut=gamut)
 
 
 def reference_palette(settings, inputs):

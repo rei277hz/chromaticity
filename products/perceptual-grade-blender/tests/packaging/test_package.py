@@ -20,25 +20,31 @@ class PackageTests(unittest.TestCase):
         """Bound node and scalar costs including the forward cone lookup."""
         report = files("tests.perceptual_grade_blender") / "grade-work.json"
         data = json.loads(report.read_text())
-        # The Grade reuses post-Exposure JMh for Output and reads regional
-        # gain from one bank slot per pixel. Keep both savings in the budget.
-        for tree, nodes, ops, cpu, gpu, output_nodes in (
-                ("CompositorNodeTree", 354, 401, 818, 628, 253),
-                ("ShaderNodeTree", 385, 441, 866, 692, 250)):
+        # Account for the closed-form Warp correction separately. It adds
+        # 12 nodes in Shader and 13 in Compositor without extra texture reads.
+        for tree, nodes, ops, cpu, gpu, warp_nodes, output_nodes in (
+                ("CompositorNodeTree", 300, 345, 697, 531, 67, 253),
+                ("ShaderNodeTree", 325, 375, 733, 579, 72, 250)):
             with self.subTest(tree=tree):
                 work = data["grade_work"][tree]
                 self.assertEqual(work["nodes"], sum(map(len, data["grade_node_attribution"][tree].values())))
-                self.assertLessEqual(work["nodes"], nodes + output_nodes)
+                self.assertLessEqual(work["nodes"], nodes + warp_nodes + output_nodes)
                 output_count = len(data["grade_node_attribution"][tree]["output"])
-                self.assertLessEqual(work["nodes"] - output_count, nodes)
+                warp_count = len(data["grade_node_attribution"][tree]["warp"])
+                self.assertLessEqual(work["nodes"] - output_count - warp_count, nodes)
+                self.assertLessEqual(warp_count, warp_nodes)
                 self.assertLessEqual(output_count, output_nodes)
                 output = work["per_pixel_by_stage"]["output"]
+                warp = work["per_pixel_by_stage"]["warp"]
                 self.assertLessEqual(output["counts"]["lookup"], 6)
                 pixel = work["per_pixel"]
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
-                for key, limit, extra in (("scalar_ops", ops, 315), ("cpu", cpu, 537), ("gpu", gpu, 441)):
+                warp_limits = (71, 152, 124) if tree == "CompositorNodeTree" else (80, 163, 139)
+                for key, limit, warp_limit, extra in zip(
+                        ("scalar_ops", "cpu", "gpu"), (ops, cpu, gpu), warp_limits, (315, 537, 441), strict=True):
                     self.assertGreater(pixel[key], 0)
-                    self.assertLessEqual(pixel[key] - output[key], limit)
+                    self.assertLessEqual(pixel[key] - output[key] - warp[key], limit)
+                    self.assertLessEqual(warp[key], warp_limit)
                     self.assertLessEqual(output[key], extra)
 
 
@@ -129,8 +135,9 @@ class PackageTests(unittest.TestCase):
                 "features/grade/policy/conversion.py",
                 "features/grade/policy/node.py",
                 "kernel/__init__.py",
-                "kernel/pg011_spec.py",
-                "kernel/pg011_capacity.py",
+                "kernel/pg013_spec.py",
+                "kernel/jmh_contract.py",
+                "kernel/pg012_capacity.py",
                 "kernel/prepare.py",
                 "kernel/lut.py",
                 "kernel/grade_bindings.py",

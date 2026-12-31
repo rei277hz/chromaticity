@@ -30,7 +30,7 @@ round trips. A separate radius-fit test checks the provenance of the saturation
 scale. GPU conformance and installed Blender tests exercise slice computation,
 the active display conversion, brush writes, workers, and independent extension
 lifecycles. Driver lifetimes, Python finalizer scheduling, and Blender internals
-remain beyond those finite tests. Grade's Lean proofs apply to PG 0.1.1. The
+remain beyond those finite tests. Grade's Lean proofs apply to PG 0.1.3. The
 picker uses a separate color model.
 
 The picker ships the Blender host's private actor runtime. Its lifecycle

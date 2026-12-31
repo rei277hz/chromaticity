@@ -349,7 +349,7 @@ class BookTests(unittest.TestCase):
         color = (source / 'theory/color.md').read_text()
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
-        self.assertIn('PG 0.1.1', intro)
+        self.assertIn('PG 0.1.3', intro)
         self.assertIn('libraries/perceptual-grade-lut-fit', intro)
         resolve = architecture.split('## Resolve DCTL product', 1)[1].split('\n## ', 1)[0]
         stage_names = (
@@ -364,14 +364,16 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Toning', color)
         self.assertIn('## Appearance', color)
         self.assertIn('## Measure gamut capacity', guard)
-        self.assertIn('## PG 0.1.1 Output shoulder', guard)
+        self.assertIn('## PG 0.1.3 Output shoulder', guard)
         self.assertIn('evaluate_stage("output"', guard)
         self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
         self.assertIn('## Regional saturation', tone)
         self.assertIn('## Black Level', tone)
-        self.assertIn('203 × 2⁻¹³·²⁵, 36.54, 203 and 1,000', tone)
+        self.assertIn('203 × 2⁻¹²·⁵, 36.54, 203 and 1,000', tone)
+        self.assertIn('J^2+50M', color)
+        self.assertIn('−9.5, −5.25, −2 and 0 stops', color)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
         positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]
         self.assertEqual(positions, sorted(positions))

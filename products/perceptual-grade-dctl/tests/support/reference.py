@@ -1,10 +1,10 @@
-"""Translate Resolve's float32 inputs to the public PG 0.1.1 fitter contract."""
+"""Translate Resolve's float32 inputs to the public PG 0.1.3 fitter contract."""
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import (
-    linear, pg011_fixtures, pg011_reference as ref, pg011_spec,
+    linear, pg013_fixtures, pg013_reference as ref, pg013_spec,
 )
-from color_tools.perceptual_grade_lut_fit.pg011_reference import (
+from color_tools.perceptual_grade_lut_fit.pg013_reference import (
     CODE, DESIGN, ROUNDTRIP_TOLERANCE, XYZ_ABSOLUTE_FLOOR, XYZ_RELATIVE_LIMIT,
 )
 
@@ -24,10 +24,10 @@ def ui(**settings):
 
 
 def mixed():
-    return ui(**pg011_fixtures.mixed())
+    return ui(**pg013_fixtures.mixed())
 
 
-OUTPUT = ui(**pg011_fixtures.OUTPUT)
+OUTPUT = ui(**pg013_fixtures.OUTPUT)
 
 
 def _controls(settings):
@@ -38,7 +38,7 @@ def _controls(settings):
         name = key.removeprefix("ui_")
         value = float(np.float32(value))
         # An exact host endpoint can round just outside its float64 interval.
-        low, high = pg011_spec.LIMITS[name]
+        low, high = pg013_spec.LIMITS[name]
         if value < low and value == np.float32(low):
             value = low
         if value > high and value == np.float32(high):
@@ -68,7 +68,7 @@ def apply(pixels, settings):
     """Use Resolve's input precision, then evaluate all equations in float64."""
     mode = settings.get("ui_mode", 0)
     if mode not in (0, 1, *GAMUTS):
-        raise ValueError("Invalid PG 0.1.1 mode")
+        raise ValueError("Invalid PG 0.1.3 mode")
     xyz = np.asarray(pixels, dtype=np.float32).reshape(-1, 3)
     return ref.evaluate_xyz(xyz, _controls(settings), inverse=mode == 1, gamut=GAMUTS.get(mode),
                             clip_negative=mode in GAMUTS and bool(settings.get("ui_clip_negative")))
@@ -76,23 +76,23 @@ def apply(pixels, settings):
 
 def enter(xyz):
     """Direct XYZ to signed JMh for the isolated compression check."""
-    cones = np.asarray(xyz, dtype=np.float64) @ np.asarray(pg011_spec.XYZ_D65_TO_CONES).T
-    t = (pg011_spec.FL * np.abs(cones))**.42 / 27.13
+    cones = np.asarray(xyz, dtype=np.float64) @ np.asarray(pg013_spec.XYZ_D65_TO_CONES).T
+    t = (pg013_spec.FL * np.abs(cones))**.42 / 27.13
     r, g, b = (np.sign(cones) * np.where(t <= 1., t / (1. + t), (1. + t) / 4.)).T
     a = (2.*r + g + .05*b) / 3.05
-    j = 100. * np.sign(a) * (np.abs(a) / pg011_spec.WHITE_RESPONSE)**pg011_spec.GAMMA
-    m = pg011_spec.OPPONENT_GAIN
+    j = 100. * np.sign(a) * (np.abs(a) / pg013_spec.WHITE_RESPONSE)**pg013_spec.GAMMA
+    m = pg013_spec.OPPONENT_GAIN
     return np.column_stack((j, m*(r - g + (b - g)/11.), m*(r + g - 2.*b)/9.))
 
 
 def _xyz(points):
     j = points[:, :1]
-    neutral = pg011_spec.WHITE_RESPONSE * np.sign(j) * (np.abs(j)/100.)**(1./pg011_spec.GAMMA)
-    response = neutral + points[:, 1:] @ np.asarray(pg011_spec.AB_TO_RESPONSE).T
+    neutral = pg013_spec.WHITE_RESPONSE * np.sign(j) * (np.abs(j)/100.)**(1./pg013_spec.GAMMA)
+    response = neutral + points[:, 1:] @ np.asarray(pg013_spec.AB_TO_RESPONSE).T
     r = np.abs(response)
     t = np.where(r <= .5, r/np.maximum(1. - r, .5), 4.*r - 1.)
-    cones = np.sign(response) * (27.13*t)**(1./.42) / pg011_spec.FL
-    return cones @ np.asarray(pg011_spec.CONES_TO_XYZ_D65).T
+    cones = np.sign(response) * (27.13*t)**(1./.42) / pg013_spec.FL
+    return cones @ np.asarray(pg013_spec.CONES_TO_XYZ_D65).T
 
 
 def polar(j, radius, degrees):

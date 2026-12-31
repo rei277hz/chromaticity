@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import pg011_spec
+from color_tools.perceptual_grade_lut_fit import pg013_spec
 from tests.support import oracle, reference as ref
 from tests.support.reference import ui
 
@@ -43,12 +43,12 @@ class ToneTests(unittest.TestCase):
         nits = np.array([1., 2., 12., 57., 105., 173., 203., 245., 280., 355.])
         white = (nits[:, None] / 203.) * ref.WHITE
         black = np.zeros_like(white)
-        scale = 1000. / pg011_spec.neutral(1000.)
-        x = np.rint(scale * np.array(list(map(pg011_spec.neutral, nits)))).astype(int)
+        scale = 1000. / pg013_spec.neutral(1000.)
+        x = np.rint(scale * np.array(list(map(pg013_spec.neutral, nits)))).astype(int)
         for mode in (0, 1):
             settings = edit | ui(mode=mode)
             output = ref.apply(white, settings)[:, 1] * 203.
-            y = 1000 - np.rint(scale * np.array(list(map(pg011_spec.neutral, output)))).astype(int)
+            y = 1000 - np.rint(scale * np.array(list(map(pg013_spec.neutral, output)))).astype(int)
             frame = dict(x=x, y=y, width=1001, height=1001)
             self.assert_xyz_close(oracle.run(black, settings, **frame), ref.apply(black, settings))
             stroke = oracle.run(black, settings | ui(tone_curve_overlay=1), **frame)
@@ -65,9 +65,9 @@ class ToneTests(unittest.TestCase):
             np.testing.assert_array_equal(result[0], pixels[0])
             self.assert_xyz_close(self.compare(result, edit | ui(mode=1)), pixels)
             # Raising Toe Lift by an EV halves the input nits at the low knot.
-            target = pg011_spec.TONE_NITS[0] / pg011_spec.REFERENCE * ref.WHITE[None, :]
+            target = pg013_spec.TONE_NITS[0] / pg013_spec.REFERENCE * ref.WHITE[None, :]
             self.assert_xyz_close(oracle.run(target * np.exp2(-ev), edit), target)
-        lo, hi = pg011_spec.LIMITS["toe_lift_ev"]
+        lo, hi = pg013_spec.LIMITS["toe_lift_ev"]
         self.compare(pixels, ui(toe_lift_ev=lo, input_midtones_ev=1.))
         self.compare(pixels, ui(toe_lift_ev=hi))
         for ev in (lo, hi + .1, np.nan):
@@ -78,7 +78,7 @@ class ToneTests(unittest.TestCase):
     def test_signed_zero_lightness_with_nonzero_colorfulness(self):
         points = np.array([[j, 5., -3.] for j in (-1.e-8, -0., 0., 1.e-8)] + [[0., 0., 0.]])
         for ev in (-2., 0., 2.):
-            gain = pg011_spec.TONE_J[0] / pg011_spec.neutral(pg011_spec.TONE_NITS[0] * 2.**-ev)
+            gain = pg013_spec.TONE_J[0] / pg013_spec.neutral(pg013_spec.TONE_NITS[0] * 2.**-ev)
             settings = ui(toe_lift_ev=ev, shadow_saturation=.75)
             moved = oracle.run(points, settings, shadow_only=True)
             np.testing.assert_allclose(moved, points * gain * [1., 2.**.75, 2.**.75], rtol=3.e-6)

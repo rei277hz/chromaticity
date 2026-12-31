@@ -1,6 +1,6 @@
 # Verification and artifact gates
 
-`buck2 build --remote-only //:verify` combines the PG 0.1.1 Lean proofs with
+`buck2 build --remote-only //:verify` combines the PG 0.1.3 Lean proofs with
 the shared Invariant and Blender runtime checks. Handwritten Python defines
 machine behavior. Source-bound proofs supply build evidence and produce no
 runtime code. See [the framework authoring guide](../../libraries/invariant/README.md).
@@ -77,7 +77,7 @@ The architecture gate rejects retired package imports, product cross-imports
 and native dependencies in mathematical packages. The generic Invariant framework
 has no Blender dependency. The Blender picker uses the shared
 `blender_runtime` adapter. Grade has its own host integration and checks the
-kernel against PG 0.1.1. DCTL generation has no Blender dependency.
+kernel against PG 0.1.3. DCTL generation has no Blender dependency.
 
 ```sh
 buck2 test --remote-only //tools/verification/tests:package_boundary //tools/verification/tests:invariant_packaging

@@ -149,7 +149,7 @@ def _balance_convention(nodes, node, assert_grade_current):
     controls.cr_balance, controls.yb_balance = 1., -1.
     settings = nodes._raw_grade_settings(owner, "Linear Rec.709")
     assert settings.linear.balance == (controls.cr_balance, controls.yb_balance)
-    sliders = settings.pg011_controls()
+    sliders = settings.pg013_controls()
     assert (sliders["cr_balance"], sliders["yb_balance"]) == (1., -1.)
     snapshot = dict(zip(nodes._LINEAR_FIELDS, map(float.fromhex, nodes._snapshot_values(settings))))
     assert (snapshot["cr_balance"], snapshot["yb_balance"]) == (1., -1.)

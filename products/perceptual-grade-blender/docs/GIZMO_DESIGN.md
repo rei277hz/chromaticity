@@ -3,7 +3,7 @@
 For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
 Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
 Distribution. A Grade Stack opens directly on Output, its only tab.
-The sidebar and the Gizmo edit the same PG 0.1.1 controls. Warp Hue and
+The sidebar and the Gizmo edit the same PG 0.1.3 controls. Warp Hue and
 Density run before Tone. Warp Exposure uses the hue after Toning and
 Saturation. Output runs once at the end of the consuming node.
 
@@ -25,7 +25,7 @@ the source EV and contrast in one undo step.
 | Handle | Tone destination in nits | Horizontal drag | Vertical drag |
 | --- | ---: | --- | --- |
 | Left endpoint | 0 before lift | Fixed | Black Level |
-| Shadow arc or diamond | 203 × 2⁻¹³·²⁵ at the low knot | Fixed | Toe Lift EV |
+| Shadow arc or diamond | 203 × 2⁻¹²·⁵ at the low knot | Fixed | Toe Lift EV |
 | Midtones | 36.54 | Input from 0.1 to 202.4 nits | Midtone Contrast |
 | White (square) | 203 | Fixed | White Contrast |
 | Highlights | 1,000 | Input from 203.6 to 10,000 nits | Fixed |
@@ -163,8 +163,9 @@ bands reuses the capture.
 A circle edits one of Red, Yellow, Green, Cyan, Blue and Magenta. Drag it
 outward to increase Density or around the center to change Hue. Each hue
 must stay between its immediate neighbors. The edit stops before a sector
-can fold, including across the Magenta–Red seam. Density scales M
-while preserving J.
+can fold, including across the Magenta–Red seam. Density scales the plotted
+ratio `M / |J|` while preserving `J² + 50 M`. This changes the pixel's
+lightness as well as its colorfulness. At J = 0 the radius M stays fixed.
 
 A diamond edits the transition between two consecutive circles. Drag it
 inward to desaturate the intermediate color while keeping both endpoints.
@@ -187,7 +188,7 @@ of Exposure near neutral. The slider is available in every band and **All**.
 Its range is 0.008–1.5. Press **R** to reset to 0.25 or Escape to cancel.
 
 The cyan center edits the selected Toning a/b pair. Toning uses five fixed
-levels at −16.5, −5, −1.75 and 0 EV relative to 203 nits, then 1,000 nits.
+levels at −9.5, −5.25, −2 and 0 EV relative to 203 nits, then 1,000 nits.
 After Black Level, the Grade interpolates offsets in the JMh opponent
 plane by absolute lightness. The offset fades smoothly from black to
 Shadows and continues linearly beyond Highlights.
@@ -208,8 +209,8 @@ edge. For a chromatic sample with zero achromatic lightness the trace
 uses the last bin. Black stays at zero.
 
 For drawing and dragging only, the horizontal position is
-\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.59\).
-The labels 0.295, 0.59 and 1.18 mark the quarter points and center.
+\(\frac12(1+(s-p)/\sqrt{(s-p)^2+1.5sp})\) for raw pivot \(p=0.54\).
+The labels 0.27, 0.54 and 1.08 mark the quarter points and center.
 The grading kernels consume raw values directly.
 
 Drag the plot background right to increase **Saturation** or left to

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ...kernel.pg011_spec import LIMITS
+from ...kernel.pg013_spec import LIMITS
 from ...kernel.settings import AppearanceSettings, D65, OUTPUT_LIMITS, OutputSettings
 from ...kernel.tone_ui import TONE_DEFAULTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings

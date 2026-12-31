@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from ...kernel.pg011_spec import SATURATION, SATURATION_PIVOT
+from ...kernel.pg013_spec import SATURATION, SATURATION_PIVOT
 from ...kernel.prepare import _saturate, regional_fade, regional_gain
 from ...kernel.settings import APPEARANCE_LIMITS, AppearanceSettings
 from ...kernel.tables import readonly
@@ -14,7 +14,7 @@ from .appearance_scope import saturation_position, saturation_value
 
 CONTRAST_HANDLES = ("contrast_left", "contrast_right")
 # Keep both grips away from the plot border. Their vertical coordinates
-# are in the same 1000-nit J chart used by PG 0.1.1 regional saturation.
+# are in the same 1000-nit J chart used by PG 0.1.3 regional saturation.
 REGIONAL_HANDLES = {"shadow_saturation": .15, "highlight_saturation": .85}
 CAP_OFFSET = 9.
 FIELDS = {

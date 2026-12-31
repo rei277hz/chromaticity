@@ -1,4 +1,5 @@
-"""The public PG 0.1.1 chart, solver, slider contract and Study 006 replay."""
+"""The public PG 0.1.2 chart, solver, slider contract and accepted Toning layout."""
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -11,9 +12,16 @@ import numpy as np
 from color_tools.perceptual_grade_lut_fit import (
     ap1_guard, b22_fit, jmh_shadow as shadow, jmh_six_model as study, linear, ok_train,
     pg01_matrix, pg01_model, pg01_reference, pg01_spec,
-    pg011_fit as fit, pg011_fixtures as probes, pg011_model as model, pg011_reference as ref,
-    pg011_spec as spec, pg01_solver,
+    pg012_fit as fit, pg012_fixtures as probes, pg012_model as model, pg012_reference as ref,
+    pg012_spec as spec, pg01_solver,
 )
+
+
+def promoted_oracle():
+    original = study.design("continuous")
+    layout = list(original.layout)
+    layout[3] = spec.neutral(203. * 2.**-8.5)
+    return replace(original, base=replace(original.base, layout=tuple(layout)))
 
 
 class ReferenceTests(unittest.TestCase):
@@ -25,7 +33,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_physical_controls_and_layout(self):
         d = ref.DESIGN
-        self.assertEqual(d.key, "PG 0.1.1")
+        self.assertEqual(d.key, "PG 0.1.2")
         self.assertEqual(d.order, "XTFBNSE")
         self.assertEqual(set(probes.mixed()), set(spec.GRADE_NAMES))
         self.assertEqual(set(probes.OUTPUT), set(spec.OUTPUT_NAMES))
@@ -34,16 +42,16 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(d.mask(mode).sum(), count)
             np.testing.assert_allclose(model.decode(d.origin, d.mask(mode), d), d.reset, atol=1.e-10)
         np.testing.assert_allclose(d.reset[9:12], spec.TONE_NITS, atol=1.e-12)
-        np.testing.assert_allclose(d.layout, study.design("continuous").layout, atol=1.e-12)
+        np.testing.assert_allclose(d.layout, promoted_oracle().layout, atol=1.e-12)
         for controls in (spec.DEFAULTS, probes.mixed() | probes.OUTPUT):
             actual = ref.slider_values(ref.parameters(controls))
             self.assertEqual(set(actual), set(controls))
             np.testing.assert_allclose([actual[k] for k in controls], list(controls.values()), atol=1.e-10)
 
-    def test_nine_frozen_grades_match_continuous(self):
+    def test_nine_frozen_grades_match_promoted_layout(self):
         rows = json.loads(Path(os.environ["ORIGINAL"]).read_text())["models"]["toe-lift-36"]["fits"]
         self.assertEqual(len(rows), 9)
-        oracle = study.design("continuous")
+        oracle = promoted_oracle()
         expected = jax.jit(lambda t, p, display: shadow.grade(t, p, design=oracle, display=display),
                            static_argnums=(2,))
         # Include saturated, signed and neutral samples, plus both tails of the open response.
@@ -63,6 +71,19 @@ class ReferenceTests(unittest.TestCase):
                 if row["mode"] == "aces":
                     out = ref.evaluate_ap1(scene, settings, gamut="ap1")
                     np.testing.assert_allclose(out, expected(theta, scene, True), atol=1.e-9, rtol=1.e-10)
+
+    def test_toning_shadows_fade_and_falling_segment(self):
+        s, low = spec.neutral(203. * 2.**-8.5), spec.neutral(203. * 2.**-5)
+        self.assertEqual(spec.TONING_J[:2], (s, low))
+        heights = np.array([0., s / 4., s / 2., s, (s + low) / 2., low])
+        expected = np.array([0., .15625, .5, 1., .5, 0.])
+        controls = dict(toning_shadows_a=2., toning_shadows_b=-3.)
+        for sign in (1., -1.):
+            points = np.column_stack((sign * heights, np.zeros((len(heights), 2))))
+            moved = ref.evaluate_stage("toning", points, controls)
+            np.testing.assert_allclose(moved[:, 0], points[:, 0], atol=1.e-12)
+            np.testing.assert_allclose(moved[:, 1:], expected[:, None] * [2., -3.], atol=1.e-12)
+            np.testing.assert_allclose(ref.evaluate_stage("toning", moved, controls, inverse=True), points, atol=1.e-12)
 
     def test_solver_records_keep_their_own_grade_and_output_contracts(self):
         # Both solvers use the same internal vector length. Its length must
@@ -143,11 +164,12 @@ class ReferenceTests(unittest.TestCase):
         d = ref.DESIGN
         mse = (1., 2., 3.)
         stamp = fit.provenance(d, dict(mode="aces"), mse)
-        self.assertEqual(stamp["code"], "PG 0.1.1")
+        self.assertEqual(stamp["code"], "PG 0.1.2")
         self.assertEqual(stamp["solver"], pg01_solver.SOLVER)
         self.assertEqual(stamp["metrics"], list(ok_train.METRICS))
-        with self.assertRaises(ValueError):
-            fit.winner(d, "aces", dict(provenance=dict(stamp, code="PG 0.1")), stamp)
+        for previous in ("PG 0.1", "PG 0.1.1"):
+            with self.assertRaises(ValueError):
+                fit.winner(d, "aces", dict(provenance=dict(stamp, code=previous)), stamp)
         scene = self.xyz @ linear.XYZ_D65_TO_AP1.T
         for mode in ("xyz", "aces"):
             theta = ref.parameters(probes.mixed() | probes.OUTPUT)
@@ -159,7 +181,7 @@ class ReferenceTests(unittest.TestCase):
             np.testing.assert_allclose(recovered, scene, atol=1.e-9)
 
     def test_fixture_encoding_and_round_trip(self):
-        self.assertEqual(self.data["model"], "PG 0.1.1")
+        self.assertEqual(self.data["model"], "PG 0.1.2")
         self.assertEqual(len(self.cases), len(self.data["cases"]))
         np.testing.assert_allclose(self.cases["inverse"]["expected_xyz"], self.xyz, atol=1.e-9)
         np.testing.assert_allclose(self.cases["reset"]["expected_xyz"], self.xyz, atol=1.e-9)

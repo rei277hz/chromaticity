@@ -2947,7 +2947,7 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        pivot = self.kernel.pg011_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg013_spec.SATURATION_PIVOT
         samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
         positions = np.linspace(0., 1., 5)
         np.testing.assert_allclose(scope.saturation_position(samples), positions)
@@ -2958,7 +2958,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
         scope = self.appearance_scope
-        pivot = self.kernel.pg011_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg013_spec.SATURATION_PIVOT
         raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
         expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
         points = scope.saturation_position(raw)
@@ -2975,7 +2975,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
         grade = self.kernel.prepare(settings)
         params, result = pack(grade).pixels, grade.forward_rgb(pixels)
-        raw = self.kernel.pg011_spec.SATURATION_PIVOT
+        raw = self.kernel.pg013_spec.SATURATION_PIVOT
         before = scope.saturation_position(raw)
         with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
             self.assertNotEqual(scope.saturation_position(raw), before)
@@ -3031,7 +3031,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.pg011_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg013_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -3131,9 +3131,11 @@ class VectorscopeTests(unittest.TestCase):
         baseline_appearance = self.kernel.prepare(
             self.kernel.Settings(tone=tone),
         ).appearance_rgb(pixels)
-        # Warp density, Toning and both saturation stages preserve J.
+        # Density changes J before Tone. Toning and saturation keep that J.
+        warped = self.kernel.prepare(self.kernel.Settings(warp=settings.warp, tone=tone)).appearance_rgb(pixels)
+        self.assertFalse(np.allclose(final_appearance[..., 0], baseline_appearance[..., 0]))
         self.assertFalse(np.allclose(final_appearance[..., 1:3], baseline_appearance[..., 1:3]))
-        np.testing.assert_array_equal(actual, self.tone_scope.histogram(baseline_appearance, tone))
+        np.testing.assert_array_equal(actual, self.tone_scope.histogram(warped, tone))
         exposed = replace(settings, warp=replace(settings.warp, exposure_stops=(1.,) * 6))
         exposed_appearance = self.kernel.prepare(exposed).appearance_rgb(pixels)
         self.assertFalse(np.array_equal(
@@ -3259,6 +3261,16 @@ class VectorscopeTests(unittest.TestCase):
         runtime.playback_begin(self.FRAME[0])
 
         self.assertNotIn(1, runtime.playback_inputs)
+
+    def test_toning_shadows_drag_uses_the_model_anchors(self):
+        geometry = self.warp_geometry
+        point = (0., float(geometry.saturation_position(1.)))
+        spec = self.kernel.pg013_spec
+        shadow = geometry.center_values(0, point)
+        low = geometry.center_values(1, point)
+        np.testing.assert_allclose(shadow, (spec.neutral(203. * 2.**-9.5), 0.), atol=1.e-12)
+        np.testing.assert_allclose(low, (spec.neutral(203. * 2.**-5.25), 0.), atol=1.e-12)
+        self.assertLess(shadow[0], low[0])
 
     def test_warp_handles_round_trip_at_all_five_toning_destinations(self):
         geometry = self.warp_geometry

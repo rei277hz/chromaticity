@@ -2,8 +2,9 @@
 
 ## Move a hue or its midpoint
 
-Before [Tone](tone.md), **Warp** rotates hues and changes their density while
-preserving JMh lightness J. Density scales colorfulness M. The six
+Before [Tone](tone.md), **Warp** rotates hues and changes their density.
+Raising Density on a positive-lightness color increases colorfulness M
+and lowers lightness J. Hue alone leaves both unchanged. The six
 anchors are Red, Yellow, Green, Cyan,
 Blue and Magenta. Keep them distinct and in circular order. To desaturate
 orange while keeping red and yellow fixed, reduce **Red–Yellow Midpoint Density**.
@@ -22,7 +23,7 @@ center. Check both grays and saturated colors. The tint fades to zero
 at black and continues the final slope above Highlights.
 
 The Toning anchors use 203 nits as their reference. Shadows and Low Midtones
-sit at −16.5 and −5 stops. Midtones sits at −1.75 stops. White and
+sit at −9.5 and −5.25 stops. Midtones sits at −2 stops. White and
 Highlights sit at 203 and 1,000 nits. These positions stay fixed when
 you adjust Toe Lift or move an input on the Tone curve.
 
@@ -30,7 +31,7 @@ you adjust Toe Lift or move an input on the Tone curve.
 
 Use **Saturation** to change overall color intensity. At +1 it doubles
 chroma. **Saturation Contrast** separates stronger colors from weaker ones
-around a fixed raw saturation of \(M/|J| = 0.59\).
+around a fixed raw saturation of \(M/|J| = 0.54\).
 
 In Blender, Appearance Distribution shows raw saturation from 0 to ∞.
 Drag the background horizontally to change Saturation. Pull either cap

@@ -47,7 +47,13 @@ class LUTShaderTests(unittest.TestCase):
             point = (0., 25. * np.cos(np.radians(hue)), 25. * np.sin(np.radians(hue)))
             original = graph._state(*point)
             moved = graph.warp6(original)
-            self.assertAlmostEqual(moved.chroma / 25., np.sqrt(.5 * 2.01) * 2.**.5, delta=2.e-5)
+            # At J = 0 the invariant fixes M. Probe the gain off that plane.
+            self.assertAlmostEqual(moved.chroma, 25., delta=2.e-5)
+            for j in (-40., 40.):
+                probe = graph.warp6(graph._state(j, *point[1:]))
+                ratio = (probe.chroma / probe.j) / (25. / j)
+                self.assertAlmostEqual(ratio, np.sqrt(.5 * 2.01) * 2.**.5, delta=2.e-5)
+                self.assertAlmostEqual(probe.j**2 + 50.*probe.chroma, j**2 + 50.*25., delta=.002)
             moved = graph.regional(graph.tone(moved))
             self.assertEqual(moved.j, 0.)
             np.testing.assert_allclose((moved.j, moved.a, moved.b), grade.forward_chart(np.array(point)),

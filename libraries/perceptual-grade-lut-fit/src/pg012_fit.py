@@ -1,4 +1,4 @@
-"""Train or replay a PG 0.1.1 Grade with a fixed chart and three normalized metrics."""
+"""Train or replay a fixed JMh Grade with three normalized metrics."""
 import argparse
 from dataclasses import dataclass
 from functools import partial
@@ -14,22 +14,35 @@ import jax
 import numpy as np
 
 from . import alt_order_run as run, b22_fit, linear, ok_jmh, ok_score, ok_train, pg01_matrix, pg01_solver
-from . import pg011_model as model, pg011_reference as ref, pg011_spec as spec
+from . import pg012_reference, pg013_reference
+
+
+def reference(d):
+    if d.key == pg013_reference.CODE:
+        if d != pg013_reference.DESIGN:
+            raise ValueError("Expected the adopted PG 0.1.3 positions")
+        return pg013_reference
+    return pg012_reference
 
 
 @dataclass(frozen=True)
 class Objective:
     mse: tuple
-    decode = staticmethod(model.decode)
+    decode = staticmethod(pg012_reference.model.decode)
 
     def predict(self, theta, scene, *, mode, design):
-        rgb = model.grade(theta, scene, design=design, display=mode == "aces")
+        rgb = reference(design).model.grade(theta, scene, design=design, display=mode == "aces")
         xyz = ok_train.viewed(rgb, mode)
         return xyz, ok_train.normalized(ok_train.features(xyz), self.mse)
 
 
 def provenance(d, info, mse):
-    return dict(format_version=7, code=spec.MODEL, inputs=info, design=d.fields(),
+    ref = reference(d)
+    spec, model = ref.spec, ref.model
+    fields = d.fields()
+    if ref is pg013_reference:
+        fields.update(warp_hk=spec.WARP_HK)
+    return dict(format_version=7, code=d.key, inputs=info, design=fields,
                 calibration=ok_jmh.calibration(), black_start=spec.BLACK_START,
                 toe_law="lift", control_names=list(spec.CONTROL_NAMES),
                 output_law="relative-chroma", cone_sha256=model.calibration_sha256(),
@@ -43,6 +56,8 @@ def provenance(d, info, mse):
 
 def winner(d, mode, record, expected):
     """Require both the physical controls and the selected AP1 matrix to replay."""
+    ref = reference(d)
+    model = ref.model
     if record["provenance"] != expected or expected["code"] != d.key:
         raise ValueError("Model, grade, chart, profile or training normalization changed")
     unit = np.asarray(record["fit"]["unit"])
@@ -67,6 +82,7 @@ def winner(d, mode, record, expected):
 
 @partial(jax.jit, static_argnames=("design", "mode"))
 def render(theta, scene, *, design, mode):
+    model = reference(design).model
     opened = model.grade(theta, scene, design=design)
     recovered = model.grade(theta, opened, design=design, inverse=True)
     output = opened if mode == "xyz" else model.grade(theta, scene, design=design, display=True)
@@ -95,6 +111,7 @@ def score(args, d, stamp, mse):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--model", choices=("pg012", "pg013"), required=True)
     for key in ("chart", "grade", "profile"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--mode", choices=("xyz", "aces"), required=True)
@@ -110,6 +127,7 @@ def main():
     args = p.parse_args()
     workers = run.pin(args.lane, 9)
     rows, mse, info = ok_train.training(args.chart, args.grade, args.profile, args.mode)
+    model = (pg013_reference if args.model == "pg013" else pg012_reference).model
     d = model.design()
     stamp = provenance(d, info, mse)
     if args.command == "fit":

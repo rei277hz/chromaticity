@@ -1,4 +1,4 @@
-"""Deterministic public PG 0.1.1 probes generated without any fitted grade or chart."""
+"""Deterministic public PG 0.1.2 probes generated without any fitted grade or chart."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ if __name__ == "__main__":
 
 import numpy as np
 
-from . import pg011_reference as ref, pg011_spec as spec, ap1_guard, pg011_model as model, linear
+from . import pg012_reference as ref, pg012_spec as spec, ap1_guard, pg012_model as model, linear
 
 
 def polar(j, radius, degrees):
@@ -47,7 +47,7 @@ def mixed():
 OUTPUT = dict(compression_strength=.72, compression_knee=.55, compression_density=.35)
 
 
-def cases():
+def cases(ref=ref, spec=spec):
     samples = np.array([[.25, .18, .04], [.15, .07, .42], [.5, .8, .2], [3., 1., .8],
                         [-.09, -.07, -.04], [-.16, .23, .63], [0., 0., 0.],
                         [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.]])
@@ -86,13 +86,13 @@ def cases():
     return results
 
 
-def main():
+def main(ref=ref, spec=spec):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     args.output_dir.mkdir(exist_ok=True, parents=True)
     data = dict(model=ref.CODE, xyz_relative_limit=ref.XYZ_RELATIVE_LIMIT,
-                xyz_absolute_floor=ref.XYZ_ABSOLUTE_FLOOR, cases=cases())
+                xyz_absolute_floor=ref.XYZ_ABSOLUTE_FLOOR, cases=cases(ref, spec))
     (args.output_dir / "fixtures.json").write_text(json.dumps(data, allow_nan=False) + "\n")
 
 

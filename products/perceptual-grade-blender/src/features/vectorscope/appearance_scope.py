@@ -6,7 +6,7 @@ from functools import lru_cache
 import numpy as np
 
 from ...color_core.linear import rgb_to_xyz
-from ...kernel.pg011_spec import SATURATION_PIVOT
+from ...kernel.pg013_spec import SATURATION_PIVOT
 from ...kernel.prepare import encode_cones, prepare_linear
 from .analysis import normalize_histogram, splat_components
 

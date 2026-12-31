@@ -16,7 +16,7 @@ class GeneratorsTest(unittest.TestCase):
     def test_current_reference_and_blender_figure_data(self):
         root = RESOURCES / 'figures'
         data = json.loads((root / 'numerical-data.json').read_text())
-        self.assertEqual(data['model'], 'PG 0.1.1')
+        self.assertEqual(data['model'], 'PG 0.1.3')
         self.assertEqual(data['white_contrast_values'], [-2, 0, 1, 2])
         self.assertEqual(data['lut_size'], 65)
         self.assertEqual(data['lut_preview_size'], 33)
@@ -25,6 +25,8 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(data['warp_exposure_effectiveness'], {
             'neutral_protection': 0.25})
         self.assertEqual(set(data['toning']), {'targets'})
+        np.testing.assert_allclose(data['toning_target_anchors'][:3],
+                                   [4.46149896, 18.11063301, 52.43044847], atol=5e-9, rtol=0)
         self.assertEqual(data['output_rgb_compression'], {
             'channel': 'red', 'peak': 1.0, 'gamut': 'ap1',
             'knees': [0.4, 0.6, 0.8], 'strength': 1.,
@@ -34,7 +36,7 @@ class GeneratorsTest(unittest.TestCase):
             'shadow_saturation': 0.5})
         # These samples catch an incorrect shadow anchor or passing normalized
         # J to the reference API, which takes appearance units.
-        self.assertEqual(data['tone_input_nits'], [203. * 2.**-13.25, 203. * .18, 1000.])
+        self.assertEqual(data['tone_input_nits'], [203. * 2.**-12.5, 203. * .18, 1000.])
         np.testing.assert_allclose(data['tone_targets'][3:], [1., 2.06872036], atol=5e-9, rtol=0)
         curves = np.genfromtxt(root / 'tables/tone-curves.dat', names=True)
         landmarks = np.genfromtxt(root / 'tables/tone-landmarks.dat', names=True)
@@ -84,8 +86,8 @@ class GeneratorsTest(unittest.TestCase):
         self.assertGreater(np.max(np.abs(interpolation['shaped'] - interpolation['physical'])), 1e-3)
         np.testing.assert_allclose(interpolation['physical'][[0, -1]], [0., 1.], atol=1e-14)
         inputs = json.loads((root / 'manifest.json').read_text())['inputs']
-        for name in ('lut-fit/pg011_reference.py', 'lut-fit/pg011_spec.py', 'lut-fit/f9_model.py',
-                     'lut-fit/warp_kernels.py', 'lut-fit/pg011_model.py', 'blender-kernel/lut.py'):
+        for name in ('lut-fit/pg013_reference.py', 'lut-fit/pg013_spec.py', 'lut-fit/f9_model.py',
+                     'lut-fit/warp_kernels.py', 'lut-fit/pg013_model.py', 'blender-kernel/lut.py'):
             self.assertIn(name, inputs)
 
     def test_provenance_is_independent_of_checkout(self):

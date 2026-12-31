@@ -54,7 +54,7 @@ class LUTGPUComputeTests(unittest.TestCase):
             np.testing.assert_array_equal(cube.edge_values[axis][tuple(selected)],
                                           np.diff(cube.values, axis=axis))
 
-    def test_pg011_grade_matches_cpu_in_non_native_basis(self):
+    def test_pg013_grade_matches_cpu_in_non_native_basis(self):
         grade = Settings(
             linear=LinearSettings(exposure=.3),
             warp=Warp6Settings(exposure_stops=(.15, -.1, .2, .1, -.15, 0.),

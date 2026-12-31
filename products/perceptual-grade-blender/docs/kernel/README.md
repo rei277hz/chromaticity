@@ -1,10 +1,10 @@
-# PG 0.1.1 native Grade
+# PG 0.1.3 native Grade
 
-The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg011_reference.py)
-defines the PG 0.1.1 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg011_spec.py)
+The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py)
+defines the PG 0.1.3 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg013_spec.py)
 with the extension. [Grade settings](../../src/kernel/settings.py) remain
-authoritative for each edit. Convert a full slider record with `from_pg011`
-and export a snapshot with `Settings.pg011_controls(output)`.
+authoritative for each edit. Convert a full slider record with `from_pg013`
+and export a snapshot with `Settings.pg013_controls(output)`.
 
 ## Open processing order
 
@@ -15,9 +15,16 @@ and export a snapshot with `Settings.pg011_controls(output)`.
    the two linear Cb/Cr offsets at fixed Y. Balance then scales each
    resulting XYZ reference by `2^(−balance)`. The Gizmo uses the 75% bar
    amplitude only to place its encoded signal targets.
-2. Apply Warp Hue and Density on the input hue sectors at fixed J.
-   Both linear halves of the density interpolation use a single
-   midpoint, avoiding inconsistent half-sector rounding.
+2. Rotate the hue, then apply the Density gain `g` interpolated on the
+   input hue sector. Its two linear halves share one midpoint. Scale J
+   by `s` and both rotated opponents by `g × s` to preserve `J² + 50 M`.
+   With `r = √(J² + 50 M)` and `t = 25 M g / r`, the positive root is
+   `s = r / (√(J² + t²) + t)`. Black remains black. When J is zero the
+   invariant fixes M. Hue alone keeps J and M unchanged. The inverse
+   recovers the input hue and uses the same formula with reciprocal gain.
+   The Compositor uses `J / 32` and `50 / 32²` in this calculation to
+   keep squared HDR values in range across half-precision texture reads.
+   The common scale is unchanged.
 3. Map `|J|` with a monotone rational quadratic spline. Scale J and M
    by the ratio of mapped to input lightness. At J = 0 use the initial
    slope, with its reciprocal for the inverse. Toe Lift shifts the
@@ -28,12 +35,12 @@ and export a snapshot with `Settings.pg011_controls(output)`.
 4. Multiply M by `2^(regional stops × fade)` at fixed hue and J,
    including the full shadow gain at J = 0. The inverse negates the stops.
    Black Level then maps signed J with a moving fade endpoint
-   `E = 36 + 9 × lift / max_lift`, where `max_lift = 45 × (1 − √0.1)`.
+   `E = 35 + 10 × lift / max_lift`, where `max_lift = 45 × (1 − √0.1)`.
 5. Select Toning offsets by post-lift `|J|`. Smoothstep from zero to
    Shadows, interpolate linearly through Low Midtones, Midtones, White
    and Highlights, then continue the final line. Add the interpolated
    offset to the native M opponents. The inverse subtracts it.
-6. Apply Saturation Contrast about the raw pivot `M / |J| = 0.59`, then
+6. Apply Saturation Contrast about the raw pivot `M / |J| = 0.54`, then
    multiply chroma by the global Saturation gain. Only Gizmo drawing
    and pointer handling convert saturation to a screen position.
 7. Apply Warp Exposure on the final hue and decode back to working RGB.
@@ -59,11 +66,11 @@ rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Preparation schema 10, manifest schema 22,
-marker v26, kernel schema 34 and parameter schema 29 identify the current
+topology and owned resources. Preparation schema 12, manifest schema 24,
+marker v28, kernel schema 36 and parameter schema 31 identify the current
 model and graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups. Stack composition
-schema 23, inverse schema 18 and Bake fingerprint schema 15 invalidate
+schema 25, inverse schema 20 and Bake fingerprint schema 17 invalidate
 LUTs and images prepared under the previous model.
 
 ## Verification
@@ -90,7 +97,7 @@ full Strength bounds it by the sampled capacity, and clipping is idempotent.
 Clipping loses information, so Output is excluded from this inverse claim.
 
 The [Warp and Tone](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)
-proofs include positive centered gains and Tone's limiting gain at J = 0.
+proofs cover the Density invariant, reciprocal scaling and Tone's limiting gain at J = 0.
 [Regional saturation](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Regional.lean)
 retains the shadow gain on that plane. The proofs concern real arithmetic.
 Stored FP32 colors near a zero cone response can still have substantial

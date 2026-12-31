@@ -22,7 +22,7 @@ layout or meaning depends on the host UI.
 ## Resolve DCTL controls
 
 DCTL UI declarations take their controls from
-`libraries/perceptual-grade-lut-fit/src/pg011_spec.py`. The catalog in
+`libraries/perceptual-grade-lut-fit/src/pg013_spec.py`. The catalog in
 `products/perceptual-grade-dctl/src/cone-locales.json` supplies the
 English and Simplified Chinese labels. The DCTL interface tests check generated
 declarations, slider types, counts, and locale coverage. Numerical and

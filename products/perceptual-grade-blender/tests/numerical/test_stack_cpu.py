@@ -12,7 +12,7 @@ from color_tools.kernel.settings import (
     Settings,
     ToneSettings,
     Warp6Settings,
-    from_pg011,
+    from_pg013,
 )
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
@@ -30,12 +30,12 @@ def bake_until_receipt(job, expected_quality):
 
 
 class CPUStackLUTTests(unittest.TestCase):
-    def test_stack_vertices_use_the_live_pg011_forward_and_inverse(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "pg011-fixtures.json").read_text())
+    def test_stack_vertices_use_the_live_pg013_forward_and_inverse(self):
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg013-fixtures.json").read_text())
         mixed = {case["name"]: case for case in report["cases"]}
         for name in ("mixed", "inverse"):
             case = mixed[name]
-            settings, _ = from_pg011(case["controls"])
+            settings, _ = from_pg013(case["controls"])
             grade = prepare(settings)
             direction = "INVERSE" if case["inverse"] else "FORWARD"
             job = StackCPUBackend().create_prepared(

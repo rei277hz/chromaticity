@@ -10,14 +10,14 @@ from typing import Optional
 
 import numpy as np
 
-from . import pg011_spec as spec
+from . import pg013_spec as spec
 from .prepare import PreparedGrade, regional_gain, regional_position
 from .warp6 import sectors
 from .grade_bindings import PARAMETER_IMAGE, PARAMETER_ROLE
 from .tables import TEXTURE_WIDTH, readonly
 
 
-PARAMETER_SCHEMA = 29
+PARAMETER_SCHEMA = 31
 PARAMETER_SHAPE = (1, TEXTURE_WIDTH, 4)
 PARAMETER_CONTENT_SIGNATURE = "_perceptual_grade_parameter_content_signature"
 PARAMETER_BUNDLE_SIGNATURE = "_perceptual_grade_parameter_bundle_signature"

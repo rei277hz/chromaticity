@@ -15,7 +15,7 @@ class ToneControlTests(unittest.TestCase):
         minimum_values = (TONE_LIMITS[0][1], TONE_LIMITS[1][0], TONE_LIMITS[2][0])
         np.testing.assert_allclose(ToneSettings(input_ev=minimum_values).input_nits,
                                    (.00125, .1, 203.6))
-        np.testing.assert_allclose(ToneSettings().input_nits, (203. * 2.**-13.25, 36.54, 1000.))
+        np.testing.assert_allclose(ToneSettings().input_nits, (203. * 2.**-12.5, 36.54, 1000.))
         for index, (low, _) in enumerate(TONE_LIMITS):
             values = list(minimum_values)
             values[index] = low - .001

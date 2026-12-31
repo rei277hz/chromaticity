@@ -21,7 +21,7 @@ capacity \(B=B(h,j)\). A ratio \(M/B=1\) places a positive-lightness color
 at the estimated boundary. For negative \(J\), the model uses the same
 capacity at \(|J|\) and preserves the sign of lightness.
 
-## PG 0.1.1 Output shoulder
+## PG 0.1.3 Output shoulder
 
 Compression Knee \(K\) selects a start \(s=K B\). Chroma at or below
 the start passes through. Above it, the half-power shoulder uses excess

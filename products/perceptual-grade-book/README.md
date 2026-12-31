@@ -7,7 +7,7 @@ Report covers the analytic reference, Blender runtime, and Resolve DCTL
 product. Both follow Perceptual Grade's current controls and implementation
 contracts.
 
-The PG 0.1.1 reference in `libraries/perceptual-grade-lut-fit` defines
+The PG 0.1.3 reference in `libraries/perceptual-grade-lut-fit` defines
 the common grading model for Blender and the Resolve DCTL.
 The Blender and DCTL sources, requirements, and tests define their respective
 host behavior. The Technical Report records source and test evidence for

@@ -189,7 +189,7 @@ class GizmoGeometryTests(unittest.TestCase):
 
     def test_high_black_floor_does_not_hide_the_toe_target(self):
         g = self.tone_geometry
-        tone = self.settings.ToneSettings(input_ev=(0., -8., 0.), merged_black_level=self.kernel.pg011_spec.MAX_BLACK)
+        tone = self.settings.ToneSettings(input_ev=(0., -8., 0.), merged_black_level=self.kernel.pg013_spec.MAX_BLACK)
         sources, targets = self.geometry.tone_anchor_levels(self.geometry.tone_model(tone))
         for box in self.tone_boxes():
             rect = box["curve"]
@@ -201,7 +201,7 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_toe_drag_picks_closest_combined_response_and_pins_upper_curve(self):
         g = self.tone_geometry
         rect = (0., 0., 640., 640.)
-        for level in (0., 15., self.kernel.pg011_spec.MAX_BLACK):
+        for level in (0., 15., self.kernel.pg013_spec.MAX_BLACK):
             for ev in (-4., 0., 2.):
                 tone = self.settings.ToneSettings(input_ev=(ev, .25, 0.), merged_black_level=level)
                 model = self.geometry.tone_model(tone)
@@ -264,7 +264,7 @@ class GizmoGeometryTests(unittest.TestCase):
                         edited = self.geometry.tone_model(replace(tone, input_ev=tuple(values)))
                         self.assertAlmostEqual(edited.source[index + 1] - model.source[index + 1],
                                                -.01 * self.geometry.tone_peak_j(tone))
-                    low, high = self.kernel.pg011_spec.LIMITS[name]
+                    low, high = self.kernel.pg013_spec.LIMITS[name]
                     self.assertAlmostEqual(drag(width * 5, width * 5), high)
                     self.assertAlmostEqual(drag(-width * 5, -width * 5), low)
             maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
@@ -282,7 +282,7 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_regional_contours_match_the_grade_at_post_tone_brightness(self):
         g = self.distribution_geometry
         rect = (0., 0., 1., 1.)
-        levels = np.linspace(.01, self.kernel.pg011_spec.REGIONAL_PEAK, 501)
+        levels = np.linspace(.01, self.kernel.pg013_spec.REGIONAL_PEAK, 501)
         samples = np.broadcast_to(g._SAMPLES[:, None, :], (len(g._SAMPLES), len(levels), 3))
         ray = samples * levels[None, :, None]
         for shadow, highlight, contrast, stops in (
@@ -334,7 +334,7 @@ class GizmoGeometryTests(unittest.TestCase):
         positions = np.array((.25, .5, .75))
         samples = np.zeros((3, 3))
         samples[:, 0] = 50.
-        samples[:, 1] = 50. * self.kernel.pg011_spec.SATURATION_PIVOT * np.array((.5, 1., 2.))
+        samples[:, 1] = 50. * self.kernel.pg013_spec.SATURATION_PIVOT * np.array((.5, 1., 2.))
         for contrast, stops in ((.1, -2.), (.1, 2.), (1., 0.), (1., -1.),
                                 (1.75, .375), (4., -2.), (4., 2.)):
             appearance = self.settings.AppearanceSettings(saturation_contrast=contrast, saturation_stops=stops)
@@ -408,7 +408,7 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_saturation_axis_labels_show_raw_values_and_regional_readouts_show_stops(self):
         display = self.display
         settings = self.kernel.Settings()
-        p = self.kernel.pg011_spec.SATURATION_PIVOT
+        p = self.kernel.pg013_spec.SATURATION_PIVOT
         for rect, scale in self.distribution_plots():
             box = self.geometry.layout("TONE", 1200 * scale, 900 * scale, scale)
             box["appearance"] = rect

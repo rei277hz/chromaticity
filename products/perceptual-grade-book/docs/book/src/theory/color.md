@@ -1,6 +1,6 @@
 # Warp, Toning and Appearance
 
-The PG 0.1.1 reference and both host implementations operate in the open
+The PG 0.1.3 reference and both host implementations operate in the open
 chart \((J,a,b)\). Warp has two positions in the sequence. Hue and
 Density precede [Tone](tone.md). Exposure follows global saturation.
 
@@ -19,14 +19,25 @@ A midpoint adjustment of \(m\) stops sets the gain between two primary
 anchors to \(2^m\sqrt{g_0g_1}\). Interpolate gain linearly on each half of
 the source sector. Evaluate both halves as offsets from their common
 midpoint so that roundoff near a half-sector cannot select the opposite
-endpoint. Rotate and scale the opponent pair at fixed \(J\).
-The inverse recovers the source angle first, so it can use the same density
-interpolation.
+endpoint. Rotate the opponent pair, multiply it by \(g\), then scale
+all three coordinates by \(s\) to preserve \(J^2+50M\). For a nonblack
+pixel the positive solution of \(J^2 s^2+50gMs=J^2+50M\) is
+
+$$
+r=\sqrt{J^2+50M},\qquad t=25gM/r,\qquad
+s=\frac{r}{\sqrt{J^2+t^2}+t}.
+$$
+
+This flat Helmholtz–Kohlrausch compensation acts only in Warp Density.
+For positive J, raising Density lowers J as M increases. The sign of J
+is preserved. On the J = 0 plane, M stays fixed. Black stays black.
+The inverse recovers the source hue and applies the same rule with the
+reciprocal gain at that hue.
 See the [Warp certificate](../development/policies.md#warp-projection-certify-each-complete-grade).
 
 ## Toning
 
-Black Level precedes Toning. The five anchors are −16.5, −5, −1.75 and 0 stops
+Black Level precedes Toning. The five anchors are −9.5, −5.25, −2 and 0 stops
 relative to 203 nits, then 1,000 nits. Convert these to neutral lightness.
 Interpolate the five Cartesian opponent offsets in \(|J|\) and add
 the resulting pair directly to the pixel's \(a,b\) coordinates.
@@ -43,7 +54,7 @@ leaves signed \(J\) unchanged.
 ## Appearance
 
 Global saturation preserves hue and \(J\). **Saturation Contrast** defaults
-to 1 and holds native saturation \(p=0.59\) fixed. The pivot chroma
+to 1 and holds native saturation \(p=0.54\) fixed. The pivot chroma
 depends only on this constant and the pixel's absolute lightness.
 
 $$
@@ -73,8 +84,8 @@ contrast at the same pivot.
 
 Before Black Level, map \(|J|\) to a smooth coordinate with White at
 0.8 and the 1,000-nit reference at 1. Shadow Saturation applies fully
-through 0.1 and fades to zero at 0.375, bending at 0.175. Highlight
-Saturation rises from 0.375 to 1, bending at 0.525. Each ramp integrates
+through 0.075 and fades to zero at 0.375, bending at 0.15. Highlight
+Saturation rises from 0.375 to 1, bending at 0.5. Each ramp integrates
 a smoothstep on either side of its bend, joining with continuous curvature.
 
 Both controls range from −2 to +2 stops. For active value \(d\) and

@@ -11,7 +11,7 @@ import numpy as np
 
 from color_tools.color_core import linear as color
 from color_tools.perceptual_grade_lut_fit import (
-    pg01_linear, pg011_reference as ref, pg011_spec as spec, pg011_model,
+    pg01_linear, pg013_reference as ref, pg013_spec as spec, pg013_model,
     ok_jmh, control_protection, f9_model, linear, warp_kernels, warp_pipeline,
 )
 from color_tools.kernel import lut
@@ -304,9 +304,9 @@ def main(argv=None):
     manifest(args.output_dir,
              [args.style, Path(__file__),
               *(Path(module.__file__) for module in (
-                  ref, spec, linear, pg01_linear, f9_model, pg011_model, ok_jmh,
+                  ref, spec, linear, pg01_linear, f9_model, pg013_model, ok_jmh,
                   control_protection, warp_kernels, warp_pipeline, color, lut))],
-             "PG 0.1.1 and Blender LUT figures and PGFPlots sources",
+             "PG 0.1.3 and Blender LUT figures and PGFPlots sources",
              {"plot-style": args.style.parent, "generators": Path(__file__).parent,
               "lut-fit": Path(ref.__file__).parent,
               "color-core": Path(color.__file__).parent,

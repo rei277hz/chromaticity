@@ -5,7 +5,7 @@ icons, and policy diagrams. Source producers declare their inputs explicitly, so
 media changes rebuild their outputs while chapter-only edits do not. Provenance
 records stable logical paths instead of checkout or sandbox paths.
 
-The numerical producer samples the PG 0.1.1 reference for Linear, Tone,
+The numerical producer samples the PG 0.1.3 reference for Linear, Tone,
 Toning, Appearance, Warp Exposure, RGB Output, and Blender LUT
 behavior. Its two LUT figures read the live Blender kernel's 65-point ACEScg axis
 and interpolation address. All figures declare current-reference scope in

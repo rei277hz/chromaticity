@@ -8,7 +8,7 @@ from functools import lru_cache
 import math
 
 from ...kernel.prepare import black_level, prepare_tone
-from ...kernel.pg011_spec import LIMITS
+from ...kernel.pg013_spec import LIMITS
 from ...kernel.warp6 import FIELD_RANGES
 from ...kernel.settings import OUTPUT_LIMITS
 from . import output_scope

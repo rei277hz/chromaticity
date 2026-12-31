@@ -1,7 +1,7 @@
-# PG 0.1.1 Grade parameters
+# PG 0.1.3 Grade parameters
 
 Each of the two Grade banks contains one 512 × 1 RGBA32F image of
-8,192 bytes. Schema 29 packs an exact Tone spline and the parameters
+8,192 bytes. Schema 31 packs an exact Tone spline and the parameters
 for every open stage. The consuming node supplies [Output](OUTPUT.md)
 through private inputs.
 
@@ -56,7 +56,7 @@ The gain scales all three chart coordinates.
 
 Regional saturation preserves J. At full weight, one stop doubles M,
 including for chromatic inputs at J = 0. The global contrast pivot
-is `M / |J| = 0.59`.
+is `M / |J| = 0.54`.
 For native evaluation, preparation samples the gain at four equally
 spaced points per interval in absolute J, from zero to the 1,000-nit
 landmark. A single nearest texel read and three multiply-adds approximate

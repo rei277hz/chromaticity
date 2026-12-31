@@ -1,11 +1,11 @@
-"""PG 0.1.1 hue spline, twelve density knots and independent final-hue exposure."""
+"""PG 0.1.3 hue spline, twelve density knots and independent final-hue exposure."""
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
 import numpy as np
 
-from . import pg011_spec as spec
+from . import pg013_spec as spec
 
 
 ANCHOR_DEGREES = spec.HUE_ANGLES
@@ -158,7 +158,18 @@ def apply_state(state, settings, *, invert=False):
         left, center, right = np.moveaxis(wheel[i, 2, :3], -1, 0)
         x = 2. * t - 1.
         gain = center + np.maximum(-x, 0.) * (left - center) + np.maximum(x, 0.) * (right - center)
-        out[..., 1:] *= (1./gain if invert else gain)[..., None]
+        if invert:
+            gain = 1. / gain
+        # Preserve J² + k M on the new ray. Divide by sqrt(energy) first
+        # so the positive root never needs a fourth power of J.
+        j = q[..., 0]
+        km = spec.WARP_HK * np.hypot(a, b)
+        root = np.hypot(j, np.sqrt(km))
+        half = np.divide(.5 * km * gain, root, out=np.zeros_like(root), where=root > 0.)
+        scale = np.divide(root, np.hypot(j, half) + half, out=np.ones_like(root),
+                          where=(root > 0.) & (gain != 1.))
+        out[..., 0] *= scale
+        out[..., 1:] *= (gain * scale)[..., None]
     return out
 
 

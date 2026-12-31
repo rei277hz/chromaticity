@@ -7,7 +7,7 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## PG 0.1.1 native graphs
+## PG 0.1.3 native graphs
 
 The generated template report counts every live node, including Output
 and validity checks. Pixel operations count scalar work downstream of
@@ -16,14 +16,17 @@ are cost estimates. They do not measure rendering time.
 
 | Native Grade graph | Nodes | Pixel operations | CPU weight | GPU weight |
 | --- | ---: | ---: | ---: | ---: |
-| Compositor | 607 | 716 | 1,355 | 1,069 |
-| Shader | 635 | 756 | 1,403 | 1,133 |
+| Compositor | 620 | 731 | 1,386 | 1,096 |
+| Shader | 647 | 770 | 1,433 | 1,159 |
 
 The first signed JMh implementation used 698 and 726 nodes respectively.
 Reusing the post-Exposure coordinates at Output, evaluating the cone
 continuation as vector operations and preparing regional gain in the
-existing parameter bank remove 91 nodes in each editor. The two
-capacity lookups together still read six texels. The complete Stack
+existing parameter bank removed 91 nodes in each editor. Preserving
+`J² + 50 M` in Warp Density adds 12 nodes and 14 scalar operations
+in Shader. Compositor uses one more multiplication to keep HDR
+intermediates in range in Auto. The two capacity lookups still read
+six texels. The complete Stack
 graphs use 556 and 519 nodes. A Stack encodes its interpolated RGB
 before applying Output.
 
@@ -35,7 +38,7 @@ buck2 build --remote-only '//products/perceptual-grade-blender:node_templates[re
 
 ## Historical PG 0.1 in Blender 5.2.6
 
-The node counts, timings and saved baseline below predate PG 0.1.1.
+The node counts, timings and saved baseline below predate signed JMh.
 Use the current structure report to measure the signed JMh templates.
 
 | Native graph | Nodes | Pixel operations | CPU weight | GPU weight |

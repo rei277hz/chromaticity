@@ -6,7 +6,7 @@ Perceptual Grade 由 Rei277Hz 及其贡献者开发。当前解析式参考实�
 
 ## 色彩外观
 
-PG 0.1.1 以美国电影艺术与科学学院的 [ACES 2 JMh 转换](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
+PG 0.1.3 以美国电影艺术与科学学院的 [ACES 2 JMh 转换](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
 为基础。为适应场景线性调色，Perceptual Grade 将其扩展到带符号的明度和无上限的响应。
 以下文献介绍相关色彩外观模型的背景。
 

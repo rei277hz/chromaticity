@@ -286,7 +286,7 @@ def main():
             "update_interval_ms": config.get("interval_ms", 50.),
             "capture_interval_ms": config.get("capture_interval_ms", 5.),
             "drag_motion": "alternating endpoint scrub through a held native numeric slider",
-            "reference": "lut-fit PG 0.1.1 reference with spatial in-gamut patches",
+            "reference": "lut-fit PG 0.1.3 reference with spatial in-gamut patches",
             "observer_off": "external capture disabled; Image Editor draw cadence retained; acceptance snapshots disabled",
         }
         report["profile"]["baseline_settings"] = asdict(nodes._grade_settings(grade, nodes._working_space()))
@@ -632,7 +632,7 @@ def main():
                     cache_settings(sig, settings)
                 unique = {sig: palette_cache[sig] for sig, _settings in calibration_callbacks[before:]}
                 if len(unique) != 3:
-                    accepted = [settings.pg011_controls()[control] for _, settings in calibration_callbacks[before:]]
+                    accepted = [settings.pg013_controls()[control] for _, settings in calibration_callbacks[before:]]
                     raise RuntimeError(f"{control} needs three distinct endpoints; accepted {accepted}")
                 values = list(unique.values())
                 for index, left in enumerate(values):
@@ -640,7 +640,7 @@ def main():
                            for right in values[index + 1:]):
                         raise RuntimeError("Calibrated slider endpoints are not distinguishable within tolerance")
                 report["profile"]["calibrated_endpoints"][control] = [
-                    {"value": settings.pg011_controls()[control],
+                    {"value": settings.pg013_controls()[control],
                      "expected": palette_cache[sig]}
                     for sig, settings in calibration_callbacks[before:]
                 ]

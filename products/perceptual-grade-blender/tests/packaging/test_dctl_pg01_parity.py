@@ -1,4 +1,4 @@
-"""Cross-check the shipped PG 0.1.1 DCTL, Blender kernel and LUT-fit reference."""
+"""Cross-check the shipped PG 0.1.3 DCTL, Blender kernel and LUT-fit reference."""
 
 from importlib.resources import files
 import json
@@ -6,7 +6,9 @@ import unittest
 
 import numpy as np
 
-from color_tools.kernel import AppearanceSettings, LinearSettings, Settings, ToneSettings, Warp6Settings, prepare
+from color_tools.kernel import (
+    AppearanceSettings, LinearSettings, Settings, ToneSettings, ToningSettings, Warp6Settings, prepare,
+)
 from tests.support import dctl, oracle
 
 
@@ -28,7 +30,7 @@ class StandardDCTLParityTests(unittest.TestCase):
         controls = dctl.controls(english)
         # The mixed AP1 grade exercises the open controls and Output.
         self.assertEqual({item["name"] for item in controls},
-                         {"ui_" + name for name in Settings().pg011_controls()}
+                         {"ui_" + name for name in Settings().pg013_controls()}
                          | {"ui_clip_negative", "ui_mode", "ui_tone_curve_overlay"})
         self.assertTrue(set(self.report["controls"]["ap1"]) <= {item["name"] for item in controls})
         for en, zh in zip(controls, dctl.controls(chinese), strict=True):
@@ -42,7 +44,7 @@ class StandardDCTLParityTests(unittest.TestCase):
 
     def test_pg01_parity_and_open_round_trips(self):
         report = self.report
-        self.assertEqual(report["model"], "PG 0.1.1")
+        self.assertEqual(report["model"], "PG 0.1.3")
         self.assertGreaterEqual(report["samples"], 2190)
         self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
@@ -68,16 +70,18 @@ class StandardDCTLParityTests(unittest.TestCase):
             midpoint_hue=(0., 0., -60., 0., 0., 0.),
             midpoint_density=(0., 0., 0., 0., 0., -.7),
         )
-        axis = np.array([0., .001, .04, .18, 1., 5.])
+        axis = np.array([0., .001, 2.**-9.5, .04, .18, 1., 5.])
         rgb = np.stack(np.meshgrid(axis, axis, axis), axis=-1).reshape(-1, 3)
         appearance = AppearanceSettings(shadow_saturation=-2., highlight_saturation=2.,
                                         saturation_contrast=1.3, saturation_stops=-.4)
         linear = LinearSettings(balance=(.4, -.2), spread=(-35., 125.), heading=(18., -9.))
+        toning = ToningSettings(((1.5, -.75), (-.5, 1.), (0., 0.), (0., 0.), (0., 0.)))
         for settings in (Settings(linear=linear), Settings(tone=tone), Settings(warp=warp),
+                         Settings(toning=toning),
                          Settings(tone=tone, warp=warp),
                          Settings(appearance=appearance), Settings(tone=tone, appearance=appearance)):
             grade = prepare(settings)
-            controls = {"ui_" + key: value for key, value in settings.pg011_controls().items()}
+            controls = {"ui_" + key: value for key, value in settings.pg013_controls().items()}
             xyz = (rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
             rgba = np.column_stack((xyz @ grade.linear.xyz_to_rgb.T, np.ones(len(xyz))))
             for mode, apply in enumerate((grade.forward_rgb, grade.inverse_rgb)):

@@ -1,6 +1,6 @@
 # Appearance coordinates and grading
 
-PG 0.1.1 grades in a signed version of the ACES 2 JMh input coordinates.
+PG 0.1.3 grades in a signed version of the ACES 2 JMh input coordinates.
 Lightness \(J\) measures the achromatic response. Colorfulness \(M\) is the
 radius in the opponent plane and hue \(h\) is its direction. In Cartesian
 form the Grade stores \(a=M\cos h\) and \(b=M\sin h\). Throughout this report,

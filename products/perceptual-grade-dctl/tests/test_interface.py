@@ -1,9 +1,9 @@
-"""Check the PG 0.1.1 model and the three public Output sliders."""
+"""Check the PG 0.1.3 model and the three public Output sliders."""
 from collections import Counter
 import re
 import unittest
 
-from color_tools.perceptual_grade_lut_fit import pg011_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg013_spec as spec
 from tests.support import oracle
 from tests.support.dctl import LOCALES, body, entry, filename
 
@@ -37,10 +37,12 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertNotIn("ui_input_low_midtones_ev", source)
             self.assertIn("ui_toe_lift_ev", source)
             self.assertNotIn("J_A", source)
-            self.assertNotIn("PG_HK", source)
+            self.assertIn("PG_WARP_HK", source)
+            self.assertEqual(spec.WARP_HK, 50.)
             self.assertIn("PG_SATURATION_PIVOT", source)
             output = source.split("float3 pg_output_chart(", 1)[1].split("float3 pg_output_clip(", 1)[0]
             self.assertEqual(output.count("pg_gamut_capacity("), 2)
+            self.assertNotIn("PG_WARP_HK", output)
             self.assertNotRegex(output, r"\b(for|while)\s*\(")
             self.assertEqual(body(source), body(oracle.source()))
             self.assertEqual(entry(source), entry(oracle.source()))

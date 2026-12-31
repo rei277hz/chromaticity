@@ -6,7 +6,7 @@ targets that exercise the changed product contract.
 ## DCTL, fitter and reference model
 
 The Resolve numerical tests compare the compiled float32 transform with
-the float64 PG 0.1.1 model. Check Open Forward, Open Inverse and the three
+the float64 PG 0.1.3 model. Check Open Forward, Open Inverse and the three
 forward gamut modes. Exercise both Density limits and Clip Negative.
 The quality report separates float32 implementation error from float64
 round-trip error. Blender tests use public fixtures from that same
@@ -17,7 +17,7 @@ no training images.
 ```sh
 buck2 test --remote-only \
   //products/perceptual-grade-dctl/tests:numerical \
-  //libraries/perceptual-grade-lut-fit:pg011_reference_tests \
+  //libraries/perceptual-grade-lut-fit:pg013_reference_tests \
   //products/perceptual-grade-blender/tests:dctl_pg01_parity
 buck2 build --remote-only //products/perceptual-grade-blender:pg01_proof
 ```

@@ -1,4 +1,4 @@
-"""Audit the exact capacity table used by all three PG 0.1.1 implementations."""
+"""Audit the exact capacity table used by all three PG 0.1.2 implementations."""
 import json
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import jax
 import numpy as np
 
 from color_tools.perceptual_grade_lut_fit import (
-    ok_jmh, ok_model, pg011_model as model, pg011_reference as ref, pg011_spec as spec,
+    ok_jmh, ok_model, pg012_model as model, pg012_reference as ref, pg012_spec as spec,
 )
 
 

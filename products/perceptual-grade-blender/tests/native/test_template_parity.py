@@ -7,7 +7,7 @@ import numpy as np
 
 from color_tools.kernel import (
     AppearanceSettings, OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
-    pg011_spec, inspect_output_rgb, output_rgb, prepare,
+    pg013_spec, inspect_output_rgb, output_rgb, prepare,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
@@ -124,7 +124,7 @@ class TemplateParityTests(unittest.TestCase):
         angles = np.deg2rad((np.arange(0., 360., 30.)[:, None] + offsets).ravel())
         wheel = np.column_stack((np.full_like(angles, 48.), 20.*np.cos(angles), 20.*np.sin(angles)))
         tone = grade.tone.source[1:] * 100.
-        heights = np.r_[tone, grade.tone.inverse(pg011_spec.TONING_J)]
+        heights = np.r_[tone, grade.tone.inverse(pg013_spec.TONING_J)]
         heights = (heights[:, None] + offsets).ravel()
         heights = np.r_[heights, -heights]
         neutral = np.column_stack((heights, np.zeros((len(heights), 2))))

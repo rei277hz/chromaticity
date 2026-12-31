@@ -37,7 +37,7 @@ export_file(
 
 TOOLS = {
     "figures": [
-        "//libraries/perceptual-grade-lut-fit:pg011_reference",
+        "//libraries/perceptual-grade-lut-fit:pg013_reference",
         "//libraries/perceptual-grade-lut-fit:pg01_linear",
         "//products/perceptual-grade-blender:kernel_code",
     ],

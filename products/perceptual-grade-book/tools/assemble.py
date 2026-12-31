@@ -23,7 +23,7 @@ BOOKS = {
         "title": "Perceptual Grade Technical Report",
         "description": (
             "The analytic reference, Blender runtime, "
-            "and the PG 0.1.1 grading model in the Resolve DCTL."
+            "and the PG 0.1.3 grading model in the Resolve DCTL."
         ),
         "summary_sources": {"en": "src/report/SUMMARY.md"},
     },

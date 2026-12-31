@@ -7,7 +7,7 @@ analytic reference and product adapters are maintained in the
 
 ## Color appearance
 
-PG 0.1.1 uses the Academy's [ACES 2 JMh conversion](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
+PG 0.1.3 uses the Academy's [ACES 2 JMh conversion](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
 as its starting point. Perceptual Grade extends the conversion to signed
 lightness and an unbounded response for scene-linear grading. The works
 below give background on related appearance models.

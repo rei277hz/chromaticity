@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ...kernel.pg011_spec import TONING_J
+from ...kernel.pg013_spec import TONING_J
 from . import analysis, appearance_scope
 
 
