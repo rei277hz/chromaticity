@@ -33,29 +33,57 @@ class PG_OT_toggle_vectorscope(bpy.types.Operator):
     bl_translation_context = localization.CONTEXT
     bl_options = {"INTERNAL"}
 
+    # A click on an inactive node can activate it before Blender executes
+    # the button. Preserve the action shown on that button at draw time.
+    show_node: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
+
     @classmethod
     def poll(cls, context):
         return not _shutting_down and editor.is_node_editor(context) and (
             editor.key(context.window, context.area) in _editors
+            or getattr(context, "pg_gizmo_node", None) is not None
             or editor.selected(context.space_data) is not None)
 
     def execute(self, context):
         key = editor.key(context.window, context.area)
-        if key in _editors:
+        show = key not in _editors
+        if self.properties.is_property_set("show_node"):
+            node = getattr(context, "pg_gizmo_node", None)
+            tree = context.space_data.edit_tree
+            if (node is None or tree is None or node.id_data != tree
+                    or tree.nodes.get(node.name) != node):
+                return {"CANCELLED"}
+            show = self.show_node
+            if show:
+                if key in _editors:
+                    _release(key)
+                node.select = True
+                tree.nodes.active = node
+            elif node != editor.selected(context.space_data):
+                return {"CANCELLED"}
+        if not show:
             _close(key)
         else:
-            _editors[key] = editor.Preferences()
+            _editors.setdefault(key, editor.Preferences())
             _runtime.focus(key)
             _ensure_timer()
         context.area.tag_redraw()
         return {"FINISHED"}
 
 
-def draw_toggle(layout, context, node):
-    if editor.is_node_editor(context) and node == editor.selected(context.space_data):
-        enabled = editor.key(context.window, context.area) in _editors
-        layout.operator(PG_OT_toggle_vectorscope.bl_idname, depress=enabled,
-                        icon="HIDE_OFF" if enabled else "HIDE_ON")
+def draw_toggle(layout, context, node=None):
+    if not editor.is_node_editor(context):
+        return
+    enabled = editor.key(context.window, context.area) in _editors
+    if node is None:
+        layout.operator(PG_OT_toggle_vectorscope.bl_idname, depress=enabled, icon="GREASEPENCIL")
+        return
+    button = layout.row(align=True)
+    button.context_pointer_set("pg_gizmo_node", node)
+    active = enabled and node == editor.selected(context.space_data)
+    op = button.operator(PG_OT_toggle_vectorscope.bl_idname, text="", depress=active,
+                         icon="GREASEPENCIL")
+    op.show_node = not active
 
 
 def remember_viewport(window, x, y):

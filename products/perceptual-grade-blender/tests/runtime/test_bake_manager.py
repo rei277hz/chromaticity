@@ -989,6 +989,45 @@ class BakeManagerTests(unittest.TestCase):
         controller.manager = self.manager
         return controller
 
+    def test_progress_tracks_request_through_queue_cancel_and_retirement(self):
+        controller = self.controller_for(None, None)
+        controller.redraw = Mock()
+        node = self.node(1)
+        self.assertIsNone(controller.progress(node))
+        with (patch.object(self.module, "monotonic", return_value=100.),
+              patch.object(self.controller, "monotonic", return_value=100.) as clock):
+            self.request(node, defer_snapshot=True, prepare_kernels=lambda *_: True)
+            first = controller.progress(node)
+            self.assertEqual((first.state.phase, first.seconds), ("queued", 0))
+            self.assertTrue(first.cancellable)
+            self.assertTrue(controller.cancel(node, first.request_id))
+            self.assertIsNone(controller.progress(node))
+            self.request(node)
+            second = controller.progress(node)
+            self.assertNotEqual(second.request_id, first.request_id)
+            self.assertFalse(controller.cancel(node, first.request_id))
+            self.assertEqual(second.state.phase, "frozen")
+            controller._scheduler_jobs_advance()
+            self.assertEqual(controller.progress(node).state.phase, "running")
+            controller.redraw.reset_mock()
+            clock.return_value = 100.9
+            controller._scheduler_jobs_advance()
+            controller.redraw.assert_not_called()
+            clock.return_value = 177.3
+            controller._scheduler_jobs_advance()
+            controller.redraw.assert_called_once_with()
+            self.assertEqual(controller.progress(node).seconds, 77)
+            self.assertTrue(controller.cancel(node, second.request_id))
+            self.assertEqual(controller.progress(node).state.phase, "cancelling")
+            self.assertFalse(controller.progress(node).cancellable)
+            self.assertFalse(controller.cancel(node, second.request_id))
+            self.assertEqual(self.backend.jobs[0].cancel_calls, 1)
+            self.backend.jobs[0].finished = True
+            controller._scheduler_jobs_advance()
+            self.assertIsNone(controller.progress(node))
+            self.assertFalse(controller.cancel(node, second.request_id))
+            self.assertNotIn("publish", self.events)
+
     def test_missing_reader_requires_a_complete_inventory(self):
         controller = self.controller_for(None, None)
         controller.pending_invalidations.add(1)

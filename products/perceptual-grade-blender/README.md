@@ -3,9 +3,15 @@
 Install the extension ZIP with **Install from Disk** in Blender's Extensions
 preferences. In the Shader Editor or Compositor, choose **Add → Color → Grade**
 and connect scene-linear RGB. Choose an existing Grade or click **New Grade**.
-Select the node, press **N**, and open **Perceptual Grade** to edit the Grade
-or open its [Gizmo](docs/GIZMO_DESIGN.md). The supported scene working spaces
-are Linear Rec.709, Linear Rec.2020 and ACEScg.
+Select the node, press **N**, and open **Perceptual Grade** to edit the Grade.
+Open its [Gizmo](docs/GIZMO_DESIGN.md) above Linear or click the pencil on the
+node. Clicking another node's pencil selects it and moves the Gizmo to it.
+Click the highlighted pencil to close the Gizmo. Each sidebar section has its
+own reset arrow, including when collapsed.
+
+The supported scene working spaces are Linear Rec.709, Linear Rec.2020 and
+ACEScg. Perceptual Grade automatically adapts the scene white to D65 for
+grading and converts it back for output. Leave ACEScg at its usual ACES white.
 
 Blender and the [Resolve DCTL](../perceptual-grade-dctl/README.md)
 implement [PG 0.1.3](../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py).
@@ -187,7 +193,8 @@ per timer turn. Renders, bakes, interface locks, and active compositor evaluatio
 defer ordinary bank writes. Render preflight reconciles the exact current Grade
 before allowing rendering to continue.
 
-A complete previous result can remain visible with an amber `Updating` indication.
+A clock in the Node Editor header indicates that a Grade in the current
+tree is showing a temporary preview or waiting for the compositor.
 Only the exact current kernel is ready for rendering. Render reconciliation joins
 preparations asynchronously, then installs and validates kernels on the main thread.
 Preparation never waits for graph installation. Current failures produce a visible
@@ -205,6 +212,11 @@ stays available when the Grade, Stack, render engine, or source changes. The
 node displays a warning with the reason when the bake may be outdated. A
 managed Image may be selected by multiple nodes, so a rebake updates every
 reader of that Image.
+
+While a bake is queued or running, the node shows its phase and elapsed
+minutes and seconds. Click **Cancel Bake** in the same place to withdraw it.
+The button stays disabled while the worker stops or the image is being
+published or restored. A new bake can start once the previous request ends.
 
 The generated wrapper connects only the selected live or baked branch. This
 keeps the inactive Grade kernel or Image reader out of compositor and shader
@@ -309,8 +321,8 @@ the native Dope Sheet and Graph Editor when that tree is reachable from the scen
 Each Grade node has its own channels in the tree Action. Reusing a material
 or node group shares those curves across its users and instances.
 During forward or reverse playback, a Per-Node Grade can display a
-completed kernel from an earlier frame in the same playback session. The node
-shows `Updating` while its kernel lags the playhead. Stopping playback or
+completed kernel from an earlier frame in the same playback session. The
+header clock marks this delay while the node stays visually stable. Stopping playback or
 scrubbing requests the exact settings at the selected frame. Native animation
 renders require the exact full kernel for every output frame.
 Regular Grade and Grade Stack controls do not support keyframes. Output

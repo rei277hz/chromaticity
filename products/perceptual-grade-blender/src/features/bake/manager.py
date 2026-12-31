@@ -6,6 +6,8 @@ from collections import deque
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 import shutil
+from time import monotonic
+from uuid import uuid4
 
 from ...runtime.capture_helper import CaptureOwner
 from ...runtime.publication import PublicationDeferred
@@ -115,6 +117,7 @@ class BakeManager:
 
         entry = {
             "node": node, "node_key": node_key, "route": route,
+            "started": monotonic(), "request_id": uuid4().hex,
             "inputs": None, "root": None, "publish_callback": publish_callback,
             "activate_callback": activate_callback, "rollback_callback": rollback_callback,
             "failure_callback": failure_callback, "current_signature": current_signature,

@@ -7,7 +7,17 @@ The sidebar and the Gizmo edit the same PG 0.1.3 controls. Warp Hue and
 Density run before Tone. Warp Exposure uses the hue after Toning and
 Saturation. Output runs once at the end of the consuming node.
 
-The circular arrow next to Close resets the current page in one undo
+Use the pencil on a node or the **Gizmo** button above Linear in the
+sidebar. The Gizmo follows the active selected Grade in that editor.
+Click another node's pencil to switch, or click the highlighted pencil
+to close. A stack's sidebar edits its active entry, and the Output tab
+edits the whole stack.
+
+Each sidebar reset arrow affects only its own section. Linear resets
+Exposure, source white, and both color axes. Warp and Toning reset
+separately, as do Tone and Appearance.
+
+The circular arrow next to Close resets the current Gizmo page in one undo
 step. Linear owns Exposure, including edits made on the Tone background.
 Warp owns Toning and the Warp controls. Tone owns all Tone landmarks,
 the two contrasts, Black Level and Appearance. Output owns Strength,
@@ -71,8 +81,8 @@ drags that began outside the panel still reach Blender.
 
 ## Linear vectorscope
 
-Select a Shader or Compositor Grade and toggle **Vectorscope** in the Linear
-sidebar. Each plot shows the selected node's final Grade output. Nodes that
+Select a Shader or Compositor Grade and open the Linear tab.
+Each plot shows the selected node's final Grade output. Nodes that
 share a Grade use its settings and sample their own Color inputs. Cb increases
 to the right and Cr increases upward in Rec.709 signal space, with fixed
 bounds of -0.65 to +0.65 on both axes. The trace averages the measured
@@ -138,8 +148,9 @@ recompute the trace from cached RGBA while the capture remains current.
 The scope updates when the frame, source pixels, geometry, or viewport
 changes. During playback, an open Gizmo reuses one compatible capture from
 the start of playback and recalculates its plots with the Grade settings at
-the playhead. The plots show **Updating** because their source pixels are
-frozen. A Gizmo opened during playback waits for the stopped-frame capture.
+the playhead. A stationary clock in the title marks a plot that uses
+frozen pixels or a retained preview. A Gizmo opened during playback waits
+for the stopped-frame capture.
 Stopping playback refreshes the source pixels for the selected frame.
 Capture failures and unavailable contexts appear in the scope.
 
@@ -229,12 +240,12 @@ The labels 0.27, 0.54 and 1.08 mark the quarter points and center.
 The grading kernels consume raw values directly.
 
 Drag the plot background right to increase **Saturation** or left to
-decrease it. Drag either end of the linked handles above the plot away
-from the diamond to increase **Saturation Contrast**, or toward it to
-decrease contrast. The pointers and diamond show where global contrast
-followed by Saturation maps half the pivot, the pivot and twice the pivot.
-Saturation moves all three marks, so the two caps can sit at
-different distances from the diamond.
+decrease it. Drag either ivory grip on the rail above the plot away
+from the short reference tick to increase **Saturation Contrast**, or
+toward it to decrease contrast. The grips track half and twice the pivot
+with extra spacing for picking. The tick tracks the pivot itself.
+Saturation moves all three marks, so the two grips can sit at different
+distances from the tick.
 
 Two circles on the ivory contour control **Shadow Saturation** and
 **Highlight Saturation** independently. Drag the lower circle to edit
@@ -290,7 +301,7 @@ The white notch on each rail marks its default. Press **R** during a
 drag to return to that value. Escape or right-click restores the original
 setting even after a reset. Release records one undo step. Output stays
 static with Auto Key enabled. A change of owner, frame, working space or
-stage cancels the drag. **Updating** identifies a pending trace refresh.
+stage cancels the drag. The header clock marks a retained trace.
 
 The Gizmo and sidebar edit the same node-local settings. A Stack
 owns its Output settings independently of the active entry, even when it

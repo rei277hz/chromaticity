@@ -93,6 +93,7 @@ POLICY_REQUIREMENTS = {
         "properties": [
             "request_requires_valid_signature",
             "queue_is_bounded_and_serial_per_node",
+            "cancel_button_tracks_withdrawable_request",
             "start_requires_current_snapshot",
             "freeze_requires_current_kernels",
             "only_verified_freeze_or_retired_pause_can_own_snapshot",

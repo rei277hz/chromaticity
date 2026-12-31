@@ -26,7 +26,6 @@ _PALETTE = {
     for name, rgb in {
         "panel": "3d3d3d", "header": "303030", "plot": "282828",
         "output_plot": "000000",
-        "plot_highlight": "393939",
         "outline": "575757", "grid": "404040", "text": "e6e6e6",
         "ivory": "fff6e3", "ink": "101010",
         "muted": "aaaaaa", "blue": "265787", "orange": "e87d0d",
@@ -219,7 +218,7 @@ def _exposure_slider(rect, value, scale):
     _fill((knob[0] - 3 * scale, knob[1] - 3 * scale, 6 * scale, 6 * scale), tint)
 
 
-def _draw_header(box, stage, *, output_only=False):
+def _draw_header(box, stage, *, output_only=False, stale=False):
     x, y, _, _ = box["header"]
     scale = box["scale"]
     _fill(box["rect"], _PALETTE["panel"])
@@ -227,8 +226,15 @@ def _draw_header(box, stage, *, output_only=False):
     tabs = (["output"] if output_only else
             [name for name in ("linear", "warp", "tone", "output")
              if name + "_tab" in box])
+    # Reserve the same space on every frame, including when the clock is hidden.
+    tab_x = box[tabs[0] + "_tab"][0]
     _text(localization.tr("gizmo.wordmark"), x + 12 * scale, y + 10 * scale,
-          10 * scale, _PALETTE["text"], box[tabs[0] + "_tab"][0] - x - 16 * scale)
+          10 * scale, _PALETTE["text"], tab_x - x - 32 * scale)
+    if stale:
+        cx, cy = tab_x - 12 * scale, y + 16 * scale
+        _circle((cx, cy), 5.5 * scale, _PALETTE["muted"], 1.3 * scale)
+        _lines(((cx, cy + 3.5 * scale), (cx, cy), (cx, cy), (cx + 2.5 * scale, cy - scale)),
+               _PALETTE["muted"], 1.3 * scale)
     for name in tabs:
         rect = box[name + "_tab"]
         active = stage == name.upper()
@@ -275,27 +281,17 @@ def _draw_linear(box, state, key, linear):
     _exposure_slider(box["exposure"], linear.exposure, scale)
 
 
-def _handle_face(center, width, height, color, scale):
-    """A bright tab with clipped corners and a one-pixel dark outline."""
-    x, y = center
-    for inset, tint in ((0, _PALETTE["ink"]), (1, color)):
-        a, b = (width / 2 - inset) * scale, (height / 2 - inset) * scale
-        cut = (2 - inset) * scale
-        _fill_polygon(((x - a + cut, y - b), (x + a - cut, y - b),
-                       (x + a, y - b + cut), (x + a, y + b - cut),
-                       (x + a - cut, y + b), (x - a + cut, y + b),
-                       (x - a, y + b - cut), (x - a, y - b + cut)), tint)
-
-
 def _contrast_caps(points, color, scale):
     left, (x, y), right = points
-    _lines((left, right), color, 1.5 * scale)
-    for cap in (left, right):
-        _handle_face(cap, 10, 12, color, scale)
-    # The neutral diamond is a reference, even while both caps are active.
-    for radius, tint in ((4, "ink"), (3, "muted")):
-        r = radius * scale
-        _fill_polygon(((x, y - r), (x + r, y), (x, y + r), (x - r, y)), _PALETTE[tint])
+    _lines((left, right, (x, y - 3 * scale), (x, y + 3 * scale)), _PALETTE["muted"], 1.2 * scale)
+    # Two vertical capsule grips. Keep the entire original hit area.
+    for cx, cy in (left, right):
+        for radius, tint in ((3.5, _PALETTE["ink"]), (2.5, color)):
+            _fill_polygon(tuple(
+                (cx + dx * radius * scale, cy + (sign * 4 + dy * radius) * scale)
+                for sign, arc in ((1, _CIRCLE[:49:6]), (-1, _CIRCLE[48::6]))
+                for dx, dy in arc
+            ), tint)
 
 
 def _regional_icon(center, color, scale):
@@ -450,7 +446,7 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control)
     compact = width < 124 * scale
     distribution = None if state is None else state.appearance
     status = None if state is None else state.appearance_status
-    _fill(rect, _PALETTE["plot_highlight" if active_control == "saturation_stops" else "plot"])
+    _fill(rect, _PALETTE["plot"])
 
     guide = []
     for index, value in enumerate((0., *distribution_geometry.SAMPLES, math.inf)):
@@ -504,12 +500,8 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control)
     title_y = box["curve_title"][1] + 8 * scale
     _text(localization.tr("scope.appearance.title"), left, title_y, _PLOT_TITLE_SIZE * scale,
           _PALETTE["text"], column_width)
-    if status == "preview":
-        _text(localization.tr("scope.appearance.preview"), right - 4 * scale,
-              y + 4 * scale, 8 * scale, _PALETTE["text"], width - 8 * scale, align=1.)
-    elif status in {"updating", "bake", "unavailable", "error"}:
-        status_id = status if status in {"bake", "unavailable"} else (
-            "unavailable" if status == "error" else "updating")
+    if status in {"bake", "unavailable", "error"}:
+        status_id = "bake" if status == "bake" else "unavailable"
         _text(localization.tr("scope.appearance." + status_id), x + width * .5,
               y + height * .5 - 3 * scale, 8 * scale,
               _PALETTE["orange" if status_id == "unavailable" else "text"],
@@ -520,10 +512,8 @@ def _draw_appearance(box, state, key, tone, appearance_settings, active_control)
                   _PALETTE["muted"], width - 4 * scale, align=.5)
 
     caps = distribution_geometry.contrast_handles(rect, appearance_settings, scale)
-    left, _, right = distribution_geometry.contrast_samples(rect, appearance_settings)
     active = active_control in distribution_geometry.CONTRAST_HANDLES
     tint = _PALETTE["orange" if active else "ivory"]
-    _lines((left, caps[0], right, caps[2]), tint, 1.5 * scale)
     _contrast_caps(caps, tint, scale)
 
 
@@ -784,18 +774,24 @@ def _draw_output(box, state, key, controls, active_control):
               10 * scale, _PALETTE["text"], bw - 8 * scale, align=.5)
 
 
+def _stale_preview(state):
+    if state is None:
+        return False
+    if state.appearance is not None and state.appearance_status in {"updating", "retained", "preview"}:
+        return True
+    plots = (state.rgba, state.tone_histogram, state.warp, state.output)
+    return state.status == "updating" and any(plot is not None for plot in plots)
+
+
 def _draw_status(box, state):
-    if state is not None and state.status == "current":
+    if state is None or state.status not in {"error", "unavailable"}:
         return
-    failed = state is not None and state.status in {"error", "unavailable"}
-    title = localization.tr("scope.vectorscope.unavailable" if failed
-                            else "scope.vectorscope.updating")
-    if failed and state.error:
+    title = localization.tr("scope.vectorscope.unavailable")
+    if state.error:
         title += "  " + state.error.splitlines()[0]
     x, y, width, _ = box["status"]
     scale = box["scale"]
-    _text(title, x, y + 3 * scale, 9 * scale,
-          _PALETTE["orange" if failed else "muted"], width)
+    _text(title, x, y + 3 * scale, 9 * scale, _PALETTE["orange"], width)
 
 
 def draw(region, box, state, key, stage, linear, tone, appearance, selected, active_control,
@@ -816,7 +812,7 @@ def draw(region, box, state, key, stage, linear, tone, appearance, selected, act
                 (0, 2 / region.height, 0, -1),
                 (0, 0, -1, 0), (0, 0, 0, 1),
             )))
-            _draw_header(box, stage, output_only=output_only)
+            _draw_header(box, stage, output_only=output_only, stale=_stale_preview(state))
             if stage == "LINEAR":
                 _draw_linear(box, state, key, linear)
             elif stage == "WARP":

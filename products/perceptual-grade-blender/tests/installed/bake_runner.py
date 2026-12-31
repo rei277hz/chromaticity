@@ -135,12 +135,27 @@ def assert_bake_controls(node, context, warning=None, *, can_bake=None, legacy=F
             if name == "pg_use_bake":
                 observed["enabled"] = self.enabled
 
-        def operator(self, name, **_kwargs):
+        def operator(self, name, **kwargs):
+            op = SimpleNamespace()
             if name == "perceptual_grade.bake":
                 observed["can_bake"] = self.enabled
-            return SimpleNamespace()
+                observed["label"] = kwargs["text"]
+                observed["operator"] = op
+            return op
 
     nodes._draw_bake_controls(node, context, Layout())
+    progress = nodes._bake.progress(node)
+    if progress is not None:
+        assert observed["can_bake"] == progress.cancellable
+        assert observed["operator"].cancel_request == progress.request_id
+        if progress.cancellable:
+            assert observed["label"] == nodes.localization.tr("label.cancel_bake")
+            assert any(nodes._bake_stage(progress.state.phase) in text for text in observed["labels"])
+        else:
+            assert observed["label"] == nodes._bake_stage(progress.state.phase)
+        return observed["operator"]
+    assert observed["label"] == nodes.localization.tr("label.bake")
+    assert not hasattr(observed["operator"], "cancel_request")
     assert observed["enabled"], observed["labels"]
     if can_bake is not None:
         assert observed["can_bake"] == can_bake, observed["labels"]
@@ -282,7 +297,7 @@ def bake(node, context, *, on_queued=None):
     is_shader = node.id_data.bl_idname == nodes.SHADER_TREE
     original_cycles_settings = foreground_cycles_settings(context.scene) if is_shader else None
     original_render_settings = foreground_render_settings(context.scene)
-    operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
+    operator = SimpleNamespace(node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, context) == {"FINISHED"}
     assert runtime.scheduler.has(nodes._bake._scheduler_jobs_key), (
         "Bake request did not wake its scheduler"
@@ -496,18 +511,21 @@ def check_bake_upstream_grade_identity(scene, directory):
         failed_pointer = decoy.as_pointer()
         nodes._bake.request(target, context)
         request = manager.jobs[key]
+        cancel = assert_bake_controls(target, context)
         wait_until(
             lambda: request["inputs"] is not None or key not in manager.jobs,
             "Bake did not validate the upstream Grade",
         )
         assert request["inputs"] is not None, target.get(nodes.bake_controller.BAKE_ERROR)
         assert target.get(nodes.bake_controller.BAKE_ERROR) is None
-        nodes._bake.cancel(target)
+        assert nodes.PG_OT_bake.execute(cancel, context) == {"FINISHED"}
 
     # A different turn can change the native inspection socket without
     # changing the route or authored settings. Never serialize that branch.
     nodes._bake.request(target, context)
     request = manager.jobs[key]
+    assert nodes.PG_OT_bake.execute(cancel, context) == {"CANCELLED"}
+    assert manager.jobs[key] is request
     wait_until(lambda: request["state"].phase == "checking" or key not in manager.jobs,
                "Bake did not request final snapshot admission")
     assert key in manager.jobs
@@ -754,7 +772,7 @@ def fail_after_bake_activation(entry, result):
 try:
     grade_data.pg_settings.saturation_contrast = previous_contrast + 0.125
     nodes._bake._activate = fail_after_bake_activation
-    operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
+    operator = SimpleNamespace(node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, image_context) == {"FINISHED"}
     assert shader.pg_use_bake, "Replacement request disabled the selected bake"
     wait_bake(shader)

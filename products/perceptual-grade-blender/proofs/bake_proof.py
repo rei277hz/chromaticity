@@ -9,6 +9,7 @@ from src.features.bake.policy.bake import (
     binding_policy,
     new,
     can_enqueue,
+    can_cancel,
     next_turn,
     can_overtake,
     reader_owned,
@@ -55,6 +56,18 @@ def request_requires_valid_signature(signature: Optional[str]) -> None:
 @claim
 def queue_is_bounded_and_serial_per_node(count: int, busy: bool) -> None:
     assert can_enqueue(count, busy) == (0 <= count < 8 and not busy)
+
+
+@claim
+def cancel_button_tracks_withdrawable_request(state: State, same_request: bool) -> None:
+    after, effects = step(state, Event("invalidate"))
+    assert can_cancel(state, same_request) == (
+        same_request
+        and (
+            effects.action == "discard"
+            or (state.phase != "cancelling" and after.phase == "cancelling")
+        )
+    )
 
 
 @claim

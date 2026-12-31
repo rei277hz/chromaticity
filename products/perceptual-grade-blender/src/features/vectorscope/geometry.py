@@ -118,9 +118,9 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
     header_height = 32.0 * scale
     inner_x = px + 12 * scale
     inner_width = panel_width - 24 * scale
-    # Reserve the full wordmark when it fits. On narrow panels keep all
+    # Reserve the full wordmark and preview clock when they fit. On narrow panels keep all
     # four tabs clear of the close button and let the wordmark shorten.
-    tab_x = px + min(132 * scale, panel_width - 235 * scale)
+    tab_x = px + min(148 * scale, panel_width - 235 * scale)
     result = {
         "rect": _rect(px, py, panel_width, panel_height),
         "bounds": _rect(12 * scale, 12 * scale, available_width, available_height),

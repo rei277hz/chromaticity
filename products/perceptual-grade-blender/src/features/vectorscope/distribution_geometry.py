@@ -97,7 +97,7 @@ def control_at(rect, appearance, point, scale):
         radius = 9. * scale
         if not center[1] - radius <= py < center[1] + radius:
             return None
-        # Keep the diamond inert even with pixel rounding on a crowded plot.
+        # Keep the reference tick inert even with pixel rounding on a crowded plot.
         if max(abs(px - center[0]), abs(py - center[1])) <= 3. * scale + .5:
             return None
         for cap, mode in zip((left, right), CONTRAST_HANDLES, strict=True):

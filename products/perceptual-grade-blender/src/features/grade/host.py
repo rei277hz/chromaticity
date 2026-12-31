@@ -116,7 +116,7 @@ from ...runtime.capture_snapshot import freeze_snapshot
 from ...runtime.lifecycle import Changes, LifecycleCoordinator
 from .publisher import GradePublicationOperations, publish_grade_parameters
 from ..bake import controller as bake_controller, graph as bake_graph, routes as bake_routes
-from ..vectorscope import ui as vectorscope_ui
+from ..vectorscope import editor as scope_editor, ui as vectorscope_ui
 from ..vectorscope import distribution_geometry, warp_geometry
 from ..vectorscope.runtime import ScopeRuntime
 from ... import localization
@@ -197,6 +197,7 @@ _STACK_INVERSE_MAX_RESIDUAL = "_perceptual_grade_inverse_max_residual"
 _IDENTITY_KERNEL_KIND = "_perceptual_grade_identity_kernel"
 _ERROR_KERNEL_KIND = "_perceptual_grade_error_kernel"
 _NODE_ERROR = "_perceptual_grade_kernel_error"
+_NODE_PRE_ERROR_COLOR = "_perceptual_grade_pre_error_color"
 _NODE_ERROR_REASON = "_perceptual_grade_kernel_error_reason"
 _NODE_PENDING = "_perceptual_grade_kernel_pending"
 _NODE_ANIMATION_ERROR = "_perceptual_grade_animation_error"
@@ -225,6 +226,7 @@ _LINEAR_DEFAULTS = {
 }
 
 _TONE_FIELDS = TONE_FIELDS
+_SECTIONS = ("LINEAR", "WARP", "TONE", "TONING", "APPEARANCE", "OUTPUT")
 _ANIMATABLE_TONE_FIELDS = _TONE_FIELDS
 _GIZMO_TONE_FIELDS = _TONE_FIELDS
 _TONING_TONES = TONING_NAMES
@@ -506,6 +508,15 @@ def _verify_bake_kernels(node, upstream_grades):
     return current
 
 
+def _bake_stage(phase):
+    stage = {
+        "checking": "preparing", "freezing": "preparing",
+        "activating": "publishing", "terminal": "publishing",
+        "containment_pending": "containing",
+    }.get(phase, phase)
+    return localization.tr("bake." + stage)
+
+
 def _draw_bake_controls(node, context, layout):
     if not (_is_shared_grade_node(node) or _is_stack_node(node)):
         return
@@ -513,7 +524,16 @@ def _draw_bake_controls(node, context, layout):
         layout.separator()
     layout.context_pointer_set("pg_bake_node", node)
     box = layout.box()
-    box.label(text=localization.tr("label.bake"), icon="RENDER_STILL")
+    progress = _bake.progress(node)
+    label = localization.tr("label.bake")
+    if progress is None:
+        box.label(text=label, icon="RENDER_STILL")
+    else:
+        minutes, seconds = divmod(progress.seconds, 60)
+        stage = _bake_stage(progress.state.phase)
+        # Keep the action in the same position throughout the request.
+        title = stage if progress.cancellable else label
+        box.label(text=f"{minutes:02d}:{seconds:02d}    {title}", icon="TIME")
     image_row = box.row(align=True)
     image_row.prop(node, "pg_bake_image", text="")
     image_row.operator(PG_OT_unlink_bake_image.bl_idname, text="", icon="X")
@@ -528,14 +548,18 @@ def _draw_bake_controls(node, context, layout):
     else:
         box.label(text=str(status["detail"]), icon="ERROR")
     row = box.row(align=True)
-    busy = _bake.busy(node)
     action = row.row(align=True)
-    action.enabled = busy or status["state"] == "ready"
-    op = action.operator("perceptual_grade.bake", text=localization.tr("label.bake"),
-                      icon="CANCEL" if busy else "RENDER_STILL")
+    if progress is not None:
+        action.enabled = progress.cancellable
+        label = localization.tr("label.cancel_bake") if progress.cancellable else stage
+    else:
+        action.enabled = status["state"] == "ready"
+    op = action.operator("perceptual_grade.bake", text=label,
+                         icon="CANCEL" if progress is not None else "RENDER_STILL")
     op.node_pointer = str(node.as_pointer())
     op.tree_pointer = str(node.id_data.as_pointer())
-    op.cancel = busy
+    if progress is not None:
+        op.cancel_request = progress.request_id
     toggle = row.row(align=True)
     toggle.enabled = _bake.toggle_available(node)
     toggle.prop(node, "pg_use_bake", toggle=True)
@@ -1396,13 +1420,45 @@ def _pending_message(node):
 
 
 def _draw_node_status(node, layout):
-    pending = _pending_message(node)
-    if pending:
-        layout.label(text=pending, icon="TIME")
     if node.get(_NODE_ERROR):
         layout.label(text=_kernel_error_text(node), icon="ERROR")
     if node.get(_NODE_ANIMATION_ERROR):
         layout.label(text=_animation_error_text(node), icon="ERROR")
+
+
+def _draw_preview_clock(self, context):
+    tree = context.space_data.edit_tree
+    if tree is None or tree.bl_idname not in NODE_TYPES:
+        return
+    for record in _node_stores.values():
+        try:
+            node = record["node"]
+            if node.id_data == tree and _pending_message(node) is not None:
+                self.layout.label(text="", icon="TIME")
+                return
+        except grade_inventory.RNA_ERRORS:
+            continue
+
+
+def _redraw_node_editors(header_tree=None):
+    if bpy.app.background or threading.current_thread() is not threading.main_thread():
+        return
+    try:
+        for window in bpy.context.window_manager.windows:
+            if window.screen is None:
+                continue
+            for area in window.screen.areas:
+                if area.type != "NODE_EDITOR":
+                    continue
+                if header_tree is None:
+                    area.tag_redraw()
+                elif area.spaces.active.edit_tree == header_tree:
+                    for region in area.regions:
+                        if region.type == "HEADER":
+                            region.tag_redraw()
+    except grade_inventory.RNA_ERRORS:
+        # A disappearing editor cannot invalidate a Grade or Bake publication.
+        return
 
 
 _VIEWER_READ_ERRORS = (*grade_inventory.RNA_ERRORS, KeyError)
@@ -1632,19 +1688,30 @@ def _apply_output_presentation(node, mode, error, *, waiting=None):
             "status.showing_last_good" if mode == "preview"
             else "status.preparing_identity"
         )
+    pending_changed = bool(node.get(_NODE_PENDING)) != (_NODE_PENDING in values)
     for key in (_NODE_ERROR, _NODE_PENDING, _NODE_ERROR_REASON):
         if key in values:
             if node.get(key) != values[key]:
                 node[key] = values[key]
         elif key in node:
             del node[key]
-    custom = mode != "current" or awaiting_compositor
-    if node.use_custom_color != custom:
-        node.use_custom_color = custom
-    if custom:
-        color = (0.65, 0.04, 0.04) if mode == "error" else (0.65, 0.32, 0.04)
-        if any(abs(a-b) > 1e-6 for a, b in zip(node.color, color)):
-            node.color = color
+    # A pending result must never take ownership of the user's node tint.
+    # Store the original on the node so error recovery survives undo and load.
+    if mode == "error":
+        if _NODE_PRE_ERROR_COLOR not in node:
+            node[_NODE_PRE_ERROR_COLOR] = (float(node.use_custom_color), *node.color)
+        if not node.use_custom_color:
+            node.use_custom_color = True
+        red = (0.65, 0.04, 0.04)
+        if any(abs(a-b) > 1e-6 for a, b in zip(node.color, red)):
+            node.color = red
+    elif _NODE_PRE_ERROR_COLOR in node:
+        enabled, *color = node[_NODE_PRE_ERROR_COLOR]
+        node.color = color
+        node.use_custom_color = bool(enabled)
+        del node[_NODE_PRE_ERROR_COLOR]
+    if pending_changed:
+        _redraw_node_editors(node.id_data)
 
 
 def _socket_default_value(socket):
@@ -3961,6 +4028,7 @@ def _dispatch_stack_replacement(node):
 
 def _stack_focus_changed(node, _context):
     if _is_stack_node(node):
+        node.select = True
         node.id_data.nodes.active = node
         _cancel_stale_color_gestures(node)
 
@@ -4145,9 +4213,7 @@ def _gesture_target_at(window, x, y):
             if (region.type == "UI" and region.width > 1 and region.height > 1
                     and region.x <= x < region.x + region.width
                     and region.y <= y < region.y + region.height):
-                tree = space.edit_tree
-                active = getattr(getattr(tree, "nodes", None), "active", None)
-                return active if _is_output_node(active) else None
+                return scope_editor.selected(space)
     return None
 
 
@@ -4244,7 +4310,7 @@ def _settle_gesture_cancellation(window_key):
 
 
 def _press_gesture(window_key, node, position, scene, *, observer=None, fields=None,
-                   related_nodes=None):
+                   related_nodes=None, native_undo=False):
     if observer is not None and observer != _gesture_observer_token(window_key):
         return None
     if not _settle_gesture_cancellation(window_key):
@@ -4269,7 +4335,7 @@ def _press_gesture(window_key, node, position, scene, *, observer=None, fields=N
     _dispatch_gesture(gesture_policy.Event(
         "press", window_id=window_key, token=observer,
         x=int(position[0]), y=int(position[1]),
-        undo_owner="adapter" if observer is None else "native",
+        undo_owner="native" if native_undo or observer is not None else "adapter",
         frame=frame, color_pair=fields is not None,
         targets=targets, observed=_gesture_observations(window_key),
     ))
@@ -4382,8 +4448,14 @@ def _begin_color_gesture(window_key, node, fields):
 
 
 def _reset_gizmo_page(window_key, node, stage):
-    """Reset disjoint page fields through the ordinary gesture/Auto Key path."""
-    if not _is_output_node(node) or _gesture_token(window_key) is not None:
+    return _reset_controls(window_key, node, stage, page=True)
+
+
+def _reset_controls(window_key, node, stage, *, page=False):
+    """Share one reset transaction. Sidebar buttons own Blender's undo step."""
+    if not _is_output_node(node) or stage not in _SECTIONS:
+        return False
+    if (page and _gesture_token(window_key) is not None) or _gesture_token(window_key) in _color_gestures:
         return False
     if stage == "OUTPUT":
         groups = ((node, _OUTPUT_FIELDS, _output_changed),)
@@ -4391,14 +4463,21 @@ def _reset_gizmo_page(window_key, node, stage):
         owner = _tone_owner_for_node(node)
         if owner is None:
             return False
-        groups = {
-            "LINEAR": ((_linear_controls(owner), _LINEAR_FIELDS, _linear_changed),),
-            "WARP": ((_grade_controls(owner), WARP_TONING_FIELDS, _grade_settings_changed),),
-            "TONE": ((_tone_controls(owner), _TONE_FIELDS, _tone_changed),
-                     (_grade_controls(owner), _APPEARANCE_FIELDS, _grade_settings_changed)),
-        }[stage]
+        if stage == "LINEAR":
+            groups = ((_linear_controls(owner), _LINEAR_FIELDS, _linear_changed),)
+        elif stage == "TONE":
+            groups = ((_tone_controls(owner), _TONE_FIELDS, _tone_changed),)
+            if page:
+                groups += ((_grade_controls(owner), _APPEARANCE_FIELDS, _grade_settings_changed),)
+        else:
+            names = {
+                "WARP": WARP_TONING_FIELDS if page else ("warp_neutral_protection", *_WARP_ANCHOR_FIELDS),
+                "TONING": _TONING_FIELDS,
+                "APPEARANCE": _APPEARANCE_FIELDS,
+            }[stage]
+            groups = ((_grade_controls(owner), names, _grade_settings_changed),)
     fields = tuple(name for _, names, _ in groups for name in names)
-    token = _press_gesture(window_key, node, (0, 0), bpy.context.scene, fields=fields,
+    token = _press_gesture(window_key, node, (0, 0), bpy.context.scene, fields=fields, native_undo=not page,
                            related_nodes=(node,) if stage == "OUTPUT" else None)
     if token is None:
         return False
@@ -4412,12 +4491,24 @@ def _reset_gizmo_page(window_key, node, stage):
         for controls, before, changed in previous:
             _record_authorship(controls, tuple(name for name, _ in before), token=token)
             changed(controls, bpy.context)
-    except Exception:
+    except Exception as error:
+        # A failed reset must never key its temporary defaults. Try every
+        # group even when one reader fails during restoration.
+        failures = [error]
         for controls, before, changed in reversed(previous):
-            _restore_gesture_fields(controls, before, changed)
+            try:
+                if not _restore_gesture_fields(controls, before, changed):
+                    failures.append(RuntimeError("Grade reset could not restore the original controls"))
+            except Exception as failure:
+                failures.append(failure)
+        _dispatch_gesture(gesture_policy.Event(
+            "discard_color_pair", window_id=window_key, gesture_token=token,
+            observed=_gesture_observations(window_key),
+        ))
+        if len(failures) > 1:
+            raise ExceptionGroup("Grade reset and restoration failed", failures)
         raise
-    finally:
-        _end_gesture(window_key, token)
+    _end_gesture(window_key, token)
     return True
 
 
@@ -6247,19 +6338,6 @@ def _node_from_context(context):
     return node if _is_grade_node(node) else None
 
 
-def _output_node_from_context(context):
-    node = getattr(context, "pg_stack_node", None)
-    if _is_stack_node(node):
-        return node
-    node = _node_from_context(context)
-    if node is not None:
-        return node
-    space = getattr(context, "space_data", None)
-    tree = getattr(space, "edit_tree", None)
-    node = getattr(getattr(tree, "nodes", None), "active", None)
-    return node if _is_output_node(node) else None
-
-
 def _float_setting(message_id, default, minimum, maximum, precision, update,
                    *, animatable, description_id=None, channel=None, **kwargs):
     options = {"ANIMATABLE"} if animatable else set()
@@ -6278,6 +6356,12 @@ def _float_setting(message_id, default, minimum, maximum, precision, update,
 
 def _linear_setting_properties(*, animatable):
     return {
+        "pg_working_white": StringProperty(
+            name=localization.native("label.working_white"),
+            description=localization.native("tooltip.working_white"),
+            translation_context=localization.CONTEXT, options={"SKIP_SAVE"},
+            get=lambda _settings: localization.tr("label.working_white"),
+        ),
         "exposure": _float_setting("property.exposure", 0.0, -6.0, 6.0, 2,
                                     _linear_changed, animatable=animatable),
         "source_x": _float_setting("property.source_x", D65[0], 0.0, 0.9, 5,
@@ -6426,20 +6510,25 @@ class PGStackEntry(bpy.types.PropertyGroup):
                            update=_stack_changed)
 
 
-def _draw_stack_node(node, context, layout):
+def _draw_stack_node(node, context, layout, *, sidebar=False):
     layout.context_pointer_set("pg_stack_node", node)
-    layout.prop(node, "pg_stack_backend")
+    header = layout.row(align=True)
+    header.prop(node, "pg_stack_backend")
+    if not sidebar:
+        vectorscope_ui.draw_toggle(header, context, node)
     for index, entry in enumerate(node.pg_stack_entries):
-        row = layout.row(align=True)
-        row.alignment = "EXPAND"
+        # Let the native ID name own all available width on the first line.
+        item = layout.column(align=True)
+        item.template_ID(entry, "grade")
+        row = item.row(align=True)
         row.prop(entry, "enabled", text="", icon="HIDE_OFF" if entry.enabled else "HIDE_ON",
                  toggle=True)
-        row.template_ID(entry, "grade")
         row.prop(entry, "direction", text="")
         op = row.operator(PG_OT_new_stack_grade.bl_idname, text="", icon="ADD")
         op.index = index
-        op = row.operator(PG_OT_stack_action.bl_idname, text="", icon="GREASEPENCIL",
-                          depress=node.pg_active_index == index)
+        active = node.pg_active_index == index
+        op = row.operator(PG_OT_stack_action.bl_idname, text="", depress=active,
+                          icon="RADIOBUT_ON" if active else "RADIOBUT_OFF")
         op.action, op.index = "SELECT", index
         op = row.operator(PG_OT_stack_action.bl_idname, text="", icon="TRIA_UP")
         op.action, op.index, op.direction = "MOVE", index, -1
@@ -6466,15 +6555,28 @@ def _draw_stack_node(node, context, layout):
         ))
 
 
-def _draw_stack_settings(node, layout):
-    grade = _stack_active_grade(node)
-    if grade is None:
-        return
+def _draw_linear_settings(node, layout):
+    owner = _tone_owner_for_node(node)
+    if _is_stack_node(node):
+        if owner is None:
+            return
+        layout.separator()
+        layout.label(text=owner.name, icon="COLOR")
+    settings = _linear_controls(owner if owner is not None else node)
+    column = layout.column()
+    column.enabled = owner is not None
+    column.prop(settings, "exposure", slider=True)
+    row = column.row(align=True)
+    row.prop(settings, "source_x")
+    row.prop(settings, "source_y")
+    if not _is_stack_node(node):
+        column.operator(PG_OT_match_white.bl_idname, icon="COLOR")
+    layout.prop(settings, "pg_working_white", text="", icon="INFO", emboss=False)
     layout.separator()
-    layout.label(text=grade.name, icon="COLOR")
-    settings = grade.pg_linear
-    for field in _LINEAR_FIELDS:
-        layout.prop(settings, field, slider=field not in {"source_x", "source_y"})
+    column = layout.column()
+    column.enabled = owner is not None
+    for field in _LINEAR_FIELDS[3:]:
+        column.prop(settings, field, slider=True)
 
 
 def _draw_tone_settings(node, layout):
@@ -6488,8 +6590,6 @@ def _draw_tone_settings(node, layout):
     column.enabled = owner is not None
     for field in TONE_SLIDER_ORDER:
         column.prop(settings, field, slider=True)
-    column.label(text=localization.tr("label.reference"))
-    column.operator(PG_OT_reset_tone.bl_idname, icon="LOOP_BACK")
 
 
 def _grade_settings_for_node(node):
@@ -6548,15 +6648,13 @@ def _draw_appearance_settings(node, layout):
         column.prop(settings, name, slider=True)
 
 
-def _draw_output_settings(node, layout, context):
+def _draw_output_settings(node, layout):
     settings, column = node, layout.column()
     column.label(text=_working_space(), translate=False)
     column.prop(settings, "clip_negative")
     controls = column.column(align=True)
     for name in OUTPUT_LIMITS:
         controls.prop(settings, name, slider=True)
-    vectorscope_ui.draw_toggle(column, context, node)
-    column.operator(PG_OT_reset_output.bl_idname, icon="LOOP_BACK")
 
 
 def _grade_publication_gate():
@@ -6580,6 +6678,7 @@ _bake = bake_controller.BakeController(
     fail_output=_fail_bake_output,
     block_nodes=_block_bake_readers,
     timer_callback=_bake_tick,
+    redraw=_redraw_node_editors,
 )
 
 
@@ -6606,7 +6705,7 @@ class PGShaderGradeStack(bpy.types.ShaderNodeCustomGroup):
     bl_idname = "PGShaderGradeStack"
     bl_label = localization.native("node.stack.title")
     bl_translation_context = localization.CONTEXT
-    bl_width_default = 320
+    bl_width_default = 400
     __annotations__ = _output_properties()
     pg_stack_entries: CollectionProperty(type=PGStackEntry)
     pg_active_index: IntProperty(default=0, min=0, update=_stack_focus_changed)
@@ -6668,7 +6767,7 @@ class PGCompositorGradeStack(bpy.types.CompositorNodeCustomGroup):
     bl_idname = "PGCompositorGradeStack"
     bl_label = localization.native("node.stack.title")
     bl_translation_context = localization.CONTEXT
-    bl_width_default = 320
+    bl_width_default = 400
     __annotations__ = _output_properties()
     pg_stack_entries: CollectionProperty(type=PGStackEntry)
     pg_active_index: IntProperty(default=0, min=0, update=_stack_focus_changed)
@@ -6728,6 +6827,7 @@ class PGCompositorGradeStack(bpy.types.CompositorNodeCustomGroup):
 
 class PGShaderGrade(bpy.types.ShaderNodeCustomGroup):
     bl_idname = "PGShaderGrade"
+    bl_width_default = 320
     __annotations__ = _output_properties()
     bl_label = localization.native("node.grade.title")
     bl_translation_context = localization.CONTEXT
@@ -6772,8 +6872,10 @@ class PGShaderGrade(bpy.types.ShaderNodeCustomGroup):
 
     def draw_buttons(self, context, layout):
         layout.context_pointer_set("pg_node", self)
-        layout.template_ID(self, "pg_grade", new=PG_OT_new_grade.bl_idname,
-                           unlink=PG_OT_unlink_grade.bl_idname)
+        row = layout.row(align=True)
+        row.template_ID(self, "pg_grade", new=PG_OT_new_grade.bl_idname,
+                        unlink=PG_OT_unlink_grade.bl_idname)
+        vectorscope_ui.draw_toggle(row, context, self)
         _draw_node_status(self, layout)
         _draw_bake_controls(self, context, layout)
 
@@ -6786,6 +6888,7 @@ class PGShaderGrade(bpy.types.ShaderNodeCustomGroup):
 
 class PGCompositorGrade(bpy.types.CompositorNodeCustomGroup):
     bl_idname = "PGCompositorGrade"
+    bl_width_default = 320
     __annotations__ = _output_properties()
     bl_label = localization.native("node.grade.title")
     bl_translation_context = localization.CONTEXT
@@ -6830,8 +6933,10 @@ class PGCompositorGrade(bpy.types.CompositorNodeCustomGroup):
 
     def draw_buttons(self, context, layout):
         layout.context_pointer_set("pg_node", self)
-        layout.template_ID(self, "pg_grade", new=PG_OT_new_grade.bl_idname,
-                           unlink=PG_OT_unlink_grade.bl_idname)
+        row = layout.row(align=True)
+        row.template_ID(self, "pg_grade", new=PG_OT_new_grade.bl_idname,
+                        unlink=PG_OT_unlink_grade.bl_idname)
+        vectorscope_ui.draw_toggle(row, context, self)
         _draw_node_status(self, layout)
         _draw_bake_controls(self, context, layout)
 
@@ -6846,7 +6951,7 @@ class PGShaderGradePerNode(bpy.types.ShaderNodeCustomGroup):
     bl_idname = "PGShaderGradePerNode"
     bl_label = localization.native("node.grade.per_node_title")
     bl_translation_context = localization.CONTEXT
-    bl_width_default = 260
+    bl_width_default = 320
     __annotations__ = (
         _linear_setting_properties(animatable=True)
         | _tone_setting_properties(animatable=True)
@@ -6864,7 +6969,10 @@ class PGShaderGradePerNode(bpy.types.ShaderNodeCustomGroup):
         _reconcile_inspection(self, copied=True)
         _index_output_node(self)
 
-    def draw_buttons(self, _context, layout):
+    def draw_buttons(self, context, layout):
+        row = layout.row()
+        row.alignment = "RIGHT"
+        vectorscope_ui.draw_toggle(row, context, self)
         _draw_node_status(self, layout)
 
     def draw_buttons_ext(self, context, layout):
@@ -6878,7 +6986,7 @@ class PGCompositorGradePerNode(bpy.types.CompositorNodeCustomGroup):
     bl_idname = "PGCompositorGradePerNode"
     bl_label = localization.native("node.grade.per_node_title")
     bl_translation_context = localization.CONTEXT
-    bl_width_default = 260
+    bl_width_default = 320
     __annotations__ = (
         _linear_setting_properties(animatable=True)
         | _tone_setting_properties(animatable=True)
@@ -6896,7 +7004,10 @@ class PGCompositorGradePerNode(bpy.types.CompositorNodeCustomGroup):
         _reconcile_inspection(self, copied=True)
         _index_output_node(self)
 
-    def draw_buttons(self, _context, layout):
+    def draw_buttons(self, context, layout):
+        row = layout.row()
+        row.alignment = "RIGHT"
+        vectorscope_ui.draw_toggle(row, context, self)
         _draw_node_status(self, layout)
 
     def draw_buttons_ext(self, context, layout):
@@ -6941,7 +7052,13 @@ class PG_OT_bake(bpy.types.Operator):
 
     node_pointer: StringProperty(options={"SKIP_SAVE"})
     tree_pointer: StringProperty(options={"SKIP_SAVE"})
-    cancel: BoolProperty(default=False, options={"SKIP_SAVE"})
+    cancel_request: StringProperty(options={"SKIP_SAVE", "HIDDEN"})
+
+    @classmethod
+    def description(cls, _context, properties):
+        message = ("action.cancel_bake_description" if properties.is_property_set("cancel_request")
+                   else "action.bake_description")
+        return localization.tr(message, locale=localization.tooltip_language())
 
     @classmethod
     def poll(cls, context):
@@ -6967,9 +7084,13 @@ class PG_OT_bake(bpy.types.Operator):
         if _bake.manager is None or not bake_routes.is_bake_target(node):
             return {"CANCELLED"}
         try:
-            if bool(getattr(self, "cancel", False)):
-                _bake.cancel(node)
+            request_id = getattr(self, "cancel_request", None) or None
+            if request_id is not None:
+                if not _bake.cancel(node, request_id):
+                    return {"CANCELLED"}
             else:
+                if _bake.busy(node):
+                    return {"CANCELLED"}
                 _end_all_inspections()
                 _bake.request(node, context)
         except Exception as error:
@@ -7060,79 +7181,29 @@ class PG_OT_match_white(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PG_OT_reset_directions(bpy.types.Operator):
-    bl_idname = "perceptual_grade.reset_directions"
-    bl_label = localization.native("operator.reset_directions")
-    bl_description = localization.native("action.reset_directions_description")
+class PG_OT_reset_section(bpy.types.Operator):
+    bl_idname = "perceptual_grade.reset_section"
+    bl_label = localization.native("operator.reset_section")
     bl_translation_context = localization.CONTEXT
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"INTERNAL", "UNDO"}
+
+    section: EnumProperty(
+        items=tuple((stage, localization.native("panel." + stage.lower()), "") for stage in _SECTIONS),
+        translation_context=localization.CONTEXT, options={"SKIP_SAVE"},
+    )
 
     @classmethod
-    def poll(cls, context):
-        node = _node_from_context(context)
-        return (_is_per_node_grade_node(node)
-                or (_is_shared_grade_node(node) and node.pg_grade is not None))
+    def description(cls, _context, properties):
+        return localization.tr("action.reset_" + properties.section.lower() + "_description",
+                               locale=localization.tooltip_language())
 
     def execute(self, context):
-        node = _node_from_context(context)
-        if not _is_per_node_grade_node(node) and (
-                not _is_shared_grade_node(node) or node.pg_grade is None):
+        node = scope_editor.selected(context.space_data)
+        if (node is None or context.window is None
+                or node != getattr(context, "pg_reset_node", node)):
             return {"CANCELLED"}
-        _assign_values(node, {name: 0.0 for name in _LINEAR_FIELDS[3:]})
-        return {"FINISHED"}
-
-
-class PG_OT_reset_tone(bpy.types.Operator):
-    bl_idname = "perceptual_grade.reset_tone"
-    bl_label = localization.native("operator.reset_tone")
-    bl_description = localization.native("action.reset_tone_description")
-    bl_translation_context = localization.CONTEXT
-    bl_options = {"REGISTER", "UNDO"}
-
-    @classmethod
-    def poll(cls, context):
-        node = _output_node_from_context(context)
-        if node is None:
-            return False
-        if _is_per_node_grade_node(node):
-            return True
-        return (_stack_active_grade(node) if _is_stack_node(node)
-                else node.pg_grade) is not None
-
-    def execute(self, context):
-        node = _output_node_from_context(context)
-        if node is None:
+        if not _reset_controls(context.window.as_pointer(), node, self.section):
             return {"CANCELLED"}
-        if _is_per_node_grade_node(node):
-            settings = _tone_controls(node)
-            _reset_tone(settings)
-            _tone_changed(settings, context)
-            return {"FINISHED"}
-        grade = _stack_active_grade(node) if _is_stack_node(node) else node.pg_grade
-        if grade is None:
-            return {"CANCELLED"}
-        _reset_tone(grade.pg_tone)
-        _tone_changed(grade.pg_tone, context)
-        return {"FINISHED"}
-
-
-class PG_OT_reset_output(bpy.types.Operator):
-    bl_idname = "perceptual_grade.reset_output"
-    bl_label = localization.native("operator.reset_output")
-    bl_description = localization.native("action.reset_output_description")
-    bl_translation_context = localization.CONTEXT
-    bl_options = {"REGISTER", "UNDO"}
-
-    @classmethod
-    def poll(cls, context):
-        return _is_output_node(_output_node_from_context(context))
-
-    def execute(self, context):
-        node = _output_node_from_context(context)
-        if not _is_output_node(node):
-            return {"CANCELLED"}
-        _reset_grade_controls(node, _OUTPUT_FIELDS)
-        _output_changed(node, context)
         return {"FINISHED"}
 
 
@@ -7366,6 +7437,37 @@ def _animation_outputs_current(nodes, signatures, *, validate_graph=True, requir
     return True, None
 
 
+def _sidebar_poll(_cls, context):
+    return scope_editor.selected(context.space_data) is not None
+
+
+def _draw_section_reset(self, context):
+    node = scope_editor.selected(context.space_data)
+    if node is None:
+        return
+    row = self.layout.row(align=True)
+    row.context_pointer_set("pg_reset_node", node)
+    row.enabled = self.section == "OUTPUT" or _tone_owner_for_node(node) is not None
+    row.operator(PG_OT_reset_section.bl_idname, text="", icon="LOOP_BACK",
+                 emboss=False).section = self.section
+
+
+class PG_PT_gizmo(bpy.types.Panel):
+    bl_idname = "PG_PT_gizmo"
+    bl_label = localization.native("label.gizmo")
+    bl_translation_context = localization.CONTEXT
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = localization.native("panel.category")
+    bl_options = {"HIDE_HEADER"}
+    bl_order = 0
+
+    poll = classmethod(_sidebar_poll)
+
+    def draw(self, context):
+        vectorscope_ui.draw_toggle(self.layout, context)
+
+
 class PG_PT_linear(bpy.types.Panel):
     bl_idname = "PG_PT_linear"
     bl_label = localization.native("panel.linear")
@@ -7373,62 +7475,19 @@ class PG_PT_linear(bpy.types.Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
     bl_category = localization.native("panel.category")
-    bl_order = 0
+    bl_order = 1
 
-    @classmethod
-    def poll(cls, context):
-        node = getattr(context, "pg_stack_node", None)
-        if _is_stack_node(node):
-            return True
-        node = _node_from_context(context)
-        if node is not None:
-            return True
-        space = getattr(context, "space_data", None)
-        tree = getattr(space, "edit_tree", None)
-        node = getattr(getattr(tree, "nodes", None), "active", None)
-        return _is_stack_node(node)
+    section = "LINEAR"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = getattr(context, "pg_stack_node", None)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
         if _is_stack_node(node):
-            _draw_stack_node(node, context, self.layout)
-            _draw_stack_settings(node, self.layout)
-            return
-        node = _node_from_context(context)
-        if node is None:
-            space = getattr(context, "space_data", None)
-            tree = getattr(space, "edit_tree", None)
-            node = getattr(getattr(tree, "nodes", None), "active", None)
-            if _is_stack_node(node):
-                _draw_stack_node(node, context, self.layout)
-                _draw_stack_settings(node, self.layout)
-                return
-        if node is None:
-            return
-        grade = node.pg_grade if _is_shared_grade_node(node) else None
-        settings = _linear_controls(grade if grade is not None else node)
-        layout = self.layout.column()
-        layout.enabled = _is_per_node_grade_node(node) or grade is not None
-        layout.prop(settings, "exposure", slider=True)
-        row = layout.row(align=True)
-        row.prop(settings, "source_x")
-        row.prop(settings, "source_y")
-        layout.operator(
-            PG_OT_match_white.bl_idname,
-            text=localization.tr("operator.match_white"), icon="COLOR",
-        )
-        row = layout.row()
-        row.enabled = False
-        row.label(text=localization.tr("label.working_white"))
-        layout.separator()
-        layout.prop(settings, "cr_balance", slider=True)
-        layout.prop(settings, "yb_balance", slider=True)
-        layout.prop(settings, "cr_spread", slider=True)
-        layout.prop(settings, "yb_spread", slider=True)
-        layout.prop(settings, "cr_heading", slider=True)
-        layout.prop(settings, "yb_heading", slider=True)
-        layout.operator(PG_OT_reset_directions.bl_idname, icon="LOOP_BACK")
-        vectorscope_ui.draw_toggle(layout, context, node)
+            _draw_stack_node(node, context, self.layout, sidebar=True)
+        _draw_linear_settings(node, self.layout)
 
 
 class PG_PT_tone(bpy.types.Panel):
@@ -7438,16 +7497,17 @@ class PG_PT_tone(bpy.types.Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
     bl_category = localization.native("panel.category")
-    bl_order = 2
+    bl_order = 3
 
-    @classmethod
-    def poll(cls, context):
-        return PG_PT_linear.poll(context)
+    section = "TONE"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = _output_node_from_context(context)
-        if _is_output_node(node):
-            _draw_tone_settings(node, self.layout)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
+        _draw_tone_settings(node, self.layout)
 
 
 class PG_PT_warp(bpy.types.Panel):
@@ -7458,16 +7518,17 @@ class PG_PT_warp(bpy.types.Panel):
     bl_category = localization.native("panel.category")
     bl_translation_context = localization.CONTEXT
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 1
+    bl_order = 2
 
-    @classmethod
-    def poll(cls, context):
-        return PG_PT_linear.poll(context)
+    section = "WARP"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = _output_node_from_context(context)
-        if _is_output_node(node):
-            _draw_warp_settings(node, self.layout)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
+        _draw_warp_settings(node, self.layout)
 
 
 class PG_PT_toning(bpy.types.Panel):
@@ -7478,16 +7539,17 @@ class PG_PT_toning(bpy.types.Panel):
     bl_category = localization.native("panel.category")
     bl_translation_context = localization.CONTEXT
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 3
+    bl_order = 4
 
-    @classmethod
-    def poll(cls, context):
-        return PG_PT_linear.poll(context)
+    section = "TONING"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = _output_node_from_context(context)
-        if _is_output_node(node):
-            _draw_toning_settings(node, self.layout)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
+        _draw_toning_settings(node, self.layout)
 
 
 class PG_PT_appearance(bpy.types.Panel):
@@ -7498,16 +7560,17 @@ class PG_PT_appearance(bpy.types.Panel):
     bl_category = localization.native("panel.category")
     bl_translation_context = localization.CONTEXT
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 4
+    bl_order = 5
 
-    @classmethod
-    def poll(cls, context):
-        return PG_PT_linear.poll(context)
+    section = "APPEARANCE"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = _output_node_from_context(context)
-        if _is_output_node(node):
-            _draw_appearance_settings(node, self.layout)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
+        _draw_appearance_settings(node, self.layout)
 
 
 class PG_PT_output(bpy.types.Panel):
@@ -7518,16 +7581,17 @@ class PG_PT_output(bpy.types.Panel):
     bl_category = localization.native("panel.category")
     bl_translation_context = localization.CONTEXT
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 5
+    bl_order = 6
 
-    @classmethod
-    def poll(cls, context):
-        return PG_PT_linear.poll(context)
+    section = "OUTPUT"
+    poll = classmethod(_sidebar_poll)
+    draw_header_preset = _draw_section_reset
 
     def draw(self, context):
-        node = _output_node_from_context(context)
-        if _is_output_node(node):
-            _draw_output_settings(node, self.layout, context)
+        node = scope_editor.selected(context.space_data)
+        if node is None:
+            return
+        _draw_output_settings(node, self.layout)
 
 
 def _conversion_values(owner):
@@ -8059,15 +8123,14 @@ def _register():
         PG_OT_unlink_bake_image,
         PG_OT_unlink_grade,
         PG_OT_match_white,
-        PG_OT_reset_directions,
-        PG_OT_reset_tone,
-        PG_OT_reset_output,
+        PG_OT_reset_section,
         PG_OT_add_grade,
         PG_OT_convert_grade,
         PG_OT_add_stack,
         PG_OT_stack_action,
         PG_OT_new_stack_grade,
         PG_OT_gesture_router,
+        PG_PT_gizmo,
         PG_PT_linear,
         PG_PT_warp,
         PG_PT_tone,
@@ -8100,6 +8163,7 @@ def _register():
 
     menus = tuple((menu_type, draw_add_menu) for menu_type in MENU_TYPES) + (
         (bpy.types.NODE_MT_context_menu, draw_context_menu),
+        (bpy.types.NODE_HT_header, _draw_preview_clock),
     )
     for menu_type, callback in menus:
         record = (menu_type, callback)

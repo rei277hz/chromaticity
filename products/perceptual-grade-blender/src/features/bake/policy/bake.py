@@ -72,6 +72,13 @@ def can_enqueue(accepted_count: int, node_busy: bool) -> bool:
     return 0 <= accepted_count < MAX_ACCEPTED and not node_busy
 
 
+def can_cancel(state: State, same_request: bool) -> bool:
+    """Offer withdrawal until publication begins, including a paused worker."""
+    return same_request and state.signature is not None and state.phase in (
+        "queued", "checking", "freezing", "frozen", "running", "pausing", "ready",
+    )
+
+
 def _current(state: State, event: Event) -> bool:
     return state.signature is not None and event.current_signature == state.signature
 

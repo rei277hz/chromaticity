@@ -2,9 +2,11 @@
 
 # pg-book: technical-report/en#grade-policy.bake
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import threading
+from time import monotonic
 from uuid import uuid4
 
 import numpy as np
@@ -31,12 +33,27 @@ BAKE_CONTEXT = "_pg_bake_context"
 BAKE_NODE_SIGNATURE = "_pg_bake_node_receipt"
 
 
+@dataclass(frozen=True)
+class BakeProgress:
+    request_id: str
+    state: bake_policy.State
+    seconds: int
+
+    @property
+    def cancellable(self):
+        return bake_policy.can_cancel(self.state, True)
+
+
+def _progress(entry, now):
+    return BakeProgress(entry["request_id"], entry["state"], int(now - entry["started"]))
+
+
 class BakeController:
     def __init__(self, bpy, *, gate, nodes, prepare_kernels, wrapper,
                  ensure_wrapper, synchronize_output, live_error, fail_output,
                  block_nodes, timer_callback, reader_inventory=None,
                  verify_kernels=None, verify_blocked=None, verify_reader=None,
-                 lifecycle_generation=lambda: 0):
+                 lifecycle_generation=lambda: 0, redraw=None):
         self.bpy = bpy
         self.gate = gate
         self.nodes = nodes
@@ -53,6 +70,8 @@ class BakeController:
         self.fail_output = fail_output
         self.block_nodes = block_nodes
         self.timer_callback = timer_callback
+        self.redraw = redraw
+        self._last_progress_draw = ()
         self.timer_router = None
         self.scheduler = None
         self._scheduler_jobs_key = ("bake", "jobs")
@@ -108,15 +127,35 @@ class BakeController:
     def busy(self, node):
         return self.manager is not None and node.as_pointer() in self.manager.jobs
 
-    def cancel(self, node):
-        if self.manager is not None:
-            pointer = node.as_pointer()
-            self.manager.withdraw(pointer)
-            self._update_jobs_schedule()
+    def progress(self, node):
+        entry = None if self.manager is None else self.manager.jobs.get(node.as_pointer())
+        return None if entry is None else _progress(entry, monotonic())
+
+    def _redraw_progress(self):
+        # Sample the existing foreground pump. Redraw on phase changes,
+        # whole seconds and retirement, without a separate UI timer.
+        if self.redraw is None or self.manager is None:
+            return
+        now = monotonic()
+        key = tuple(_progress(entry, now) for entry in self.manager.jobs.values())
+        if key != self._last_progress_draw:
+            self._last_progress_draw = key
+            self.redraw()
+
+    def cancel(self, node, request_id=None):
+        progress = self.progress(node)
+        if progress is None or not bake_policy.can_cancel(
+                progress.state, request_id is None or progress.request_id == request_id):
+            return False
+        self.manager.withdraw(node.as_pointer())
+        self._update_jobs_schedule()
+        self._redraw_progress()
+        return True
 
     def withdraw_all(self):
         if self.manager is not None:
             self.manager.cancel_all()
+            self._redraw_progress()
 
     def forget(self, pointer):
         self.sources.forget(pointer)
@@ -208,12 +247,14 @@ class BakeController:
             return None
         manager.poll(one_phase=True)
         self._release_request_sources(manager)
+        self._redraw_progress()
         return 0.02 if manager.jobs else None
 
     def _scheduler_pause(self):
         if self.manager is None:
             return
         self.manager.pause()
+        self._redraw_progress()
         owner = self.manager.cancellation_retry()
         if owner is not None and self.scheduler is not None and self.scheduler.phase != "closed":
             # A replacement plot can be queued behind this very job on the
@@ -229,6 +270,7 @@ class BakeController:
             return None
         manager.retry_cancellation(owner)
         self._release_request_sources(manager)
+        self._redraw_progress()
         return 0.02 if manager.cancellation_retry() is owner else None
 
     def _scheduler_jobs_error(self, error):
@@ -808,6 +850,7 @@ class BakeController:
         except Exception as error:
             print("Perceptual Grade Bake source cleanup failed:", error)
             reconcile_failed = True
+        self._redraw_progress()
         if (pending or reconcile_failed
                 or self.pending_reconciliations or self.pending_invalidations):
             return 0.02
@@ -969,6 +1012,7 @@ class BakeController:
                     self.sources.forget(request_key)
                 raise
         self.ensure_timer()
+        self._redraw_progress()
 
     def image_changed(self, node, _context):
         pointer = node.as_pointer()
@@ -1000,6 +1044,7 @@ class BakeController:
                 pass
         if self.manager is not None:
             self.manager.invalidate(node, None)
+            self._redraw_progress()
 
     def toggle_available(self, node, _context=None):
         return bake_policy.bake_toggle_available(
@@ -1050,6 +1095,7 @@ class BakeController:
         if self.manager is not None:
             try:
                 self.manager.invalidate(node, None)
+                self._redraw_progress()
             except Exception:
                 self.set_mode(node, False)
         if (getattr(node, "pg_use_bake", False)
@@ -1177,6 +1223,7 @@ class BakeController:
                 self.observed_signature(node, self.stored_context(node), track_sources=True)
             if job is not None:
                 self.manager.invalidate(node, self.manager._resolve_signature(job))
+                self._redraw_progress()
             try:
                 if not (using_bake or job is not None or has_receipt):
                     self.synchronize_output(node, use_bake=False)

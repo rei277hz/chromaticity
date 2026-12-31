@@ -26,10 +26,12 @@ nodes = importlib.import_module(
 )
 localization = nodes.localization
 assert localization._registered
-stage_panels = (nodes.PG_PT_linear, nodes.PG_PT_warp, nodes.PG_PT_tone,
+stage_panels = (nodes.PG_PT_gizmo, nodes.PG_PT_linear, nodes.PG_PT_warp, nodes.PG_PT_tone,
                 nodes.PG_PT_toning, nodes.PG_PT_appearance, nodes.PG_PT_output)
 assert all(panel.is_registered for panel in stage_panels)
-assert [panel.bl_order for panel in stage_panels] == list(range(6))
+assert [panel.bl_order for panel in stage_panels] == list(range(7))
+assert "HIDE_HEADER" in nodes.PG_PT_gizmo.bl_options
+assert tuple(panel.section for panel in stage_panels[1:]) == nodes._SECTIONS
 assert localization.tr("node.grade.title", locale="zh_CN") == "调色"
 assert localization.resolve_locale("zh_CN") == "zh_HANS"
 
@@ -77,6 +79,14 @@ try:
 
     view.use_translate_interface = False
     view.use_translate_tooltips = True
+    for panel in stage_panels[1:]:
+        tip = nodes.PG_OT_reset_section.description(None, SimpleNamespace(section=panel.section))
+        assert tip == localization.tr("action.reset_" + panel.section.lower() + "_description",
+                                      locale="zh_HANS")
+    assert "D60" in localization.tr("tooltip.working_white", locale="zh_HANS")
+    assert nodes.PG_OT_bake.description(None, SimpleNamespace(is_property_set=lambda name: True)) == (
+        localization.tr("action.cancel_bake_description", locale="zh_HANS")
+    )
     assert bpy.app.translations.pgettext_iface(
         "Exposure", localization.CONTEXT
     ) == "Exposure"

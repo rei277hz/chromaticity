@@ -430,6 +430,58 @@ class GizmoGeometryTests(unittest.TestCase):
                     readout = display._tone_readout(name, settings.linear, settings.tone, settings.appearance)
                     self.assertIn("+0.000 stops", readout)
 
+    def test_clock_only_marks_retained_previews_and_errors_stay_visible(self):
+        display = self.display
+        box = self.geometry.layout("TONE", 1200, 900)
+        settings = self.kernel.Settings()
+        state = SimpleNamespace(status="updating", error=None, rgba=None, tone_histogram=None,
+                                warp=None, output=None, appearance=None, appearance_status="updating")
+        with (patch.dict(sys.modules, gpu=Mock()),
+              patch.multiple(display, _fill=Mock(), _text=Mock(), _lines=Mock(), _circle=Mock(),
+                             _draw_regional_contours=Mock(), _contrast_caps=Mock()),
+              patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+            self.assertFalse(display._stale_preview(None))
+            self.assertFalse(display._stale_preview(state))
+            display._draw_status(box, None)
+            display._draw_status(box, state)
+            display._text.assert_not_called()
+            display._draw_appearance(box, state, "grade", settings.tone, settings.appearance, None)
+            self.assertFalse(any("Updating" in call.args[0] for call in display._text.call_args_list))
+            for field in ("rgba", "tone_histogram", "warp", "output", "appearance"):
+                setattr(state, field, object())
+                self.assertTrue(display._stale_preview(state))
+                setattr(state, field, None)
+            state.status = "current"
+            state.appearance = object()
+            for status in ("retained", "preview", "updating"):
+                state.appearance_status = status
+                self.assertTrue(display._stale_preview(state))
+            state.appearance_status = "current"
+            self.assertFalse(display._stale_preview(state))
+            display._draw_header(box, "TONE")
+            display._circle.assert_not_called()
+            display._draw_header(box, "TONE", stale=True)
+            display._circle.assert_called_once()
+            state.status, state.error = "error", "Test failure"
+            display._draw_status(box, state)
+            self.assertIn("Test failure", display._text.call_args.args[0])
+
+    def test_contrast_grips_have_a_horizontal_rail_and_inert_tick(self):
+        display = self.display
+        with patch.multiple(display, _lines=Mock(), _fill_polygon=Mock()):
+            for rect, scale in self.distribution_plots():
+                points = self.distribution_geometry.contrast_handles(
+                    rect, self.kernel.Settings().appearance, scale)
+                display._contrast_caps(points, display._PALETTE["ivory"], scale)
+                left, right, low, high = display._lines.call_args.args[0]
+                self.assertEqual((left, right), (points[0], points[2]))
+                self.assertEqual(left[1], right[1])
+                self.assertEqual(low[0], high[0])
+                self.assertEqual(low[0], points[1][0])
+                self.assertLess(low[1], high[1])
+                self.assertEqual(display._fill_polygon.call_count, 4)
+                display._fill_polygon.reset_mock()
+
     def test_tone_draws_the_active_control_and_no_sliders(self):
         display = self.display
         settings = self.kernel.Settings()
@@ -453,8 +505,9 @@ class GizmoGeometryTests(unittest.TestCase):
                 display._draw_tone(box, None, "grade", settings.linear, settings.tone, settings.appearance,
                                    1, mode)
                 self.assertIn(label, display._text.call_args.args[0])
-                if mode == "saturation_stops":
-                    display._fill.assert_any_call(box["appearance"], display._PALETTE["plot_highlight"])
+                fills = [call.args[1] for call in display._fill.call_args_list
+                         if call.args[0] == box["appearance"]]
+                self.assertEqual(fills, [display._PALETTE["plot"]])
                 caps = g.contrast_handles(box["appearance"], settings.appearance, 1.)
                 display._draw_regional_contours.assert_called_with(
                     box["appearance"], 1., settings.appearance, mode)

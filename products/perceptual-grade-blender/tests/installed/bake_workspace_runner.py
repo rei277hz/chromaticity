@@ -86,7 +86,7 @@ def bake_in_space(scene, space, index):
         space_data=SimpleNamespace(id=material, node_tree=tree, path=()),
     )
     wait_ready(grade)
-    operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
+    operator = SimpleNamespace(node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, context) == {"FINISHED"}
     wait_bake(grade)
     image = grade.pg_bake_image

@@ -232,6 +232,21 @@ assert (shader_node.toning_a_0, shader_node.toning_b_0) == (0.75, 0.0)
 assert not shader_node.is_property_set("toning_b_0")
 assert tuple(item.data_path for item in strip.channelbag(animation_data.action_slot).fcurves if item.data_path in pair_paths) == pair_paths[:1]
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
+with patch.object(nodes, "_grade_settings_changed",
+                  side_effect=(RuntimeError("reset notification failed"), None)):
+    try:
+        nodes._reset_controls(window_key, shader_node, "TONING")
+        raise AssertionError("Expected reset failure")
+    except RuntimeError as error:
+        assert str(error) == "reset notification failed"
+assert nodes._gesture_token(window_key) is None
+assert shader_node.toning_a_0 == .75 and not shader_node.is_property_set("toning_b_0")
+assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
+assert nodes._reset_controls(window_key, shader_node, "TONING")
+assert shader_node.toning_a_0 == 0.0
+assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.0)
+assert tuple(item.data_path for item in strip.channelbag(animation_data.action_slot).fcurves
+             if item.data_path in pair_paths) == pair_paths[:1]
 strip.channelbag(animation_data.action_slot).fcurves.remove(pair_curves[0])
 shader_node.property_unset("toning_a_0")
 scene.tool_settings.use_keyframe_insert_auto = False
@@ -501,6 +516,7 @@ def check_playback_publication():
         assert shader_node.node_tree[nodes._KERNEL_SIGNATURE] == applied
         assert nodes.node_policy.output_mode(state) == "preview", state
         assert shader_node.get(nodes._NODE_PENDING) == "status.showing_last_good"
+        assert not shader_node.use_custom_color
 
     # Blender can draw a new playhead position while a native reader still
     # owns the previous kernel. Reading the status must not mutate that node.

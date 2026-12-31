@@ -561,7 +561,7 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         patch = rgb[y + dy - 2:y + dy + 2, x + dx - 2:x + dx + 2]
         assert colored(patch, active == "merged_black_level").any(), (active, dx, dy)
 
-    # Both cap faces and the span stay visible when only one end is active.
+    # Both vertical grips remain visible. The former leader area is clear.
     _, ay, _, ah = box["appearance"]
     controls = display.distribution_geometry
     points = controls.contrast_handles(box["appearance"], appearance, box["scale"])
@@ -570,12 +570,12 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         np.testing.assert_allclose([point[0] for point in points], expected)
     left, pivot, right = (round(point[0]) for point in points)
     y = round(ay + ah + 15)
-    for x, leader in ((left, left + 6), (right, right - 6)):
+    for x, gap in ((left, left + 6), (right, right - 6)):
         face = rgb[y - 4:y + 4, x - 3:x + 3]
-        assert colored(face, active in controls.CONTRAST_HANDLES).sum() >= 36, (active, x)
-        assert rgb[y - 11:y - 9, leader - 2:leader + 2].max() > .4, (active, leader)
-    diamond = rgb[y - 1:y + 1, pivot - 1:pivot + 1]
-    assert np.min(np.max(np.abs(diamond - display._PALETTE["muted"][:3]), axis=-1)) < .1
+        assert colored(face, active in controls.CONTRAST_HANDLES).sum() >= 32, (active, x)
+        assert rgb[y - 11:y - 9, gap - 2:gap + 2].max() < .35, (active, gap)
+    tick = rgb[y - 2:y + 2, pivot - 1:pivot + 1]
+    assert np.min(np.max(np.abs(tick - display._PALETTE["muted"][:3]), axis=-1)) < .1
     for cap in (left, right):
         if abs(cap - pivot) > 16:
             x = (cap + pivot) // 2
@@ -599,6 +599,9 @@ def check_regional_pixels(surface, framebuffer, key, box, settings):
         return np.asarray(pixels).reshape(surface.height, surface.width, 4)[..., :3].copy()
 
     idle = render(None)
+    x, y, w, h = map(round, rect)
+    hovered = render("saturation_stops")
+    np.testing.assert_array_equal(hovered[y:y + h, x:x + w], idle[y:y + h, x:x + w])
     for field, point in geometry.regional_handles(rect, appearance).items():
         active = render(field)
         cx, cy = map(round, point)
@@ -668,7 +671,7 @@ def check_output_pixels():
         if box["size"] == vectorscope_ui.editor.geometry.DEFAULT_OUTPUT_SIZE:
             blf.size(0, 10)
             wordmark = blf.dimensions(0, display.localization.tr("gizmo.wordmark"))[0]
-            assert wordmark <= box["linear_tab"][0] - box["header"][0] - 16
+            assert wordmark <= box["linear_tab"][0] - box["header"][0] - 32
         with offscreen_plot(width, height) as (surface, framebuffer, key):
             framebuffer.clear(color=(0., 0., 0., 1.))
             display.draw(surface, box, state(), key, "OUTPUT", None, None, None, None, active,
@@ -1149,7 +1152,7 @@ def exercise_distribution_controls():
     box = pointer.box()
     x, y, width, height = box["appearance"]
     original = pointer.settings(grade)
-    # The center diamond and the legend are inert.
+    # The center reference tick and the legend are inert.
     for point in ((x + .5 * width, y + height + 15 * box["scale"]), pointer.control_point("tone_readout", grade)):
         yield from pointer.press_at(point, "body", grade)
         end = point[0] - 12, point[1] + 12
@@ -1604,6 +1607,37 @@ def exercise_animated_frame_cancel():
         nodes._push_gesture_undo = push_undo
 
 
+def exercise_gizmo_selection():
+    """A pencil changes the editor selection. The sidebar has no separate owner."""
+    key = vectorscope_ui.editor.key(window, area)
+    preferences = vectorscope_ui._editors[key]
+    other = nodes.create_per_node_node(tree)
+    other.select = False
+    tree.nodes.active = grade
+
+    def pencil(target, show):
+        with bpy.context.temp_override(window=window, area=area, region=region, pg_gizmo_node=target):
+            assert bpy.ops.perceptual_grade.toggle_vectorscope(show_node=show) == {"FINISHED"}
+            assert tree.nodes.active == target and target.select
+            assert nodes.PG_PT_linear.poll(bpy.context)
+            assert vectorscope_ui.editor.selected(space) == target
+            assert (key in vectorscope_ui._editors) == show
+
+    try:
+        pencil(other, True)
+        assert vectorscope_ui._editors[key] is preferences
+        assert state() is None, "A transferred Gizmo kept another node's plot"
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            other.select = False
+            assert not nodes.PG_PT_linear.poll(bpy.context)
+            assert vectorscope_ui.display_state(bpy.context) is None
+            other.select = True
+        pencil(other, False)
+        pencil(grade, True)
+    finally:
+        tree.nodes.remove(other)
+
+
 def scenario():
     checkpoint("enable vectorscope")
     with bpy.context.temp_override(window=window, area=area, region=region):
@@ -1619,6 +1653,8 @@ def scenario():
     report["direct_image_visible"] = True
     report["direct_sampling_avoids_helper"] = report.get("helper_jobs", 0) == 0
     assert report["direct_sampling_avoids_helper"], "Direct Image sampling started a helper job"
+    exercise_gizmo_selection()
+    yield from wait_for(lambda: current(RED), "Pencil did not restore the selected Grade")
 
     # Stable names, dimensions and sampling settings can refer to a new Image ID.
     original_name = image.name

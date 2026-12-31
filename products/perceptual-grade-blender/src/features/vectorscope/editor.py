@@ -55,8 +55,8 @@ def inspection_identity(node):
 
 
 def is_node_editor(context):
-    area = context.area
-    return context.window is not None and area is not None and area.type == "NODE_EDITOR"
+    return (getattr(context, "window", None) is not None
+            and getattr(context.area, "type", None) == "NODE_EDITOR")
 
 
 def layout(area, region, preferences):
