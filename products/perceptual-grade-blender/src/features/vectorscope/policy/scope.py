@@ -192,7 +192,7 @@ def drag_action(kind: Literal["edit", "began", "release", "cancel"], owner: bool
 @dataclass(frozen=True)
 class SchedulerEvent:
     kind: Literal[
-        "reconcile", "ready", "poll", "analysis_started", "pause_capture",
+        "reconcile", "ready", "poll", "collect_cached", "analysis_started", "pause_capture",
         "playback_capture",
     ]
     task_present: bool = False
@@ -209,6 +209,7 @@ class SchedulerEvent:
     ticket_generation: Optional[int] = None
     worker_matches: bool = False
     worker_is_analysis: bool = False
+    analysis_done: bool = False
     playback_active: Optional[bool] = None
     playback_requested: bool = False
 
@@ -279,6 +280,12 @@ def scheduler_decision(scope: ScopeState, event: SchedulerEvent) -> SchedulerDec
         ))
     if event.kind == "poll":
         return SchedulerDecision(poll_worker=owner)
+    if event.kind == "collect_cached":
+        return SchedulerDecision(poll_worker=(
+            event.worker_matches and event.cached_samples and event.analysis_done
+            and event.playback_active == False
+            and _capture_owner(scope, event.worker_generation)
+        ))
     if event.kind == "analysis_started":
         return SchedulerDecision(release_gpu=owner and event.gpu_reserved)
     if event.kind == "pause_capture":

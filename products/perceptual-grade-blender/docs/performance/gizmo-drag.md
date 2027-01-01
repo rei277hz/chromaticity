@@ -45,7 +45,8 @@ FPS uses the whole interval from the first move to the release callback. The JSO
 
 * Input and derived Appearance generations belong to different sequences. Each measured path follows the input ticket that produced the result through submission, worker entry and exit, the ready poll, publication, drawing and, when observed, the X11 sample. The trace preserves the newer demand separately. A retained or updating result contributes to cadence but never counts as current.
 * The isolated interval ends when the matching Appearance trace returns. Native draw latency ends at the end of the whole Gizmo overlay. Native screen latency uses the end of the first qualifying X11 capture and includes sampling delay. Only matched paths enter that mean. The report keeps skipped paths, cached publications and per-trial distributions in JSON.
-* Scheduler wait begins at worker exit. The report splits it into time until the next scheduler call, elapsed time across intervening turns, and dispatch inside the polling turn. Time spent in a competing task is part of the intervening interval. The rest can include Blender's event loop, rendering and further input. Adding worker, editor and viewport spans together would double-count overlapping work.
+* Scheduler wait begins at worker exit. The report splits it into time until the next scheduler call, elapsed time across intervening turns, and dispatch inside the polling turn. A paired poll occurs in the same callback as preview. Its dispatch interval includes any preview time after worker exit. A worker finishing mid-preview can therefore have zero wait until the polling turn. The separate plot check timing includes unsuccessful checks. Only an actual ready poll joined to a displayed result counts as paired.
+* Time spent in a competing task on an earlier turn is part of the intervening interval. The rest can include Blender's event loop, rendering and further input. Adding worker, editor and viewport spans together would double-count overlapping work.
 * The numerical breakdown uses original worker timestamps. The cost of a repeated function is summed per job that calls it. Warp produces five regional traces and one full disk. Shader viewport FPS, Grade parameter preparations per second and timer callback frequency each measure different events.
 
 A session fails if it loses its warmed source, cannot finish a gesture, or ends with settings that differ from the authored Grade. There is no machine-specific pass threshold for FPS.
@@ -88,12 +89,87 @@ The native overlay finished another 10.92 ms later. The first changed X11 sample
 
 In the separate 48-assignment stream, each Material scene submitted 13 jobs. Twelve first draws showed retained data followed by one current draw. Final edit to current trace took 613 ms for Grade and 545 ms with a dependent Stack. None of the workloads recaptured input.
 
-### What to test first
+### Findings from the original scheduler
 
-1. **Service an already finished job on the next main-thread opportunity.** In all 20 isolated edits and all 36 matched native Tone paths across the two Material sessions, a plot was eligible at the next scheduler call after worker exit. The scheduler owed preview a turn and selected it. In Grade Material drags the first call arrived after 80.49 ms. Another 199.73 ms elapsed before the polling turn, including only 12.45 ms inside the preview task. [The scheduler policy](../../src/policy/scheduler.py) alternates service through `_choose` and `_served`. [WorkScheduler.advance](../../src/runtime/scheduler.py) advances one task phase. Evaluate a bounded, policy-authorized completion step alongside preview, preserving fairness, cancellation and the existing receipt checks. Reassigning preview's slot to the plot could hurt viewport cadence.
+1. **Finished jobs waited through a preview turn.** In all 20 isolated edits and all 36 matched native Tone paths across the two Material sessions, a plot was eligible at the next scheduler call after worker exit. The scheduler owed preview a turn and selected it. In Grade Material drags the first call arrived after 80.49 ms. Another 199.73 ms elapsed before the polling turn, including only 12.45 ms inside the preview task. This was the first optimization target.
 2. **Reduce the number of turns between request, dispatch and replacement.** [Editor refresh](../../src/features/vectorscope/ui.py) and [the scheduler timer](../../src/application.py) ran roughly every 161 ms in Grade Material Tone drags. The scheduler requested about 8 ms. The first subsequent scheduler turn started each measured Tone task, so most of the 177 ms queue delay came before the scheduler had an opportunity to act. [The scheduled plot path](../../src/features/vectorscope/runtime.py) returns after polling, even with queued demand. Evaluate coordinated admission of the latest cached work when a slot becomes free. Measure both plot and viewport delivery. The measurements give elapsed waits, with no guarantee that changing the timer interval will reclaim them.
 3. **Target the expensive numerical work by page.** In Grade Material, [Warp analysis](../../src/features/vectorscope/warp_scope.py) built six rasters even when only one was visible. Across the Red gesture, [Gaussian spreading and RGBA generation](../../src/features/vectorscope/analysis.py) averaged 29.15 and 15.29 ms per job. Investigate computing the requested slice and preserving immediate slice changes. Linear white-target selection averaged 16.87 ms. Tone distribution itself averaged 10.18 ms and the texture constructor took 0.29 ms. Accelerating the latter has little effect on this trace.
 
 The 280.41 ms native Tone poll wait includes 60.07 ms inside Node Editor draw markers and 30.44 ms inside 3D viewport markers. Another 159.43 ms fell outside all host spans. The trace establishes why an extra scheduler turn occurred but cannot identify the native work in those unobserved intervals.
 
 Output behaves differently. No preview task intervened on its matched Material paths. The first X11 change in the first gesture took 2.56 and 2.61 seconds in the Material scenes, compared with 0.46–0.55 seconds on subsequent gestures. The longest gaps between scheduler calls exceeded one second. The trace does not establish a shader compilation cause. Keep first-use latency separate from steady delivery when comparing future changes.
+
+## Collecting completed analysis after preview
+
+The [scheduler policy](../../src/policy/scheduler.py) now lets an ordinary preview check the exact plot submission that was runnable alongside it. The [Gizmo](../../src/features/vectorscope/runtime.py) can collect a finished cached CPU analysis during that callback. The check keeps the next ordinary turn available for dispatch. Sampling, plot resolution, numerical evaluation and timer intervals are unchanged.
+
+For a fresh comparison, run both reports together on each revision with a different run ID.
+
+```sh
+run_id=$(date -u +%s%N)
+buck2 build --remote-only --show-output \
+  //products/perceptual-grade-blender/tools/reports:gizmo_drag_timing \
+  //products/perceptual-grade-blender/tools/reports:white_drag_timing \
+  -c "gizmo_drag_timing.run_id=$run_id" -c "white_drag_timing.run_id=$run_id"
+```
+
+Each full run used four Blender 5.3.1 processes for the plots, with the same EPYC 7763 and llvmpipe configuration as above. Input digests matched across revisions for each scene. The fresh baseline was `before-7c56bcc50e7e-1798791319897744422`, using the original extension hash above. Run `after-preview-1798792023158872875` used extension SHA-256 `61cbb895a651055c9d108d4153ff23abf3db8690d702871953adcb2207303bc2`.
+
+### Plot results
+
+Each cell shows before → after. FPS and release-to-current time are medians across three trials. Poll wait and accepted edit to X11 sample are means for matched paths in the two instrumented trials. Timing columns use milliseconds.
+
+| Scene | Plot | Visible FPS | Poll wait | Edit to sample | Release to current |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Grade Material | Tone distribution | 1.45 → 2.92 | 290 → 87 | 671 → 525 | 534 → 303 |
+| Grade Material | Tone histogram | 1.45 → 2.69 | 290 → 87 | 671 → 524 | 534 → 303 |
+| Grade Material | Linear white | 1.46 → 3.22 | 267 → 68 | 642 → 485 | 487 → 406 |
+| Grade Material | Warp Red | 1.45 → 2.70 | 205 → 52 | 609 → 516 | 402 → 305 |
+| Grade Material | Warp Midtones | 1.46 → 3.03 | 229 → 56 | 625 → 506 | 542 → 399 |
+| Grade Material | Output strength | 2.54 → 2.72 | 165 → 149 | 605 → 569 | 194 → 158 |
+| Grade Solid | Tone distribution | 1.96 → 4.24 | 179 → 69 | 476 → 367 | 323 → 266 |
+| Grade Solid | Tone histogram | 1.96 → 3.91 | 179 → 69 | 476 → 367 | 323 → 266 |
+| Grade Solid | Linear white | 2.10 → 4.39 | 163 → 49 | 457 → 334 | 256 → 216 |
+| Grade Solid | Warp Red | 2.26 → 2.79 | 99 → 58 | 426 → 383 | 399 → 240 |
+| Grade Solid | Warp Midtones | 2.12 → 3.41 | 120 → 43 | 451 → 364 | 390 → 213 |
+| Grade Solid | Output strength | 4.69 → 5.03 | 52 → 48 | 300 → 285 | 123 → 165 |
+| Stack Material | Tone distribution | 1.63 → 3.04 | 239 → 83 | 564 → 495 | 360 → 265 |
+| Stack Material | Tone histogram | 1.63 → 3.04 | 239 → 83 | 564 → 495 | 360 → 265 |
+| Stack Material | Linear white | 1.61 → 2.88 | 238 → 73 | 583 → 512 | 372 → 303 |
+| Stack Material | Warp Red | 1.75 → 2.71 | 181 → 63 | 543 → 538 | 353 → 383 |
+| Stack Material | Warp Midtones | 1.45 → 2.59 | 219 → 48 | 624 → 511 | 416 → 462 |
+| Stack Material | Output strength | 2.68 → 2.54 | 154 → 165 | 579 → 617 | 168 → 213 |
+| Stack Solid | Tone distribution | 2.13 → 4.21 | 166 → 55 | 457 → 339 | 421 → 275 |
+| Stack Solid | Tone histogram | 2.13 → 4.21 | 166 → 55 | 457 → 337 | 421 → 275 |
+| Stack Solid | Linear white | 2.10 → 4.42 | 168 → 49 | 452 → 323 | 342 → 256 |
+| Stack Solid | Warp Red | 2.26 → 2.76 | 94 → 59 | 434 → 382 | 328 → 273 |
+| Stack Solid | Warp Midtones | 2.30 → 3.09 | 101 → 64 | 410 → 371 | 335 → 370 |
+| Stack Solid | Output strength | 5.42 → 5.57 | 46 → 44 | 270 → 269 | 122 → 128 |
+
+All 60 gestures per run reached the released settings with no recaptures. The sampler confirmed 952 of 977 changed plot draws before and 1,505 of 1,542 after. The latter run had four ambiguous samples. Neither run had unmatched sample changes. During the Grade Material Tone drag, 53 of 54 confirmed distribution changes still showed earlier settings while a newer edit was pending.
+
+The 40 instrumented gestures submitted 626 worker jobs before and 916 after. The trace could not match six earlier jobs to a publication before the change and nine after it. Each had a later published generation. A further five and seven jobs respectively had a publication without a matching draw. These intermediate results are excluded from latency measurements.
+
+Counting each shared Tone job once, the instrumented drags had 292 of 553 matched paths wait through at least one extra scheduler turn before collection. This fell to zero of 837. Of those 837 paths, 546 shared a callback with preview. All 37 Grade Material Tone paths did so. The extra check there averaged 0.32 ms. In the separate isolated Grade Material workload, assignment to trace fell from 573 to 475 ms. The 48-edit stream submitted 25 jobs instead of 13 and reached a current final trace in 574 ms, down from 669 ms.
+
+Output had no paired polls. Its Stack Material rate fell by 0.14 FPS and mean latency rose by 38 ms. Its first change in the first gesture still took 2.66 seconds. Release settling also took longer in some trials, particularly both Warp gestures with a Stack in Material Preview. The table includes these increases. Three trials cannot establish a cause for small differences between runs.
+
+### Viewport response
+
+The separate white-point benchmark tracked visible changes in the 3D viewport on the same 3840 × 2160 Linear Rec.2020 image. Both runs used the same CPU affinity, 16 worker threads and a 1920 × 1080 Xvfb display. The following are medians across five ten-second native drags per revision. For latency percentiles each session contributes one percentile value.
+
+| Viewport measurement | Before | After |
+| --- | ---: | ---: |
+| FPS between confirmed previews | 4.40 | 4.39 |
+| Confirmed updates per second over the whole drag | 3.80 | 3.80 |
+| Accepted edit to preview p50 | 363 ms | 362 ms |
+| Accepted edit to preview p95 | 1,013 ms | 1,055 ms |
+| Release to final preview | 432 ms | 262 ms |
+
+Typical viewport cadence and latency stayed close. The p95 increased by 42 ms and varied considerably across sessions. Three sessions per revision exceeded one second at p95. Two additional instrumented drags gave 4.66 → 4.37 FPS. Within each revision, two replay pairs applied the same recorded edits with the Gizmo open and closed. Opening the Gizmo cost 3.03 FPS before and 2.97 FPS after, measured between confirmed previews. Faster plot updates leave substantial viewport overhead to investigate.
+
+### Remaining bottlenecks
+
+For Grade Material Tone, request to dispatch still took 181 ms and publication to the next overlay rose from 99 to 163 ms. The worker took 37 ms. The next experiment should measure whether the latest observed cached request can start earlier, preserving the viewport turn and all receipt checks. A scheduler callback that starts work before the next editor observation can analyze an older edit.
+
+Warp in Solid has a different constraint. For Grade alone, Red analysis averaged 103 ms against a 98 ms scheduler interval. Only 11 of 35 matched results shared a preview callback. Computing the visible slice first is worth investigating separately, including what happens on release when the full disk must be available.

@@ -116,6 +116,7 @@ class Event:
     mode: Literal["ordinary", "playback_capture", "render"] = "ordinary"
     now_ns: int = 0
     # For a preview yield this identifies the currently running preview.
+    # After a preview it names the live submission for the offered plot.
     task_id: Optional[int] = None
     # A served plot names the waiting preview service, if any.
     service_key: Optional[int] = None
@@ -288,7 +289,15 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
     if event.kind == "select":
         return state, _choose(state, event)
     if event.kind == "served":
-        return _served(state, event), Effects()
+        # A preview may check the plot that was runnable alongside it.
+        # Collection is not a second service turn. Preserve the next choice.
+        after = _served(state, event)
+        if (event.task_kind == "preview" and state.phase == "ready"
+                and state.playback_scope_id is None and not event.boundary
+                and event.critical_id is None and event.frame_id is None
+                and event.plot_id is not None and event.task_id == event.plot_id):
+            return after, Effects("check_plot", event.plot_id)
+        return after, Effects()
     if event.kind == "pin":
         return State(state.phase, state.preview_key, state.preview_deadline_ns,
                      state.owed, event.task_id), Effects()

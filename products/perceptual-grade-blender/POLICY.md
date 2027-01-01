@@ -109,6 +109,19 @@ submission after withdrawal starts a new turn. A task has one due time.
 A wake or a frame boundary can bypass an ordinary polling delay. Failed work
 keeps its backoff until the deadline, with retries capped at 3.2 seconds.
 
+An ordinary image preview can share its timer callback with one completed
+plot analysis. Selection retains the runnable plot submission until preview
+returns. The scheduler checks that the submission is still live and ready,
+with no pending render, lifecycle or frame work and no playback pin. A
+replacement cannot inherit this opportunity. The check spends no plot turn
+and leaves the preview deadline and the next service decision intact.
+
+The plot callback can only poll a finished CPU analysis of cached samples
+belonging to its editor and uninterrupted source, outside playback. It
+uses the same acceptance and publication checks as an ordinary poll.
+Collection cannot advance capture, preempt a resource owner or submit
+another analysis. Newer settings coalesce for the next dispatch.
+
 Each input plot's generation identifies its latest request while a source generation
 is present. Releasing the editor clears demand and keeps the counter so a
 reopened editor cannot accept old work. Only the latest request can be queued.

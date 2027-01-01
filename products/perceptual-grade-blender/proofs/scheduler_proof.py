@@ -179,6 +179,50 @@ def continuous_interactive_drag_alternates_across_same_preview() -> None:
 
 
 @claim
+def only_the_offered_plot_may_share_preview(state: State, event: Event) -> None:
+    assume(event.kind == "served")
+    after, effect = step(state, event)
+    assert after == (state if state.phase == "closed" else _served(state, event))
+    assert effect == (
+        Effects("check_plot", event.plot_id)
+        if event.task_kind == "preview"
+        and state.phase == "ready"
+        and not event.boundary
+        and state.playback_scope_id is None
+        and event.frame_id is None
+        and event.critical_id is None
+        and event.task_id is not None
+        and event.plot_id == event.task_id
+        else Effects()
+    )
+
+
+@claim
+def collecting_a_result_preserves_the_next_drag_turn() -> None:
+    waiting = step(new(), Event("served", task_kind="plot", service_key=12, interactive=True))[0]
+    selected = step(waiting, Event("select", plot_id=8, preview_id=4))[1]
+    after, check = step(
+        waiting,
+        Event(
+            "served",
+            task_kind="preview",
+            service_key=12,
+            plot_id=8,
+            task_id=8,
+            interactive=True,
+            plot_pending=True,
+            preview_continues=True,
+        ),
+    )
+    assert selected == Effects("dispatch", 4, "preview")
+    assert check == Effects("check_plot", 8)
+    assert after == State("ready", 12, 100000000, "plot")
+    assert step(after, Event("select", plot_id=9, preview_id=4))[1] == Effects(
+        "dispatch", 9, "plot"
+    )
+
+
+@claim
 def ordinary_plot_obeys_preview_deadline_and_yields_at_boundary() -> None:
     after_preview = step(
         new(),
@@ -530,6 +574,16 @@ def invent_waiting_preview(event: Event) -> None:
 @mutation(_choose, detects=(ordinary_plot_obeys_preview_deadline_and_yields_at_boundary,))
 def preview_deadline_is_strictly_enforced(state: State, event: Event) -> None:
     change(event.now_ns >= state.preview_deadline_ns, to=False)
+
+
+@mutation(step, detects=(only_the_offered_plot_may_share_preview,))
+def redirect_collection_to_a_replacement(event: Event) -> None:
+    change(event.task_id == event.plot_id, to=True)
+
+
+@mutation(step, detects=(only_the_offered_plot_may_share_preview,))
+def collect_during_frame_reconciliation(event: Event) -> None:
+    change(event.frame_id is None, to=True)
 
 
 @mutation(step, detects=(closed_admission_is_terminal,))

@@ -800,6 +800,172 @@ class VectorscopeTests(unittest.TestCase):
         task = scheduler._tasks[runtime._task_key(1)]
         self.assertTrue(task.interactive_plot)
 
+    def pending_cached_tone(self, preview):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_appearance(runtime, node)
+        runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+        self.observe_appearance(runtime, node, dragging=True)
+        scheduler.submit("grade", "consistency", preview, image_preview=True)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.source, "cached")
+        self.now += .02
+        return scheduler, runtime, node, executor, capture
+
+    def test_preview_publishes_retained_tone_plots_then_dispatches_only_latest_edit(self):
+        preview = Mock(return_value=0.)
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(preview)
+        for contrast in (.1, .2):
+            runtime.tone_changed(node)
+            self.observe_appearance(runtime, node, dragging=True,
+                                    tone=replace(self._grade_settings.tone, white_contrast=contrast))
+        self.assertFalse(runtime.queued)
+        first = executor.complete()
+        scheduler.advance()
+        preview.assert_called_once()
+        self.assertIsNone(runtime.analysis_active)
+        retained = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((retained.status, retained.appearance_status), ("updating", "retained"))
+        self.assertIs(retained.appearance, first.appearance)
+        self.assertIs(retained.tone_histogram, first.tone_histogram)
+        self.assertEqual(len(executor.futures), 1)
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+
+        scheduler.advance()
+        self.assertEqual(len(executor.futures), 2)
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        latest = executor.complete()
+        self.now += .02
+        self.observe_appearance(runtime, node, dragging=False)
+        scheduler.advance()
+        current = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(preview.call_count, 2)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+        self.assertIs(current.appearance, latest.appearance)
+        self.assertIs(current.tone_histogram, latest.tone_histogram)
+        self.assertFalse(scheduler.has(runtime._task_key(1)))
+        capture.assert_not_called()
+
+    def test_analysis_finishing_inside_preview_is_collected_for_its_editor(self):
+        def preview():
+            executor.complete()
+            runtime.focus(2)
+
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(preview)
+        self.observe_appearance(runtime, node, key=2)
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertFalse(runtime._scope_state(2).published_for_demand)
+        self.assertIsNone(runtime.analysis_active)
+        capture.assert_not_called()
+        # The new editor has its own source epoch and needs its first read.
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket.key, 2)
+        capture.assert_called_once()
+
+    def test_playback_beginning_in_preview_keeps_the_original_poll_turn(self):
+        def start_playback():
+            runtime.playback_begin(self.FRAME[0])
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(start_playback)
+        executor.complete()
+        scheduler.advance()
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertIsNotNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertIsNone(runtime.analysis_active)
+        self.assertIn(1, runtime._input_analyses)
+        capture.assert_not_called()
+
+    def test_preview_never_polls_unfinished_analysis(self):
+        scheduler, runtime, _node, executor, _capture = self.pending_cached_tone(lambda: None)
+        with patch.object(runtime, "_poll_analysis_once", wraps=runtime._poll_analysis_once) as poll:
+            scheduler.advance()
+            poll.assert_not_called()
+            self.assertIsNotNone(runtime.analysis_active)
+            executor.complete()
+            scheduler.advance()
+            poll.assert_called_once()
+
+    def test_preview_collection_requires_scope_policy_authority(self):
+        scheduler, runtime, _node, executor, _capture = self.pending_cached_tone(lambda: None)
+        executor.complete()
+        decide = self.policy.scheduler_decision
+        denied = []
+
+        def withhold(scope, event):
+            if event.kind == "collect_cached":
+                denied.append(event)
+                return self.policy.SchedulerDecision()
+            return decide(scope, event)
+
+        with patch.object(self.policy, "scheduler_decision", side_effect=withhold):
+            scheduler.advance()
+        self.assertEqual(len(denied), 1)
+        self.assertIsNotNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+
+    def test_invalidation_inside_preview_rejects_pixels_and_keeps_retry(self):
+        def invalidate():
+            runtime.frame_changed(self.FRAME[0])
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(invalidate)
+        executor.complete()
+        scheduler.advance()
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertIsNone(runtime.analysis_active)
+        self.assertIn(1, runtime.queued)
+        capture.assert_not_called()
+
+    def test_obsolete_worker_failure_in_preview_preserves_latest_demand(self):
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(lambda: None)
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        executor.futures[0].set_exception(ValueError("obsolete analysis failed"))
+        scheduler.advance()
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        capture.assert_not_called()
+
+    def test_release_inside_preview_cancels_and_leaves_retirement_to_normal_poll(self):
+        def close():
+            runtime.release(1)
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(close)
+        scheduler.advance()
+        self.assertTrue(executor.futures[0].cancelled())
+        self.assertIsNotNone(runtime.analysis_active)
+        scheduler.advance()
+        self.assertIsNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertFalse(scheduler.has_work())
+        capture.assert_not_called()
+
+    def test_direct_readback_analysis_keeps_ordinary_turn(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .02
+        scheduler.submit("grade", "consistency", lambda: None, image_preview=True)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.source, "direct")
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        capture.assert_called_once()
+
     def test_white_drag_begins_only_with_the_current_linear_analysis(self):
         runtime, node, executor, _route, _capture = self.pending_scope()
         self.observe(runtime, node)

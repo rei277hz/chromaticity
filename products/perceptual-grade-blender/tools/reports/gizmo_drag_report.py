@@ -136,16 +136,21 @@ def cadence(trial, plot):
 
 def _turns_between(turns, start, stop):
     """Partition a wait at actual scheduler entries, without charging gaps as task CPU."""
-    entries = [turn for turn in turns if start <= turn["start"] <= stop]
-    first = entries[0]["start"] if entries else stop
-    selected = entries[-1]["start"] if entries else stop
+    # The CPU worker can finish inside the preview that collects it.
+    entries = [t for t in turns if start <= t["start"] <= stop or t["start"] < start <= stop <= t["end"]]
+    first = max(start, entries[0]["start"]) if entries else stop
+    selected = max(start, entries[-1]["start"]) if entries else stop
+    check = entries[-1].get("plot_check") if entries else None
     skipped = entries[:-1]
     return dict(
         until_turn=(first-start)/1e6,
         deferred=(selected-first)/1e6,
         dispatch=(stop-selected)/1e6,
         skipped=[(t["plot"], t["selected"], t["owed"]) for t in skipped],
-        task_ms=sum(t["task_end"]-t["task_start"] for t in skipped if t["selected"])/1e6,
+        paired=check is not None and check["start"] <= stop <= check["end"],
+        task_ms=(sum(t["task_end"]-t["task_start"] for t in skipped if t["selected"])
+                 + sum(t["plot_check"]["end"]-t["plot_check"]["start"]
+                       for t in skipped if "plot_check" in t))/1e6,
     )
 
 
@@ -291,6 +296,7 @@ def summarize_paths(paths):
             skipped=dict(Counter(f"{state}/{selected}/{owed}" for w in waits
                                  for state, selected, owed in w["skipped"])),
             deferred_count=sum(bool(w["skipped"]) for w in waits),
+            paired_count=sum(w["paired"] for w in waits),
         )
     return report
 
@@ -327,6 +333,8 @@ def observations(trials):
                 measure(field+"_wall", e["end"]-e["start"])
                 if e.get("selected"):
                     measure("task_"+e["selected"], e["task_end"]-e["task_start"])
+                if "plot_check" in e:
+                    measure("plot_check", e["plot_check"]["end"]-e["plot_check"]["start"])
                 if e.get("upload"):
                     measure("upload_trace", e["trace_end"]-e["trace_start"])
                     if "texture_ns" in e:
@@ -539,7 +547,8 @@ def markdown(sessions, results):
             f"After worker exit the first scheduler turn took {_value(wait['ms'], 'until_turn')} ms "
             f"to arrive. Additional turns cost {_value(wait['ms'], 'deferred')} ms, including "
             f"{_value(wait['ms'], 'task_ms')} ms in other tasks. Dispatch inside the polling turn "
-            f"took {_value(wait['ms'], 'dispatch')} ms. Intervening turns by plot readiness, "
+            f"took {_value(wait['ms'], 'dispatch')} ms. Preview shared the polling turn for "
+            f"{wait['paired_count']}/{pipe['count']} results. Intervening turns by plot readiness, "
             f"selected task and owed task were `{wait['skipped']}`.", "",
         ])
         stream = case["stream"]
@@ -554,8 +563,8 @@ def markdown(sessions, results):
                   "Means cover instrumented worker results first drawn during a gesture, including "
                   "lagging publications. The join follows the original producing edit. Screen latency "
                   "covers only unambiguous X11 matches. The first turn and extra turns columns are "
-                  "parts of the poll wait. The final fraction counts paths that passed over one or "
-                  "more scheduler turns after worker exit.", ""])
+                  "parts of the poll wait. Deferred counts paths that passed over a scheduler turn "
+                  "after worker exit. Paired counts results polled in the same turn as preview.", ""])
     rows = []
     for scenario, name, plot, data in _plots(results):
         pipe = data["pipeline"]
@@ -566,10 +575,11 @@ def markdown(sessions, results):
                      _value(phase, "request_work"), _value(phase, "queued"), _value(phase, "worker"),
                      _value(phase, "poll_wait"), _value(wait["ms"], "until_turn"),
                      _value(wait["ms"], "deferred"), _value(phase, "redraw_wait"),
-                     f"{wait['deferred_count']}/{pipe['count']}"))
+                     f"{wait['deferred_count']}/{pipe['count']}",
+                     f"{wait['paired_count']}/{pipe['count']}"))
     _table(lines, ("Scene", "Control", "Plot", "Edit → draw", "Edit → sample", "Pre-route",
                    "Request", "Queued", "Worker", "Poll wait", "First turn", "Extra turns",
-                   "Redraw wait", "Deferred"), rows)
+                   "Redraw wait", "Deferred", "Paired"), rows)
     lines.extend(["## Where the worker-to-poll interval went", "",
                   "Mean milliseconds inside the poll wait, clipped to the same paths as above. "
                   "The unobserved remainder includes time outside the measured Python callbacks "
@@ -593,10 +603,10 @@ def markdown(sessions, results):
     workloads.extend((s, label, item["spans_ms"]) for s, cases_for_scene in cases
                      for label, item in cases_for_scene.items())
     columns = ("turns_requested", "turns_interval", "turns_wall", "refresh_interval",
-               "refresh_wall", "task_preview", "task_plot", "depsgraph", "viewport", "editor", "draws_wall",
+               "refresh_wall", "task_preview", "task_plot", "plot_check", "depsgraph", "viewport", "editor", "draws_wall",
                "upload_trace", "texture")
     _table(lines, ("Scene", "Control", "Requested", "Actual", "advance", "Refresh interval",
-                   "Refresh", "Preview", "Plot", "Depsgraph", "3D view", "Node editor", "Overlay", "Trace", "Texture"),
+                   "Refresh", "Preview", "Plot", "Plot check", "Depsgraph", "3D view", "Node editor", "Overlay", "Trace", "Texture"),
            ((s, n, *(_value(spans, k) for k in columns)) for s, n, spans in workloads))
     lines.extend(["## Numerical work", "",
                   "Mean cached worker times. Transform includes RGB conversion and Grade evaluation. "

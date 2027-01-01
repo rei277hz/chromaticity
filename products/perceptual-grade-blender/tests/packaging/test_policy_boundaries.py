@@ -142,6 +142,9 @@ BOUNDARIES = (
               "_submit_scheduler_task:on_pause:_pause_scheduled _submit_scheduler_task:on_error:_scheduled_error "
               "_submit_scheduler_task:ready:_task_ready",
     }),
+    ("vectorscope_scope.only_finished_cached_analysis_can_share_preview", "runtime/test_vectorscope", {
+        PLOT: "_submit_scheduler_task:collect_plot:_collect_cached_analysis",
+    }),
     ("vectorscope_scope.publication_requires_live_epoch_or_matching_pin", "runtime/test_vectorscope", {
         PLOT: "_begin_analysis:submit",
         "features/vectorscope/ui": "_ensure_timer:timer:_tick",
@@ -210,7 +213,8 @@ def boundaries(module, source):
                     callbacks = {arg.arg: arg.value for arg in node.keywords}
                     advance = node.args[2] if len(node.args) > 2 else callbacks["advance"]
                     operation += ":" + name(advance)
-                    for field in ("ready", "on_pause", "on_error", "promotion_satisfied", "receipt_ready"):
+                    for field in ("ready", "on_pause", "on_error", "promotion_satisfied", "receipt_ready",
+                                  "collect_plot"):
                         if field in callbacks:
                             edges[(module, f"{caller}:{field}:{name(callbacks[field])}")] += 1
             elif operation == "insert" and ast.unparse(node.func).endswith(".keyframe_points.insert"):

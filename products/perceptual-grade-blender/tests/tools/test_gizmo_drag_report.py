@@ -125,6 +125,35 @@ class GizmoDragReportTests(unittest.TestCase):
         self.assertEqual(p["poll"]["dispatch"], 1)
         self.assertEqual(summarize_paths([p])["poll"]["skipped"], {"eligible/preview/preview": 1})
 
+    def test_preview_and_poll_share_one_turn_even_if_worker_finishes_during_preview(self):
+        for exit_ms, until_turn, dispatch in ((20, 5, 15), (35, 0, 5)):
+            with self.subTest(exit_ms=exit_ms):
+                t = workload()
+                t["jobs"][0]["exit"] = exit_ms*MS
+                t["turns"].pop()
+                t["turns"][-1].update(task_end=39*MS, end=44*MS,
+                                      plot_check=dict(start=39*MS, end=43*MS))
+                paths = pipeline(t, "appearance")["paths"]
+                p, = paths
+                self.assertEqual(p["poll"]["until_turn"], until_turn)
+                self.assertEqual(p["poll"]["dispatch"], dispatch)
+                self.assertEqual(p["poll"]["deferred"], 0)
+                self.assertEqual(p["poll"]["task_ms"], 0)
+                self.assertEqual(summarize_paths(paths)["poll"]["paired_count"], 1)
+                self.assertEqual(p["poll_host_ms"]["turns"], dispatch)
+                self.assertEqual(sum(p["poll_host_ms"].values()), 40-exit_ms)
+                spans = observations([dict(t, detailed=True, start=0, accepted=[], timings=[])])
+                self.assertEqual(spans["task_preview"]["mean"], 13)
+                self.assertEqual(spans["plot_check"]["mean"], 4)
+
+    def test_an_earlier_check_without_publication_is_not_a_paired_poll(self):
+        t = workload()
+        t["turns"][1]["plot_check"] = dict(start=27*MS, end=28*MS)
+        p, = pipeline(t, "appearance")["paths"]
+        self.assertFalse(p["poll"]["paired"])
+        self.assertEqual(p["poll"]["task_ms"], 2)
+        self.assertEqual(p["poll"]["deferred"], 14)
+
     def test_incomplete_or_superseded_jobs_are_accounted_for(self):
         t = workload()
         t["draws"][-1]["appearance_producer"] = 9

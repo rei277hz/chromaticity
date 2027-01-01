@@ -683,6 +683,7 @@ class ScopeRuntime:
             on_error=lambda error, key=key: self._scheduled_error(key, error),
             pause_group="capture",
             ready=lambda key=key: self._task_ready(key),
+            collect_plot=lambda: self._collect_cached_analysis(key),
             editor=editor_key,
             prerequisites=prerequisites,
             resources=("gpu",) if needs_gpu else (),
@@ -856,6 +857,22 @@ class ScopeRuntime:
             self._poll_active_once()
         return (1 / 60 if self.active is not None or self.analysis_active is not None
                 or key in self.queued else None)
+
+    def _collect_cached_analysis(self, key):
+        """Check a finished analysis only. Capture and dispatch keep their own turns."""
+        active = self.analysis_active
+        if active is None:
+            return
+        editor = self.editors.get(key)
+        decision = policy.scheduler_decision(self._scope_state(key), policy.SchedulerEvent(
+            "collect_cached", worker_matches=active.ticket.key == key,
+            worker_generation=active.ticket.generation,
+            cached_samples=active.source == "cached", analysis_done=active.future.done(),
+            playback_active=(key in self.playback_inputs
+                             or editor is not None and editor.frame[0] in self.playing_scenes),
+        ))
+        if decision.poll_worker:
+            self._poll_analysis_once()
 
     def _worker_poll_authorized(self, ticket):
         worker = self.active if self.active is not None else self.analysis_active

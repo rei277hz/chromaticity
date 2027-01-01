@@ -215,6 +215,101 @@ class SchedulerTests(unittest.TestCase):
             self.advance(1)
         self.assertEqual(self.events, ["scope", "grade"] * 5)
 
+    def test_preview_checks_one_plot_without_spending_the_next_dispatch(self):
+        def collect():
+            self.events.append(("collect", self.scheduler.active))
+            self.scheduler.advance()  # Publication can trigger another host callback.
+
+        self.submit("preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or 0.)
+        self.submit("background", "plot", collect_plot=lambda: self.events.append("other"))
+        self.submit("scope", "plot", action=lambda: self.events.append("submit") or 0.,
+                    collect_plot=collect, pause_group="capture")
+        self.scheduler.prioritize_plot("scope")
+        self.advance(5)
+        self.assertEqual(self.events, [
+            "submit", "preview", ("collect", "scope"), "submit", "preview",
+            ("collect", "scope"), "submit",
+        ])
+        self.assertIsNone(self.scheduler.active)
+
+    def test_preview_must_have_a_matching_collection_effect(self):
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
+        self.submit("preview", "consistency", image_preview=True)
+        with self.deny_policy_event("served"):
+            self.scheduler.advance()
+        self.assertEqual(self.events, ["preview"])
+        self.assertTrue(self.scheduler.has("scope"))
+
+    def test_replacing_a_plot_during_preview_cannot_transfer_the_offer(self):
+        def preview():
+            self.events.append("preview")
+            self.submit("scope", "plot", collect_plot=lambda: self.events.append("new"))
+
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("old"))
+        self.submit("preview", "consistency", image_preview=True, action=preview)
+        self.advance(2)
+        self.assertEqual(self.events, ["preview", "scope"])
+
+    def test_preview_rechecks_recovery_playback_and_higher_work_before_collection(self):
+        for change in ("recovering", "closed", "frame", "render", "lifecycle", "playback", "blocked"):
+            with self.subTest(change=change):
+                self.scheduler = WorkScheduler(clock=lambda: self.now)
+                self.events.clear()
+
+                def preview():
+                    self.events.append("preview")
+                    if change in ("recovering", "closed"):
+                        self.scheduler.set_phase(change)
+                    elif change == "playback":
+                        self.scheduler.mark_playback_scope("scope", True)
+                    elif change != "blocked":
+                        self.submit(change, change)
+
+                self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"),
+                            ready=lambda: change != "blocked" or not self.events)
+                self.submit("preview", "consistency", image_preview=True, action=preview)
+                self.scheduler.advance()
+                self.assertEqual(self.events, ["preview"])
+
+    def test_plot_collection_never_acquires_resources_or_bypasses_poll_delay(self):
+        self.submit("scope", "plot", resources=("gpu",),
+                    collect_plot=lambda: self.events.append("gpu"))
+        self.submit("preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or 0.)
+        self.scheduler.advance()
+        self.assertFalse(self.scheduler._resource_owners)
+        self.submit("scope", "plot", action=lambda: .5,
+                    collect_plot=lambda: self.events.append("too early"))
+        self.scheduler.prioritize_plot("scope")
+        self.advance(2)
+        self.assertEqual(self.events, ["preview", "preview"])
+
+    def test_completion_failure_backs_off_only_the_plot(self):
+        def fail():
+            raise RuntimeError("check failed")
+
+        self.submit("scope", "plot", collect_plot=fail,
+                    on_error=lambda error: self.events.append(str(error)))
+        self.submit("preview", "consistency", image_preview=True)
+        self.advance(2)
+        self.assertEqual(self.events, ["preview", "check failed"])
+        self.now += .2
+        self.scheduler.advance()
+        self.assertEqual(self.events[-1], "scope")
+
+    def test_failed_preview_leaves_the_plot_for_ordinary_service(self):
+        def fail():
+            raise RuntimeError("preview failed")
+
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
+        self.submit("preview", "consistency", image_preview=True, action=fail,
+                    on_error=lambda error: self.events.append(str(error)))
+        self.scheduler.advance()
+        self.assertEqual(self.events, ["preview failed"])
+        self.scheduler.advance()
+        self.assertEqual(self.events, ["preview failed", "scope"])
+
     def test_drag_priority_cannot_transfer_to_an_unrelated_capture(self):
         self.submit("grade", "consistency", image_preview=True)
         self.submit("scope", "plot", ready=lambda: False)
@@ -422,7 +517,7 @@ class SchedulerTests(unittest.TestCase):
     def test_playback_boundary_does_not_dispatch_drag_plot(self):
         self.submit("grade", "consistency", image_preview=True,
                     action=lambda: self.events.append("grade") or .1)
-        self.submit("scope", "plot", action=lambda: self.events.append("scope"))
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
         self.scheduler.prioritize_plot("scope")
         self.submit("frame", "frame", action=lambda: self.events.append("frame"))
 

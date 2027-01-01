@@ -18,6 +18,7 @@ from src.features.vectorscope.policy.scope import (
     playback_admission,
     playback_domain,
     SchedulerEvent,
+    SchedulerDecision,
     scheduler_decision,
     Event,
     Effects,
@@ -561,6 +562,27 @@ def worker_poll_requires_the_exact_active_owner(
 
 
 @claim
+def only_finished_cached_analysis_can_share_preview(
+    scope: ScopeState, event: SchedulerEvent
+) -> None:
+    assume(event.kind == "collect_cached")
+    assert scheduler_decision(scope, event) == SchedulerDecision(
+        poll_worker=(
+            event.worker_matches
+            and event.worker_generation is not None
+            and event.worker_generation == scope.active_generation
+            and scope.source_generation is not None
+            and event.worker_generation >= scope.source_generation
+            and scope.capture_signature is not None
+            and scope.capture_signature == scope.active_capture_signature
+            and event.cached_samples
+            and event.analysis_done
+            and event.playback_active == False
+        )
+    )
+
+
+@claim
 def cached_drag_priority_requires_current_queued_samples() -> None:
     requested = step(
         initial_state(),
@@ -1088,6 +1110,16 @@ def retain_task_without_active_or_queued_demand(event: SchedulerEvent, needed: b
 @mutation(scheduler_decision, detects=(worker_poll_requires_the_exact_active_owner,))
 def allow_poll_of_non_owner(scope: ScopeState, event: SchedulerEvent) -> None:
     change(scope.active_generation == event.worker_generation, to=True)
+
+
+@mutation(scheduler_decision, detects=(only_finished_cached_analysis_can_share_preview,))
+def check_an_unfinished_analysis(event: SchedulerEvent) -> None:
+    change(event.analysis_done, to=True)
+
+
+@mutation(scheduler_decision, detects=(only_finished_cached_analysis_can_share_preview,))
+def collect_a_replaced_worker(scope: ScopeState, event: SchedulerEvent) -> None:
+    change(_capture_owner(scope, event.worker_generation), to=True)
 
 
 @mutation(scheduler_decision, detects=(uncached_capture_waits_for_gpu_reservation,))

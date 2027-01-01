@@ -73,6 +73,7 @@ def _scheduler(stack, ui, trace):
     advance = scheduler.advance
     runnable = scheduler._runnable
     run = scheduler._run_task
+    collect = scheduler._collect_plot
     refresh = ui._refresh_editors
     turn = None
 
@@ -96,7 +97,7 @@ def _scheduler(stack, ui, trace):
 
     def observed_runnable(task, when, **kwargs):
         result = runnable(task, when, **kwargs)
-        if task.kind == "plot" and turn is not None:
+        if task.kind == "plot" and turn is not None and turn["selected"] is None:
             if result:
                 reason = "eligible"
             elif task.due > when:
@@ -108,17 +109,26 @@ def _scheduler(stack, ui, trace):
             turn.update(plot=reason, interactive=task.interactive_plot, due_delta_ms=(task.due-when)*1000)
         return result
 
-    def observed_run(task):
+    def observed_run(task, offered=None):
         if turn is not None:
             turn.update(selected=_task_name(task), task_id=task.serial, task_start=now())
         try:
-            return run(task)
+            return run(task, offered)
         finally:
             if turn is not None:
                 turn["task_end"] = now()
 
+    def observed_collect(task):
+        start = now()
+        try:
+            return collect(task)
+        finally:
+            if turn is not None:
+                turn["plot_check"] = dict(task_id=task.serial, start=start, end=now())
+
     for owner, field, observer in (
         (scheduler, "advance", observed_advance), (scheduler, "_runnable", observed_runnable),
+        (scheduler, "_collect_plot", observed_collect),
         (scheduler, "_run_task", observed_run), (ui, "_refresh_editors", observed_refresh),
     ):
         stack.enter_context(patch.object(owner, field, observer))
