@@ -12,7 +12,6 @@ def build_example(tree_type='ShaderNodeTree'):
         tone=ToneSettings(
             input_ev=(1., -.5, .25),
             midtone_contrast=.25,
-            shadow_contrast=.1,
             white_contrast=.5,
             merged_black_level=1.,
         ),

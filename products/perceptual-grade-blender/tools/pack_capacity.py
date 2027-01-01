@@ -16,7 +16,7 @@ def main():
         raise ValueError("Unexpected cone capacity data")
     payload = base64.b85encode(table.astype("<f4").tobytes())
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    (args.output_dir / "pg01_capacity.py").write_text(
+    (args.output_dir / "pg012_capacity.py").write_text(
         '"""Generated cone samples in AP1, Rec.2020, Rec.709 order."""\n'
         'from base64 import b85decode\nimport numpy as np\n\n'
         f'TABLE = np.frombuffer(b85decode({payload!r}), dtype="<f4").reshape(3, 33, 99)\n'

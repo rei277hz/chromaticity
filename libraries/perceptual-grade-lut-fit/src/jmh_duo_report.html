@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Black Level and __SHADOW_CONTROL__ · PG 0.1 JMh</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #11161d;
+  --surface: #191f28;
+  --line: #37424f;
+  --text: #eef4f8;
+  --muted: #aebdca;
+  --green: #81edce;
+  --black: #ffbd83;
+  --fail: #ffb194;
+  font: 15px/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+* {box-sizing:border-box}
+body {margin:0 auto;max-width:1230px;padding:clamp(14px,3.6vw,44px);color:var(--text);background:var(--bg)}
+h1,h2,p {margin:0}
+h1 {font-weight:560;font-size:clamp(30px,4.6vw,50px);letter-spacing:-.045em;line-height:1.06;margin:10px 0 14px}
+h2 {font-weight:540;font-size:19px;letter-spacing:-.02em}
+p,small {color:var(--muted)}
+.eyebrow {text-transform:uppercase;letter-spacing:.17em;font-size:11px;font-weight:680}
+header p {max-width:65ch}
+header {padding-bottom:23px;border-bottom:1px solid var(--line)}
+section {margin-top:23px}
+.between,.group {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.between {justify-content:space-between}
+button,select {max-width:100%;background:#242d38;border:1px solid #46586b;color:inherit;font:inherit;font-size:13px;padding:7px 11px;border-radius:6px}
+button {cursor:pointer}
+button:hover,select:hover {border-color:var(--green)}
+button[aria-pressed="true"] {background:var(--green);color:#0f3126;border-color:var(--green)}
+button:focus-visible,select:focus-visible,[role="slider"]:focus-visible {outline:2px solid #a4e2ff;outline-offset:2px}
+.action {margin-top:12px}
+.action p {font-size:13px}
+.verdict {padding:6px 11px;border-radius:6px;background:#283a36;color:#b8f1df;font-size:13px}
+.verdict.failed {background:#3a2e2b;color:#f4cab8}
+.panes {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.pane {padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:11px;min-width:0}
+.pane select {width:100%;margin:6px 0}
+svg {width:100%;display:block;user-select:none;font-family:inherit;font-size:12px;touch-action:none}
+.grab {cursor:ns-resize}
+.key {display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px}
+.key span::before {display:inline-block;width:16px;margin-right:5px}
+.key .green::before {content:"●";color:var(--green)}
+.key .amber::before {content:"◆";color:var(--black)}
+.key .ghost::before {content:"┄";color:var(--muted)}
+.key .tangent::before {content:"╱";color:#96c5ff}
+.slope {color:#96c5ff;font-size:13px;padding-top:7px}
+.slope:empty {display:none}
+.slope-info {color:var(--muted);font-size:13px}
+.read {border-bottom:1px solid var(--line);padding:4px 0 8px}
+.read output {font-size:14px;color:var(--green)}
+.read output.floor {color:var(--black)}
+.decision,.note,.warn {font-size:13px}
+.warn {color:var(--fail);min-height:2.6em}
+.pane .status {font-weight:600}
+.metric {padding:8px 0 0}
+.metric span {display:block;color:var(--muted);font-size:12px}
+.metric b {font-size:17px;font-weight:550}
+.stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ok {color:var(--green)}
+.fail {color:var(--fail)}
+details p {margin:8px 0}
+.table {overflow:auto;max-height:475px;margin:11px 0}
+table {border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+td,th {padding:8px 11px;text-align:right;border-bottom:1px solid var(--line)}
+td:first-child, th:first-child {text-align:left}
+th {background:var(--surface);position:sticky;top:0}
+footer {border-top:1px solid var(--line);margin-top:25px;padding-top:17px}
+@media (max-width:740px) {.panes {grid-template-columns:1fr}.pane {padding:10px}.stats {gap:4px}header {padding-bottom:16px}}
+</style>
+</head>
+<body>
+<header>
+<div class="between"><small class="eyebrow">PG 0.1 JMh · Shadow study</small><strong id="verdict" class="verdict"></strong></div>
+<h1>Black Level and __SHADOW_CONTROL__</h1>
+<p id="intro">Compare ways to shape shadows with two controls. Each panel starts from its own fitted look. The reference uses the Round 002 __SHADOW_CONTROL__ path from that starting curve.</p>
+</header>
+<section>
+<div class="between">
+    <h2>Tone curve explorer</h2>
+    <div class="group"><label for="look">Starting look</label><select id="look"></select>
+    <label for="range">Range</label><select id="range"><option value="shadow">Shadows</option><option value="white">To white</option></select></div>
+</div>
+<div class="between action">
+<div class="group"><label for="operation">Measured edit</label><select id="operation"><option value="brightness">Shadow Brightness</option><option value="black">Black Level</option></select>
+   <button data-step="-2">− Large</button><button data-step="-1">− Small</button>
+   <button data-step="1">+ Small</button><button data-step="2">+ Large</button>
+</div>
+<button id="original">Restore originals</button>
+</div>
+<div class="panes" id="panes"></div>
+<p class="key action"><span class="green">Drag the arc vertically</span><span class="amber">Drag the floor vertically</span><span class="ghost">Original curve</span><span class="tangent" id="tangent-key" hidden>Slope at black</span></p>
+<p class="note">Both axes use the same native J scale. Shade shows the change after Tone and Black Level. The green dot is a point to grab along the arc. It does not add a spline knot. While focused, either handle also responds to the up and down arrows.</p>
+<details class="note">
+<summary>How the edits are matched</summary>
+<p>Black Level changes the floor by 1 or 2 J, reduced close to an endpoint. Broad shadow edits target an average change of 0.1 or 0.2 stops in lightness above the floor across the original broad shadows. The plot snaps to exact sampled settings as you drag. The interactive range can differ from the available measured edits.</p>
+<p id="toe-notes" hidden>Initial slope edits change the Tone slope at black by a quarter or half stop. A steeper slope lifts the darkest tones. The blue tangent includes Black Level, which can flatten the initial slope. The broad shadow change shown for each slope edit uses the original −9 to −3 EV band before Black Level.</p>
+</details>
+</section>
+<section>
+<div class="between"><h2>Did the controls separate?</h2><div class="group"><label for="split">Chart split</label><select id="split"></select></div></div>
+<p class="note" id="method">Overlap is the absolute cosine of the two open AP1 responses. Independent energy is the response left after accounting for the other shadow control and both Midtones controls. The statistics describe the unedited starting looks.</p>
+<div id="results" class="table"></div>
+</section>
+<footer><p class="note">Labeled research preview. The plot shows neutral lightness after Tone and Black Level. It does not include later color stages or display rendering.</p></footer>
+<template id="pane">
+  <article class="pane">
+    <div class="between"><small class="side eyebrow"></small><span class="status"></span></div>
+    <select class="design" aria-label="Curve design"></select>
+    <svg viewBox="0 0 530 530" aria-label="Neutral Tone curve with Shadow Brightness and Black Level handles">
+      <g class="lines"></g>
+      <circle class="handle grab" r="7" fill="#81edce" stroke="#151a22" stroke-width="2" tabindex="0" role="slider" aria-label="Shadow Brightness"/>
+      <path class="black grab" fill="#ffbd83" stroke="#151a22" stroke-width="2" tabindex="0" role="slider" aria-label="Black Level"/>
+    </svg>
+    <div class="read between"><output class="change"></output><output class="floor"></output></div>
+    <div class="slope"></div>
+    <div class="slope-info"></div>
+    <div class="stats"></div>
+    <p class="warn" role="status"></p>
+  </article>
+</template>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const D = JSON.parse($('data').textContent);
+const reference=D.reference||'current';
+if(D.toe){
+  $('intro').textContent='Drag up to lift the darkest tones or down to deepen the toe. Each panel starts at its own fitted curve. Compare the Round 002 Toe path with the new automatic curves or the earlier Shadow Brightness design.';
+  $('tangent-key').hidden=$('toe-notes').hidden=false;
+  $('operation').options[0].textContent='Broad shadows';
+  $('operation').add(new Option('Initial slope','slope'),1);
+}
+if(D.reference){
+  $('intro').textContent='Study 006 · Each version uses the same Toe Lift 36 J curve. Drag either arc vertically. Differences in starting positions come from the fitted settings. Check the photo results and inverse examples below.';
+  document.querySelector('label[for="split"]').textContent='Measurement';
+  $('method').textContent='The decision uses matched edits in displayed Oklab on 18 photographs. The three chart splits show local open AP1 derivatives for diagnosis. Independent energy accounts for the other shadow control and both Midtones controls. Holdout changes compare with Round 002.';
+}
+const labels = {
+  reset:'Reset', mixed:'Mixed grade', 'ev0-rgc-5219':'Open 5219', 'ev0-rgc-8547':'Open 8547',
+  'ev0-rgc-5219-ev0-rgc-2383fix':'5219 print', 'ev0-rgc-8547-ev0-rgc-2383fix':'8547 print',
+  'evm1-rgc-5219-evp1-rgc-2383fix':'5219 print · −1 EV', 'evm1-rgc-8547-evp1-rgc-2383fix':'8547 print · −1 EV',
+  'evm2-rgc-5219-evp2-rgc-2383fix':'5219 print · −2 EV', 'evm2-rgc-8547-evp2-rgc-2383fix':'8547 print · −2 EV',
+  'ev0-2383fix':'2383'
+};
+const displays = {
+  blocked:'Target change unavailable',
+  wrong:'Some tones move in the other direction',
+  weak:'Change is too weak',
+  progression:'Large change failed to progress'
+};
+const keys = Object.keys(D.curves), green = '#81edce', amber = '#ffbd83', ghost = '#acb9c8';
+const left=48, right=496, topJ=28, bottom=476, size=right-left;
+const panes=[];
+const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
+const look=()=>$('look').value;
+const pct=x=>x==null?'—':(x*100).toFixed(2)+'%';
+const signed=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2);
+function endpoint(row,level){
+  return row.endpoint + (row.endpoint_max-row.endpoint) * (level/D.max_level);
+}
+function initialSlope(row,index,level){
+  return row.values[index][3][0] * (1-level/endpoint(row,level))**2;
+}
+function output(row, index, level, j) {
+  const [,x,y,slopes] = row.values[index];
+  const slope = i => i === 1 ? slopes[i] * 2**(row.gain * level / D.max_level) : slopes[i];
+  let value;
+  if(j >= x.at(-1)) value=y.at(-1)+slope(x.length-1)*(j-x.at(-1));
+  else {
+    let i=0;
+    while(i<x.length-2 && j>x[i+1]) i++;
+    const dx=x[i+1]-x[i], dy=y[i+1]-y[i], t=(j-x[i])/dx, u=t*(1-t), rate=dy/dx;
+    value=y[i]+dy*(rate*t*t+slope(i)*u)/(rate+(slope(i)+slope(i+1)-2*rate)*u);
+  }
+  const e = endpoint(row,level), u = Math.min(value/e, 1);
+  return value + level * (1-u)**2 / (1-level*u/e);
+}
+function status(key) {
+  if(key===reference)return 'Reference';
+  if(D.toe && !D.curves[key].toe)return 'Prior design';
+  return D.passing.includes(key)?'Passed':'Excluded';
+}
+function statusClass(key){return ({Passed:'ok',Excluded:'fail'})[status(key)]||''}
+function get(p){return D.curves[p.select.value].looks[look()]}
+function mid(p){return get(p).values[0][1].at(-3)}
+function bounds(){
+  return $('range').value==='white'?100:Math.ceil(Math.max(45,...panes.map(mid))*1.2/5)*5;
+}
+function draw(p) {
+  const r=get(p), m=mid(p), n=bounds(), anchor=.45*m;
+  const at=x=>output(r,p.index,p.level,x), orig=x=>output(r,r.original,r.black,x);
+  const X=x=>left+x*size/n, Y=y=>bottom-y*size/n;
+  const xy=(x,y)=>X(x)+','+Y(y);
+  let svg='';
+  const line=(d,c,w=1,dash='')=>'<path d="M'+d+'" stroke="'+c+'" fill="none" stroke-width="'+w+'" stroke-dasharray="'+dash+'"/>';
+  const text=(x,y,s,c=ghost,j='middle')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" text-anchor="'+j+'">'+s+'</text>';
+  const path=(f,a,b,count=120)=>Array.from({length:count+1},(_,i)=>{const x=a+(b-a)*i/count;return xy(x,f(x))}).join(' L');
+  const low=(f,i,reverse=false)=>{
+    const knot=r.values[i][1][1];
+    return reverse?path(f,m,knot)+' L'+path(f,knot,0,60):path(f,0,knot,60)+' L'+path(f,knot,m);
+  };
+  for(let i=0;i<=5;i++){
+    const j=n*i/5;
+    svg+=line(xy(0,j)+' L'+xy(n,j),'#313e4d')+line(xy(j,0)+' L'+xy(j,n),'#313e4d');
+    svg+=text(X(j),499,j)+text(34,Y(j)+4,j,ghost,'end');
+  }
+  svg+=text(left,17,'Output J',ghost,'start')+text(right,521,'Input J',ghost,'end');
+  const clip='plot-window-'+p.id;
+  svg+='<defs><clipPath id="'+clip+'"><rect x="'+left+'" y="'+topJ+'" width="'+size+'" height="'+size+'"/></clipPath></defs>';
+  svg+='<g clip-path="url(#'+clip+')">';
+  svg+=line(xy(0,0)+' L'+xy(n,n),'#596778',1,'2 5');
+  const currentLow=low(at,p.index), originalLow=low(orig,r.original,true);
+  svg+='<path fill="'+green+'" opacity=".17" d="M'+currentLow+' L'+originalLow+' Z"/>';
+  svg+=line(path(at,m,n),'#dde7f7',2.4)+line(currentLow,green,3.3);
+  svg+=line(path(orig,n,m)+' L'+originalLow,ghost,1.5,'6 6');
+  svg+=line(xy(anchor,0)+' L'+xy(anchor,at(anchor)),green,.85,'3 6');
+  if(D.toe){
+    const slope=initialSlope(r,p.index,p.level), base=initialSlope(r,r.original,r.black);
+    const tangent=(level,s,c,w,dash)=>{
+      const dx=.21*n/Math.hypot(1,s);
+      return line(xy(0,level)+' L'+xy(dx,level+s*dx),c,w,dash);
+    };
+    svg+=tangent(r.black,base,ghost,1.5,'3 4')+tangent(p.level,slope,'#96c5ff',2,'9 3');
+    const ratio=signed(Math.log2(slope/base));
+    p.slope.textContent='Initial slope · Tone '+r.values[p.index][3][0].toPrecision(3)+
+      ' · After Black '+slope.toPrecision(3)+' ('+ratio+' stops)';
+  }
+  svg+='</g>';
+  svg+='<circle cx="'+X(m)+'" cy="'+Y(at(m))+'" r="4.5" fill="#dde7f7"/>';
+  svg+=text(X(m)-9,Y(at(m))-10,'Midtones','#dde7f7','end');
+  svg+='<circle cx="'+X(anchor)+'" cy="'+Y(orig(anchor))+'" r="4" stroke="'+ghost+'" fill="none"/>';
+  const cy=Y(at(anchor));
+  if(Math.abs(cy-Y(orig(anchor)))>9) svg+=line(xy(anchor,orig(anchor))+' L'+xy(anchor,at(anchor)),green,2);
+  svg+='<g transform="translate('+X(anchor)+' '+cy+')" stroke="'+green+'" fill="none"><path d="M-4 -12 L0 -16 L4 -12 M-4 12 L0 16 L4 12"/></g>';
+  p.lines.innerHTML=svg;
+  p.handle.setAttribute('cx',X(anchor));p.handle.setAttribute('cy',cy);
+  p.handle.setAttribute('aria-valuemin',r.values[0][0]);
+  p.handle.setAttribute('aria-valuemax',r.values.at(-1)[0]);
+  p.handle.setAttribute('aria-valuenow',r.values[p.index][0]);
+  const fy=Y(p.level);
+  p.floor.setAttribute('d','M'+left+' '+(fy-8)+' l8 8 -8 8 -8 -8Z');
+  p.floor.setAttribute('aria-valuenow',p.level);
+  p.change.textContent=signed(at(anchor)-output(r,r.original,p.level,anchor))+' J at '+anchor.toFixed(1)+' input J';
+  p.floorRead.textContent='Floor '+p.level.toFixed(2)+' J';
+}
+function redraw(){panes.forEach(draw)}
+function metric(title,value){
+  const div=document.createElement('div');div.className='metric';
+  const caption=document.createElement('span');caption.textContent=title;
+  const text=document.createElement('b');text.textContent=value;
+  div.append(caption,text);return div;
+}
+function summary(p){
+  const d=D.curves[p.select.value], s=d.stats[$('split').value];
+  const name=d.toe?'Toe':'Shadow Brightness';
+  p.svg.setAttribute('aria-label','Neutral Tone curve with '+name+' and Black Level handles');
+  p.handle.setAttribute('aria-label',d.toe?'Toe lift':'Shadow Brightness');
+  p.status.textContent=status(p.select.value);
+  p.status.className='status '+statusClass(p.select.value);
+  p.stats.replaceChildren(metric('Mean overlap',pct(s?.mean_overlap)),
+      metric('Peak overlap',pct(s?.max_overlap)),metric('Min. energy',pct(s?.min_unique)));
+}
+function apply(step){
+  const op=$('operation').value;
+  document.querySelectorAll('[data-step]').forEach(b=>{
+    const k=Number(b.dataset.step);
+    b.setAttribute('aria-pressed',k===step);
+    const names=op==='slope'?['¼ stop','½ stop']:['Small','Large'];
+    b.textContent=(k>0?'+ ':'− ')+names[Math.abs(k)-1];
+  });
+  for(const p of panes){
+    const r=get(p);
+    p.index=r.original;p.level=r.black;p.warn.textContent='';p.info.textContent='';
+    if(step==null)continue;
+    const edit=r.edits[op+step];
+    if(!edit){p.warn.textContent='Measured edit unavailable. Showing the original curve.';continue}
+    const [delta,level]=edit;
+    const i=r.values.findIndex(v=>v[0]===delta);
+    if(i<0)throw Error('Missing calibrated state');
+    p.index=i;p.level=level;
+    const issues=r.errors.filter(e=>op===e[0]&&e[1]*e[2]===step);
+    p.warn.textContent=issues.map(e=>displays[e[3]]||e[3]).join(' · ');
+    const info=r.slope_info[op+step];
+    if(info){
+      p.info.textContent='Broad shadows '+signed(info.band)+' stops';
+      if(info.wrong)p.warn.textContent=displays.wrong;
+    }
+  }
+  redraw();
+}
+function selection() {
+  panes.forEach(summary);
+  apply(null);
+}
+function mousePosition(svg,event){
+  return new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+}
+function clearMatched(p) {
+  document.querySelectorAll('[data-step]').forEach(b=>b.setAttribute('aria-pressed','false'));
+  p.warn.textContent='';p.info.textContent='';
+}
+function register(id,key) {
+  const article=$('pane').content.firstElementChild.cloneNode(true);
+  const find=q=>article.querySelector('.'+q);
+  const p={id,select:find('design'),status:find('status'),stats:find('stats'),warn:find('warn'),
+           svg:article.querySelector('svg'),lines:find('lines'),change:find('change'),
+           slope:find('slope'),info:find('slope-info'),
+           floorRead:find('floor'),handle:find('handle'),floor:find('black'), drag:null};
+  find('side').textContent=(id===0?'Left':'Right')+' curve';
+  keys.forEach(key=>p.select.add(new Option(D.curves[key].label,key)));
+  p.select.value=key;p.select.onchange=selection;
+  p.floor.setAttribute('aria-valuemin',0);p.floor.setAttribute('aria-valuemax',D.max_level);
+  const arrow=e=>e.key==='ArrowUp'||e.key==='ArrowRight'?1:e.key==='ArrowDown'||e.key==='ArrowLeft'?-1:0;
+  for(const [el,black] of [[p.handle,false],[p.floor,true]]) {
+    el.onkeydown=e=>{
+      const sign=arrow(e);if(!sign)return;
+      e.preventDefault();clearMatched(p);
+      if(black)p.level=clamp(p.level+sign*(e.shiftKey?1:.1),0,D.max_level);
+      else p.index=clamp(p.index+sign*(e.shiftKey?10:1),0,get(p).values.length-1);
+      draw(p);
+    };
+  }
+  p.svg.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0)return;
+    const r=get(p),n=bounds(),v=mousePosition(p.svg,e);
+    const y=(bottom-v.y)*n/size;
+    const x=(v.x-left)*n/size;
+    const floor = Math.hypot(v.x-left,v.y-bottom+p.level*size/n)<15;
+    const hit = !floor&&x>0&&x<mid(p)&&Math.abs(output(r,p.index,p.level,x)-y)*size/n<19;
+    if(!floor&&!hit)return;
+    e.preventDefault();
+    p.svg.setPointerCapture(e.pointerId);
+    (floor?p.floor:p.handle).focus({preventScroll:true});
+    p.drag={floor,x,y,n,index:p.index,level:p.level,start:floor?p.level:output(r,p.index,p.level,x)};
+    clearMatched(p);
+  };
+  p.svg.onpointermove=e=>{
+    const p0=p.drag;
+    if(!p0||!p.svg.hasPointerCapture(e.pointerId))return;
+    const {floor,x,y,n,index,level,start}=p0;
+    const target=start+(bottom-mousePosition(p.svg,e).y)*n/size-y;
+    if(floor)p.level=clamp(target,0,D.max_level);
+    else{
+      const r=get(p),sign=Math.sign(target-start);
+      let i=index,best=index,previous=start,diff=Math.abs(target-start);
+      for(i+=sign;sign&&i>=0&&i<r.values.length;i+=sign){
+        const at=output(r,i,level,x);
+        if((at-previous)*sign<-1e-8)break;
+        const error=Math.abs(at-target);
+        if(error<=diff){best=i;diff=error}
+        previous=at;
+        if((at-target)*sign>=0)break;
+      }
+      p.index=best;
+      if(diff>1e-4 && (i<0||i>=r.values.length))p.warn.textContent='The drag reached the available travel limit.';
+      else if(diff>1e-4&&Math.abs(output(r,best,level,x)-target)*size/n>3)
+        p.warn.textContent='This part of the curve cannot follow the drag farther.';
+      else p.warn.textContent='';
+    }
+    draw(p);
+  };
+  p.svg.onlostpointercapture=()=>{p.drag=null};
+  $('panes').append(article);panes.push(p);
+}
+function results() {
+  const tab=document.createElement('table'), split=$('split').value;
+  const head=['Design','Result','Holdout mean Δ','Worst grade Δ','Peak overlap','Min. energy','Unmatched edits','Midtone spill'];
+  const add=(tr,tag,text,klass)=>{
+    const td=document.createElement(tag);td.textContent=text;if(klass)td.className=klass;tr.append(td);return td;
+  };
+  const hdr=tab.insertRow();head.forEach(k=>add(hdr,'th',k));
+  for(const [key,d] of Object.entries(D.curves)){
+    const tr=tab.insertRow(),s=d.stats[split],m=d.summary;
+    add(tr,'td',d.label);
+    const outcome=add(tr,'td',status(key),statusClass(key));
+    if(key!==reference&&d.failures.length) outcome.title=d.failures.join(' · ');
+    add(tr,'td',d.fit?.mean==null?'—':signed(d.fit.mean)+'%',d.fit?.mean>5?'fail':'');
+    add(tr,'td',d.fit?.worst==null?'—':signed(d.fit.worst)+'%',d.fit?.worst>15?'fail':'');
+    add(tr,'td',pct(s?.max_overlap),s?.max_overlap>.90?'fail':'');
+    add(tr,'td',pct(s?.min_unique),s?.min_unique<.05?'fail':'');
+    add(tr,'td',m.blocked??'—',m.blocked?'fail':'');
+    add(tr,'td',m.spill==null?'—':m.spill.toFixed(4)+' EV',m.spill>.025?'fail':'');
+  }
+  $('results').replaceChildren(tab);panes.forEach(summary);
+}
+for(const name of Object.keys(D.curves[reference].looks)) $('look').add(new Option(labels[name]||name,name));
+if(Object.hasOwn(D.curves[reference].looks,'ev0-rgc-5219'))$('look').value='ev0-rgc-5219';
+const splits=[...new Set(Object.values(D.curves).flatMap(d=>Object.keys(d.stats)))];
+splits.forEach(k=>$('split').add(new Option(({photos:'Photographs · displayed',open:'Photographs · open AP1',train:'Training',holdout:'Holdout',validation:'Validation'})[k]||k,k)));
+if(splits.includes('validation'))$('split').value=D.reference?'photos':'validation';
+register(0,reference);
+register(1,D.initial);
+$('verdict').textContent=D.passing.length?D.passing.length+' candidate'+(D.passing.length===1?' qualified':'s qualified'):'No two-control candidate qualified';
+if(!D.passing.length)$('verdict').classList.add('failed');
+$('look').onchange=selection;$('range').onchange=redraw;$('split').onchange=results;
+$('original').onclick=()=>apply(null);
+$('operation').onchange=()=>apply(null);
+document.querySelectorAll('[data-step]').forEach(b=>{b.onclick=()=>apply(Number(b.dataset.step))});
+selection();results();
+</script>
+</body>
+</html>

@@ -28,20 +28,20 @@ class StackPolicyTests(unittest.TestCase):
     def test_stack_replacement_uses_runtime_observation(self):
         state, effects = step(new(), Event("stack_replace", stack_changed=True))
         self.assertEqual(state, new())
-        self.assertTrue(effects.rebuild)
+        self.assertEqual(effects.action, "rebuild")
 
         state, effects = step(new(), Event("stack_replace", stack_changed=False))
         self.assertEqual(state, new())
-        self.assertFalse(effects.rebuild)
+        self.assertIsNone(effects.action)
 
     def test_grade_change_uses_runtime_membership_observation(self):
         state, effects = step(new(), Event("grade_changed", grade_referenced=True))
         self.assertEqual(state, new())
-        self.assertTrue(effects.rebuild)
+        self.assertEqual(effects.action, "rebuild")
 
         state, effects = step(new(), Event("grade_changed", grade_referenced=False))
         self.assertEqual(state, new())
-        self.assertFalse(effects.rebuild)
+        self.assertIsNone(effects.action)
 
 
 if __name__ == "__main__":

@@ -81,6 +81,26 @@ class BakePolicyTests(unittest.TestCase):
         self.assertEqual(step(State("frozen", "a"), Event("advance", current_signature="b")),
                          (State("terminal"), Effects("discard")))
 
+    def test_withdrawal_preserves_each_owners_obligations(self):
+        for phase, expected in (
+                ("queued", (State("terminal"), Effects("discard"))),
+                ("checking", (State("terminal"), Effects("discard"))),
+                ("freezing", (State("terminal"), Effects("discard"))),
+                ("frozen", (State("terminal"), Effects("discard"))),
+                ("ready", (State("terminal"), Effects("discard"))),
+                ("running", (State("cancelling", "a"), Effects("cancel"))),
+                ("pausing", (State("cancelling", "a"), Effects())),
+                ("cancelling", (State("cancelling", "a"), Effects())),
+                ("publishing", (State("publishing"), Effects())),
+                ("activating", (State("activating"), Effects()))):
+            state = State(phase, "a")
+            with self.subTest(phase=phase):
+                self.assertEqual(step(state, Event("close")), expected)
+                for signature in (None, "b", "a"):
+                    event = Event("invalidate", current_signature=signature)
+                    self.assertEqual(step(state, event),
+                                     (state, Effects()) if signature == "a" else expected)
+
     def test_edit_cancels_running_request(self):
         state = State("running", "a")
         state, effects = step(state, Event("invalidate", current_signature="b"))
@@ -131,10 +151,11 @@ class BakePolicyTests(unittest.TestCase):
         self.assertEqual((output.mode, output.error), ("live", None))
 
     def test_shared_image_binding_requires_matching_route_and_valid_artifact(self):
-        self.assertEqual(binding_policy("route", True, True).receipt_signature,
+        self.assertEqual(binding_policy("route", True, True, True).receipt_signature,
                          "route")
-        self.assertIsNone(binding_policy("route", False, True).receipt_signature)
-        self.assertIsNone(binding_policy("route", True, False).receipt_signature)
+        self.assertIsNone(binding_policy("route", False, True, True).receipt_signature)
+        self.assertIsNone(binding_policy("route", True, False, True).receipt_signature)
+        self.assertIsNone(binding_policy("route", True, True, False).receipt_signature)
 
 
 if __name__ == "__main__":

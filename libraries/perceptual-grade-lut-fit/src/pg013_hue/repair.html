@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JMh scene gamut compression · LUT-fit</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f4ef;color:#192d32;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1110px;margin:auto;padding:36px 24px}
+header,label,.stats,.keys{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{font-weight:650;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#546467}
+h1,h2,p{margin:0 0 10px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em;line-height:1.1}
+h2{font-size:19px;letter-spacing:-.02em}p{color:#516366}
+button,select{font:inherit;color:inherit;background:white;border:1px solid #b7c2bd;border-radius:7px;padding:7px 12px;letter-spacing:normal;cursor:pointer}
+button:hover{background:#e7f5f1}
+section{background:white;border:1px solid #d9dfda;border-radius:16px;margin-top:18px;display:grid;grid-template-columns:minmax(0,2.15fr) minmax(280px,1fr)}
+article,aside{padding:22px 26px}aside{border-left:1px solid #e2e7e3}
+aside p,.keys,small{font-size:14px;color:#526466}
+label{font-weight:650;margin-top:15px}label:first-child{margin-top:0}
+output,b{color:#00715e}input{width:100%;margin:10px 0;accent-color:#00715e;cursor:pointer}
+.stats{border-top:1px solid #dce4de;padding-top:14px;margin-top:20px}
+.stats b{display:block;font-size:21px}.stats small{font-size:13px}
+svg{width:100%;display:block;overflow:visible}svg text{font-size:15px;fill:#47585c}
+.keys{justify-content:flex-start;flex-wrap:wrap;gap:5px 21px}
+.keys span:before{content:'';display:inline-block;width:18px;margin-right:6px;border-top:3px solid #00715e;vertical-align:middle}
+.keys span:nth-child(2):before{border-color:#c16336;border-top-style:dashed}
+.keys span:last-child:before{border-color:#7d8597;border-top-style:dotted}
+table{width:100%;border-collapse:collapse;text-align:right;margin:14px 0}
+th,td{border-bottom:1px solid #e2e7e3;padding:8px 2px}th{font-size:13px;color:#526466;font-weight:550}
+:is(th,td):first-child{text-align:left}td:last-child{font-weight:650;color:#00715e}
+small{display:block}footer{font-size:13px;color:#516366;margin-top:16px}
+@media(max-width:810px){main{padding:20px 12px}header{margin-bottom:12px}section{display:flex;flex-direction:column}article,aside{padding:17px 14px}aside{border-left:none;border-top:1px solid #e2e7e3}svg text{font-size:20px}.keys{font-size:12px;gap:3px 11px}table{font-size:14px}th{font-size:12px}}
+</style>
+<main>
+<header>LUT-fit &ensp;/&ensp; Design study <button id="reset">Reset example</button></header>
+<h1>JMh scene gamut compression</h1>
+<p>Hold lightness and hue fixed. Adjust how much colorfulness to preserve as a color approaches the working RGB boundary.</p>
+<section>
+<article>
+<h2>Colorfulness as a fraction of the cone</h2>
+<div class="keys"><span>Proposed curve</span><span>PG matched at 100%</span><span>PG Knee 0.65</span></div>
+<svg id="graph" viewBox="0 0 660 332" role="img" aria-label="Output colorfulness versus input colorfulness"></svg>
+<small id="caption"></small>
+</article>
+<aside>
+<label for="k">Protection <output id="protected"></output></label>
+<input type="range" id="k" min="0" max="99" value="80">
+<p>Below this fraction of the cone, colors pass through unchanged.</p>
+<label for="a">Compression Reach <output id="amount"></output></label>
+<input type="range" id="a" min="0" max="100" value="100">
+<p id="help"></p>
+<div class="stats"><div><small>At 100% input</small><b id="edge"></b></div><div><small>At 125% input</small><b id="beyond"></b></div></div>
+</aside>
+</section>
+<section>
+<article>
+<h2>One JMh color in three working spaces</h2>
+<p>Change the sample to see how the boundary B varies at the same J and h.</p>
+<table><thead><tr><th>Working RGB</th><th>Limit B</th><th>Input M/B</th><th>Output M/B</th><th>Output M</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<small>Above 100% the sample exceeds the estimated cone. Neutral-equivalent nits select J, without imposing a peak on any RGB channel.</small>
+</article>
+<aside>
+<label for="n">Scene nits <select id="n"><option>0.1</option><option>3.65</option><option>36.54</option><option selected>203</option><option>1000</option><option>10000</option></select></label>
+<label for="h">Hue <output id="hue"></output></label><input type="range" id="h" min="0" max="359" value="270">
+<label for="m">Input M <output id="inputM"></output></label><input type="range" id="m" min="0" max="220" value="100" step=".1">
+</aside>
+</section>
+<footer>PG 0.1.3 JMh capacity tables &ensp;·&ensp; Density 0 &ensp;·&ensp; No display transform or clipping &ensp;·&ensp; Proposed exponent 2</footer>
+</main>
+<script>
+const table=__CAPACITY__;
+const el=id=>document.getElementById(id), val=id=>Number(el(id).value);
+const pct=x=>(100*x).toFixed(2)+'%';
+function compress(r,k,a){
+  if (a===0 || r<=k) return r;
+  const x=(r-k)/(1-k);
+  return k+(r-k)/Math.sqrt(1+a*x*x);
+}
+function pg(r,k){return r<=k ? r : k===1 ? 1 : k+(r-k)/(1+Math.sqrt((r-k)/(1-k)))**2}
+function plot(k,a,match){
+  const X=x=>65+570*(x-.4)/1.2, Y=y=>282-247*(y-.35)/.85;
+  let s='<rect x="65" y="35" width="570" height="247" fill="#f7f9f6"/>';
+  s+='<rect x="65" y="35" width="570" height="'+(Y(1)-35)+'" fill="#fbefe8"/>';
+  const line=(x,y,u,v,bold)=>'<path d="M'+x+' '+y+' L'+u+' '+v+'" stroke="'+(bold?'#849693':'#dde5e0')+'"/>';
+  const label=(x,y,v,side='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+side+'">'+v+'</text>';
+  for(let i=40;i<=160;i+=20){
+    const x=X(i/100),y=Y(i/100);
+    s+=line(x,35,x,282,i===100)+label(x,304,i+'%');
+    if(i<=120) s+=line(65,y,635,y,i===100)+label(56,y+5,i+'%','end');
+  }
+  s+=label(65,23,'Output M / B','start')+label(350,327,'Input M / B');
+  const points=fn=>Array.from({length:571},(_,i)=>(i+65)+','+Y(fn(.4+i*1.2/570)).toFixed(2)).join(' ');
+  s+='<defs><clipPath id="box"><rect x="65" y="35" width="571" height="247"/></clipPath></defs><g clip-path="url(#box)">';
+  for(const [fn,color,dash,w] of [[r=>pg(r,.65),'#7d8597','3 6',3],[r=>pg(r,match),'#c16336','9 6',3],[r=>compress(r,k,a),'#00715e','none',4]])
+    s+='<polyline points="'+points(fn)+'" stroke="'+color+'" stroke-width="'+w+'" stroke-dasharray="'+dash+'" fill="none"/>';
+  for(const r of [k,1]) s+='<circle cx="'+X(r)+'" cy="'+Y(compress(r,k,a))+'" r="5.5" fill="#00715e" stroke="white" stroke-width="2"/>';
+  el('graph').innerHTML=s+'</g>';
+}
+function update(){
+  const k=val('k')/100,s=val('a')/100,m=val('m'),h=val('h'),b=table[val('n')];
+  // Only the slider travel is compacted. The actual parameter is the input M/B.
+  const reach=s===1 ? Infinity : 1+.2*s/(1-s);
+  const a=1-((1-k)/(reach-k))**2;
+  const edge=compress(1,k,a),match=1-(1-edge)/.75;
+  el('protected').value=val('k')+'%';
+  el('amount').value=s===1?'Full':s===0?'Off':pct(reach);
+  el('a').setAttribute('aria-valuetext',el('amount').value);
+  el('edge').textContent=pct(edge);
+  el('beyond').textContent=pct(compress(1.25,k,a));
+  el('help').textContent=s===1?'Full compression keeps every finite input within the sampled capacity. Half travel maps 120% to the boundary.':s===0?'The curve is the identity. No colors change.':'This input fraction maps to the boundary. More saturated colors can retain a negative RGB channel.';
+  el('caption').textContent='The dashed curve uses PG at full Strength with Knee '+match.toFixed(4)+
+    (a===0?' in the limiting case.':' to match the same boundary value.')+' The shaded area exceeds the cone.';
+  el('inputM').value=m.toFixed(1);
+  el('hue').value=h+'°';
+  el('rows').innerHTML=[['rec709','Rec.709'],['rec2020','Rec.2020'],['ap1','AP1']].map(([g,name])=>{
+    const limit=b[g][h],r=m/limit,y=compress(r,k,a);
+    return '<tr>'+[name,limit.toFixed(2),pct(r),pct(y),(y*limit).toFixed(2)].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+  }).join('');
+  plot(k,a,match);
+}
+document.addEventListener('input',update);
+el('reset').onclick=()=>{for(const [key,v] of Object.entries({k:80,a:100,n:203,h:270,m:100})) el(key).value=v;update()};
+update();
+</script>
+</html>

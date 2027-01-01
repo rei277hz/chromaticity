@@ -93,7 +93,7 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("linear_edit_refreshed"), details)
         self.assertTrue(data.get("linear_gizmo_controls"), details)
         self.assertTrue(data.get("gizmo_hover_and_resize"), details)
-        for check in ("warp_page_switch", "warp_tone_filters", "warp_neutral_protection",
+        for check in ("warp_page_switch", "warp_ring_pixels", "warp_toning_rings", "warp_neutral_protection",
                       "warp_neutral_protection_autokey_undo", "warp_center_drag_offset_cancel",
                       "warp_radial_drag_offset_cancel", "warp_midpoint_drag_reset_cancel",
                       "warp_midpoint_clamp_undo",
@@ -112,9 +112,8 @@ class VectorscopeNativeTests(unittest.TestCase):
         self.assertTrue(data.get("appearance_distribution_drag_and_vertical_lock"), details)
         self.assertTrue(data.get("saturation_marks_follow_gain"), details)
         for field in ("exposure", "saturation_contrast", "saturation_stops",
-                      "shadow_saturation", "highlight_saturation", "shadow_contrast", "midtone_contrast",
-                      "white_contrast", "merged_black_level", "input_midtones_ev_pair",
-                      "input_low_midtones_ev_pair"):
+                      "shadow_saturation", "highlight_saturation", "toe_lift_ev", "midtone_contrast",
+                      "white_contrast", "merged_black_level", "input_midtones_ev_pair"):
             self.assertTrue(data.get(field + "_autokey_undo"), details)
         self.assertTrue(data.get("tone_gizmo_drawn"), details)
         self.assertTrue(data.get("white_contrast_reset_before_motion"), details)

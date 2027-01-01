@@ -8,6 +8,9 @@ from src.policy.lifecycle import (
     admits,
     containment,
     fallback,
+    fallback_receipt,
+    failure_notice,
+    startup,
     inventory_effect,
     next_delay_ms,
     step,
@@ -28,6 +31,73 @@ def fallback_requires_current_admitted_demand(current: bool, admitted: bool) -> 
     assert (effect.action == "apply") == (current and admitted)
     assert (effect.retry_ms == 20) == (current and not admitted)
     assert current or effect == Effects()
+
+
+@claim
+def failure_is_visible_until_verified(failed: bool, marked: bool, verified: bool) -> None:
+    message = failure_notice(failed, marked, verified)
+    assert (message is None) == (not failed and not marked)
+    assert (message == "magenta") == (verified and (failed or marked))
+    assert (message == "unprotected") == ((failed or marked) and not verified)
+
+
+@claim
+def rejected_fallback_retains_demand(
+    current: bool, deferred: bool, error: bool, installed: bool, asynchronous: bool
+) -> None:
+    receipt = fallback_receipt(current, deferred, error, installed, asynchronous)
+    assert current or receipt == Effects()
+    assert (receipt.action == "confirmed") == (current and not deferred and installed)
+    assert (
+        not (current and not deferred and not error and not installed)
+        or receipt.action == "unconfirmed"
+    )
+    assert (receipt.retry_ms == 20) == (
+        current and asynchronous and (deferred or (error and not installed))
+    )
+
+
+@claim
+def error_retry_cannot_replace_a_successor() -> None:
+    assert fallback(True, False).retry_ms == 20
+    assert failure_notice(True, False, False) == "unprotected"
+    assert fallback(True, True).action == "apply"
+    assert fallback_receipt(True, False, True, False, True).action == "retry"
+    assert failure_notice(True, True, False) == "unprotected"
+    assert fallback(False, True) == Effects()
+    assert fallback_receipt(False, False, True, False, True) == Effects()
+    assert failure_notice(False, False, False) is None
+
+
+@claim
+def startup_requires_both_verified_passes(
+    current: bool, frame: bool, grades: bool, orphan: bool, checked: bool, pending: bool
+) -> None:
+    effect = startup(current, frame, grades, orphan, checked, pending)
+    assert (effect.scheduler_phase == "ready") == (
+        current and not frame and grades and checked and not pending
+    )
+    assert (effect.action == "reconcile_bake") == (current and not frame and grades and not checked)
+    assert current or effect == Effects()
+    assert not current or effect.action is not None or effect.retry_ms is not None
+
+
+@claim
+def startup_repairs_missing_work_before_retry(checked: bool, pending: bool) -> None:
+    assert startup(True, False, False, True, checked, pending) == Effects("repair", retry_ms=200)
+    assert startup(True, False, False, False, checked, pending) == Effects(retry_ms=20)
+    assert startup(True, False, True, False, False, pending).action == "reconcile_bake"
+    assert startup(True, False, True, False, True, False).action == "finish"
+
+
+@mutation(startup, detects=(startup_repairs_missing_work_before_retry,))
+def abandon_orphaned_reader(orphaned: bool) -> None:
+    change(orphaned, to=False)
+
+
+@mutation(failure_notice, detects=(failure_is_visible_until_verified,))
+def claim_unverified_magenta(verified: bool) -> None:
+    change(verified, to=True)
 
 
 @claim

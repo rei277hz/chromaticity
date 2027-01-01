@@ -1,9 +1,20 @@
-from invariant_spec import machine, contract, ensures, claim, witness, assume, mutation, change
+from invariant_spec import (
+    machine,
+    contract,
+    ensures,
+    claim,
+    witness,
+    assume,
+    mutation,
+    change,
+    invariant,
+)
 from src.policy.render_preflight import (
     State,
     Event,
     Effects,
     new,
+    _failure,
     step,
     TicketEvent,
     ticket_effect,
@@ -11,6 +22,11 @@ from src.policy.render_preflight import (
 
 
 machine(State, Event, step, initializers=(new,))
+
+
+@invariant
+def only_failed_frames_have_diagnostics(state: State) -> bool:
+    return (state.phase == "failed") == (state.error is not None)
 
 
 @contract(new)
@@ -196,8 +212,38 @@ def failure_event_fails_closed(state: State, event: Event) -> None:
     assert (
         transition[0].phase == "failed"
         and transition[1].action == "fail"
-        and (event.error is None or transition[1].error == event.error)
+        and transition[0].error
+        == (event.error if event.error is not None else "Grade render preflight failed")
     )
+
+
+@claim
+def failure_preserves_frame_and_diagnostic(state: State, error: str) -> None:
+    failed, effect = _failure(state, error)
+    assert failed == State("failed", state.scene_identity, state.frame, state.subframe, error)
+    assert effect == Effects("fail")
+
+
+@claim
+def publication_failure_preserves_diagnostic_order(state: State, event: Event) -> None:
+    assume(state.phase == "waiting" and event.kind == "published")
+    after, effect = step(state, event)
+    assert after.error == (
+        "Incomplete Grade inventory during render preflight"
+        if not event.inventory_complete
+        else "Render preflight observation changed"
+        if event.scene_identity != state.scene_identity
+        or event.frame != state.frame
+        or event.subframe != state.subframe
+        else event.error
+        if event.error is not None
+        else "Published Grade does not match this render frame"
+        if event.signature is None or event.published_signature != event.signature
+        else "Grade bindings were not verified for this render frame"
+        if not event.bindings_verified
+        else None
+    )
+    assert (effect.action == "fail") == (after.error is not None)
 
 
 @claim
@@ -350,6 +396,11 @@ def release_accepts_changed_scene_time(state: State, event: Event) -> None:
 @mutation(step, detects=(incomplete_render_inventory_fails_closed,))
 def release_on_incomplete_inventory(event: Event) -> None:
     change(not event.inventory_complete, to=False)
+
+
+@mutation(_failure, detects=(failure_preserves_frame_and_diagnostic,))
+def discard_failure_diagnostic(error: str) -> None:
+    change(error, to=None)
 
 
 @mutation(step, detects=(unverified_bindings_block_the_frame,))

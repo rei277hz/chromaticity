@@ -1,10 +1,5 @@
 
-// Toning interpolates the uneccentricized cone opponents at |J_A|.
-// Slider pairs are specified in the same a,b units as the opened chart.
-__DEVICE__ float3 pg_tint(float3 ab) {
-    return ab / pg_opponent_gain(ab.x, ab.y);
-}
-
+// Interpolate the native M cos h, M sin h offsets at |J|.
 __DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
     float h = _fabs(q.x);
     float levels[6] = {0.0f, PG_TINT1_J, PG_TINT2_J, PG_TINT3_J, 100.0f, PG_TINT5_J};
@@ -12,14 +7,11 @@ __DEVICE__ float3 pg_toning(float3 q, PGSettings s, int inverse) {
     float t = (h-levels[i]) / (levels[i+1]-levels[i]);
     // Fade in smoothly from black and extrapolate the last interval linearly.
     if (i == 0) t = t*t*(3.0f-2.0f*t);
-    float3 left = i == 0 ? color_zero3() : pg_tint(s.tint[i-1]);
-    float3 right = pg_tint(s.tint[i]);
+    float3 left = i == 0 ? color_zero3() : s.tint[i-1];
+    float3 right = s.tint[i];
     float3 offset = left + (right-left)*t;
-    if (offset.x == 0.0f && offset.y == 0.0f) return q;
-    float3 ab = pg_tint(make_float3(q.y, q.z, 0.0f));
-    ab = inverse ? ab-offset : ab+offset;
-    float gain = pg_opponent_gain(ab.x, ab.y);
-    return make_float3(q.x, gain*ab.x, gain*ab.y);
+    float3 shift = make_float3(0.0f, offset.x, offset.y);
+    return inverse ? q-shift : q+shift;
 }
 
 __DEVICE__ float3 pg_saturation(float3 q, PGSettings s, int inverse) {
@@ -64,18 +56,16 @@ __DEVICE__ float pg_regional_fade(float v, float a, float b, float c) {
 
 __DEVICE__ float3 pg_regional(float3 q, PGSettings s, int inverse) {
     if ((s.shadowSat == 0.0f && s.highlightSat == 0.0f) ||
-        q.x == 0.0f || (q.y == 0.0f && q.z == 0.0f)) return q;
-    float h = pg_brightness(q);
-    float v = pg_regional_position(h);
+        (q.y == 0.0f && q.z == 0.0f)) return q;
+    // Signed JMh can have nonzero colorfulness on the J = 0 plane.
+    float v = pg_regional_position(_fabs(q.x));
     float control = v < PG_SAT3 ? s.shadowSat : s.highlightSat;
     if (control == 0.0f) return q;
     float fade = v < PG_SAT3 ? pg_regional_fade(-v, -PG_SAT3, -PG_SAT2, -PG_SAT1)
                              : pg_regional_fade(v, PG_SAT3, PG_SAT4, 1.0f);
     if (fade == 0.0f) return q;
 
-    // Restoring H-K brightness along the new ray preserves its C/|J_A|
-    // ratio. The inverse sees the same fade and applies the opposite stops.
     float stops = fade*control;
     float gain = _exp2f(inverse ? -stops : stops);
-    return pg_ray(make_float3(q.x, q.y*gain, q.z*gain), h);
+    return make_float3(q.x, q.y*gain, q.z*gain);
 }

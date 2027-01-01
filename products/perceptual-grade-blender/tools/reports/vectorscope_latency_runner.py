@@ -75,6 +75,7 @@ class Session:
         extension = importlib.import_module("bl_ext.pg_vectorscope_timing.perceptual_grade")
         prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
         self.prepare = lru_cache(maxsize=4)(prepare)
+        self.output_rgb = importlib.import_module(extension.__name__ + ".kernel.output").output_rgb
         self.nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
         self.ui = importlib.import_module(extension.__name__ + ".features.vectorscope.ui")
         self.analysis = importlib.import_module(extension.__name__ + ".features.vectorscope.analysis")
@@ -126,16 +127,16 @@ class Session:
         return {"source_epoch": epoch,
                 "route_signature": None if payload is None else payload.route["capture_signature"]}
 
-    def trace_invalidation(self, scene=None, changed_ids=()):
+    def trace_invalidation(self, scene=None, changed_ids=(), **observations):
         invalidations = self.invalidations
         if invalidations is None:
-            return self.invalidate(scene, changed_ids)
+            return self.invalidate(scene, changed_ids, **observations)
         changed_ids = tuple(changed_ids)
         with self.runtime._observations:
             dependencies = self.runtime.dependencies.get(self.key, frozenset())
             previous_epoch = self.runtime.source_epochs.get(self.key)
         timestamp = time.perf_counter_ns()
-        affected = self.invalidate(scene, changed_ids)
+        affected = self.invalidate(scene, changed_ids, **observations)
         with self.runtime._observations:
             epoch = self.runtime.source_epochs.get(self.key)
         identifiers = []
@@ -245,7 +246,7 @@ class Session:
         old = self.display()
         previous = None if old is None else old.brightness
         previous_generation = self.runtime._scope_state(self.key).generation
-        previous_ticket = self.runtime.demands.get(self.key)
+        previous_ticket = self.runtime.demand(self.key)
         self.records.clear()
         if control:
             previous_revision = self.scope_revision()
@@ -255,7 +256,7 @@ class Session:
         settings = self.nodes._settings_for_node(self.grade)
         grade = self.prepare(settings)
         sample = np.asarray(color).reshape(1, 1, 4)
-        final_rgb = grade.forward_rgb(sample)
+        final_rgb = self.output_rgb(grade.forward_rgb(sample), self.nodes._output_settings(self.grade), settings.space)
         rec709 = self.analysis.linear_to_rec709(settings.space) @ final_rgb[0, 0, :3]
         expected = _expected_peak(rec709)
         deadline = time.monotonic() + self.timeout
@@ -264,10 +265,10 @@ class Session:
             if display is not None:
                 assert display.status not in {"error", "unavailable"}, display.error
             scope = self.runtime._scope_state(self.key)
-            ticket = self.runtime.demands.get(self.key)
+            ticket = self.runtime.demand(self.key)
             if (display is None or display.status != "current"
                     or ticket is None or ticket.generation <= previous_generation
-                    or scope.published_current_generation != ticket.generation):
+                    or not scope.published_for_demand or scope.generation != ticket.generation):
                 yield
                 continue
             current = [record for record in self.records if record["ticket"]["generation"] == ticket.generation]
@@ -337,7 +338,9 @@ class Session:
                                    and record["ticket"]["generation"] == capture_generation)
                 payload = self.runtime.payloads[self.key]
                 capture_ms = (vectorscope["start_ns"] - trigger_ns) / 1e6
-                final_pixels = rgba if payload.final_pixels else grade.forward_rgb(rgba)
+                final_pixels = rgba if payload.final_pixels else self.output_rgb(
+                    grade.forward_rgb(rgba), payload.output_settings, settings.space,
+                )
                 self.reducer_dataset = (
                     path, (final_pixels.copy(), np.eye(3), payload.space, capture_ms),
                 )
@@ -360,7 +363,7 @@ class Session:
             f"Status {None if display is None else display.status}, "
             f"expected peak {expected}, observed {observed_peak}, "
             f"previous generation {previous_generation}, demand {ticket}, "
-            f"published generation {scope.published_current_generation}, timings {generations}"
+            f"published capture {scope.published_capture_generation}, timings {generations}"
         )
 
     def compositor(self):

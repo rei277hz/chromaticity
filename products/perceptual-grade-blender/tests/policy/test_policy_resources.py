@@ -54,7 +54,7 @@ class ResourcePolicyTests(unittest.TestCase):
         state, effects = step(state, Event())
         self.assertEqual(effects.action, "recheck")
         state, effects = step(state, Event(live=True, owned=True))
-        self.assertEqual(effects.action, "remove")
+        self.assertEqual((state, effects), (State("terminal"), Effects("remove")))
         state, effects = step(state, Event())
         self.assertEqual((state, effects), (State("terminal"), Effects()))
         self.assertEqual(step(state, Event()), (state, Effects()))
@@ -71,7 +71,7 @@ class ResourcePolicyTests(unittest.TestCase):
         state, effects = step(State("observe"), Event(
             live=True, owned=True, retain_for_undo=True,
         ))
-        self.assertEqual((state, effects), (State("retain"), Effects("retain")))
+        self.assertEqual((state, effects), (State("terminal"), Effects("retain")))
         self.assertEqual(step(state, Event()), (State("terminal"), Effects()))
         self.assertEqual(step(state, Event(failed=True)), (State("terminal"), Effects()))
 
@@ -89,7 +89,9 @@ class ResourcePolicyTests(unittest.TestCase):
                 self.assertEqual((state, effects), (State("terminal"), Effects()))
 
     def test_partial_detach_can_still_reclaim_an_unused_resource(self):
-        state, effects = step(State("detach"), Event(failed=True))
+        state, effects = step(State("fence"), Event())
+        self.assertEqual((state, effects), (new_retirement(), Effects("detach")))
+        state, effects = step(state, Event(failed=True))
         self.assertEqual(effects.action, "observe")
         state, _ = step(state, Event(live=True, owned=True))
         state, _ = step(state, Event())

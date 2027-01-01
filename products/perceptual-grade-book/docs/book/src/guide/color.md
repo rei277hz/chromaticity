@@ -2,33 +2,44 @@
 
 ## Move a hue or its midpoint
 
-Before [Tone](tone.md), **Warp** rotates hues and changes their density while
-preserving H–K brightness. The six anchors are Red, Yellow, Green, Cyan,
+Before [Tone](tone.md), **Warp** rotates hues and changes their density.
+Raising Density on a positive-lightness color increases colorfulness M
+and lowers lightness J. Hue alone leaves both unchanged. The six
+anchors are Red, Yellow, Green, Cyan,
 Blue and Magenta. Keep them distinct and in circular order. To desaturate
 orange while keeping red and yellow fixed, reduce **Red–Yellow Midpoint Density**.
 **Midpoint Hue** moves the intermediate color toward either neighbor.
 
-In Blender's Warp Gizmo, drag a disk for a primary or a diamond for a
-midpoint. The selected sector offers controls for Hue, Density, Exposure,
-Midpoint Hue and Midpoint Density. The **All** view shows the full selection.
+In Blender's Warp Gizmo, drag a vertex of the hexagon to edit a primary.
+Each spoke ends in a diamond that controls the transition between two
+primaries. Turn the diamond toward either neighbor to change Midpoint Hue.
+Pull it inward to reduce Midpoint Density or outward to raise it.
+At −1, 0 and +1 stops the diamond sits at 25%, 50% and 75% of the reset
+primary radius. Moving a diamond leaves the hexagon fixed.
 
 ## Tint by lightness
 
 After Black Level, **Toning** adds a pair of a/b offsets at each of
-Shadows, Low Midtones, Midtones, White and Highlights. In Blender use
-**S**, **LM**, **M**, **W** and **H** to edit the corresponding Toning
-center. Check both grays and saturated colors. The tint fades to zero
-at black and continues the final slope above Highlights.
+Shadows, Low Midtones, Midtones, White and Highlights. The tint fades to
+zero at black and continues the final slope above Highlights.
+
+In Blender, five rings start at the center of the Warp plot. From largest
+to smallest, the blue pair controls Shadows and Low Midtones, the cyan
+ring controls Midtones, and the ivory pair controls White and Highlights.
+Hover over a ring's outline to see its name. Hold it to see only that
+lightness band in the trace. Drag the ring to tint the band or release
+without moving to preview it. Releasing restores the full trace.
 
 The Toning anchors use 203 nits as their reference. Shadows and Low Midtones
-sit at −9.5 and −4.25 stops. Midtones, White and Highlights sit at 101.5,
-203 and 1,000 nits. Moving a Tone input leaves these levels fixed.
+sit at −9.5 and −5.25 stops. Midtones sits at −2 stops. White and
+Highlights sit at 203 and 1,000 nits. These positions stay fixed when
+you adjust Toe Lift or move an input on the Tone curve.
 
 ## Set global and regional saturation
 
 Use **Saturation** to change overall color intensity. At +1 it doubles
 chroma. **Saturation Contrast** separates stronger colors from weaker ones
-around a fixed raw saturation of \(C/|J_A| = 0.36\).
+around a fixed raw saturation of \(M/|J| = 0.54\).
 
 In Blender, Appearance Distribution shows raw saturation from 0 to ∞.
 Drag the background horizontally to change Saturation. Pull either cap
@@ -39,21 +50,23 @@ Global Saturation moves all three.
 The lower circle on the ivory contour adjusts **Shadow Saturation**. The
 upper circle adjusts **Highlight Saturation**. Drag right for more color or
 left for less. Both controls range from −2 to +2 stops. Where the effect
-is strongest, +1 doubles raw saturation before global contrast while
-preserving H–K brightness. Drag the lower circle left to quiet colorful
+is strongest, +1 doubles M before global contrast while preserving
+lightness J. The shadow adjustment also applies to signed colors with
+nonzero M at J = 0. Drag the lower circle left to quiet colorful
 noise in dark areas without taking color out of a sunlit sky.
 
-The contour shows the regional response at each brightness after Tone,
+The contour shows the regional response at each lightness after Tone,
 including both global saturation controls. The density trace shows the
 actual result, which also includes Black Level, Toning, Warp Exposure and
 Output. Hover over either circle to compare additional saturation samples.
 
 ## Refine exposure by final hue
 
-The six Warp **Exposure** values apply just before Output. **Neutral
-Protection** sets the raw saturation, `C / |J_A|`, at which half the
-interpolated stops apply. Its default is 0.25. Raise it to protect more
-low-saturation colors. Exact neutrals stay unchanged.
+The six Warp **Exposure** values apply just before Output.
+**Exposure · Protect Gray** sets the raw saturation, `M / |J|`, at which
+half the interpolated stops apply. Raise it from the default of 0.25 to
+protect more low-saturation colors. Exact neutrals receive zero Warp
+Exposure. The slider leaves Hue and Density unchanged.
 
 ## Compress for the output gamut
 

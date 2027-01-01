@@ -20,10 +20,10 @@ from src.features.grade.policy.node import (
     output_allowed,
     output_mode,
     inspection_action,
+    inspection_receipt,
     effective_bake,
     branch_verified,
     selection_verified,
-    _transition,
     step,
 )
 
@@ -131,82 +131,6 @@ def output_mode_contract(
     )
 
 
-@contract(_transition)
-def _transition_contract(state: State, event: Event, result: tuple[State, Effects]) -> None:
-    requires(state.desired_signature is None or state.desired_signature != "")
-    requires(state.applied_signature is None or state.applied_signature != "")
-    requires((state.applied_signature is None) == (state.applied_quality is None))
-    requires(error_discards_applied_kernel(state))
-    requires(applied_kernel_has_demand(state))
-    requires(optional_preparation_signature_is_nonempty(state))
-    requires(preparation_signature_has_demand(state))
-    requires(event.signature is None or event.signature != "")
-    requires(event.preparation_signature is None or event.preparation_signature != "")
-    requires(
-        event.kind != "request"
-        or event.signature is not None
-        or event.preparation_signature is None
-    )
-    requires(event.quality in ("preview", "full"))
-    requires(state.applied_quality is None or state.applied_quality in ("preview", "full"))
-    ensures(result[0].desired_signature is None or result[0].desired_signature != "")
-    ensures(result[0].applied_signature is None or result[0].applied_signature != "")
-    ensures((result[0].applied_signature is None) == (result[0].applied_quality is None))
-    ensures(result[0].error is None or result[0].applied_signature is None)
-    ensures(result[0].desired_signature is not None or result[0].applied_signature is None)
-    ensures(
-        result[0].desired_preparation_signature is None
-        or result[0].desired_preparation_signature != ""
-    )
-    ensures(
-        result[0].desired_signature is not None or result[0].desired_preparation_signature is None
-    )
-    ensures(result[1].output_mode is None)
-    ensures(result[1].error == result[0].error)
-    ensures(result[1].affected_only is None or result[1].affected_only == result[0].affected_only)
-    ensures(
-        event.kind != "inspection"
-        or (
-            result[1].affected_only == (event.affected_only and state.applied_signature is not None)
-            and result[0].applied_signature == state.applied_signature
-        )
-    )
-    ensures(result[1].dispose == (event.kind == "dispose"))
-    ensures(
-        event.kind != "dispose"
-        or (result[0] == new() and result[1] == Effects(dispose=True, affected_only=False))
-    )
-    ensures(
-        result[1].prepare_signature is None
-        or result[1].prepare_signature == result[0].desired_preparation_signature
-    )
-    ensures((result[1].build_signature is None) == (result[1].build_quality is None))
-    ensures(
-        result[0].desired_preparation_signature
-        == (
-            None
-            if event.kind == "dispose"
-            else (
-                (
-                    event.preparation_signature
-                    if event.preparation_signature is not None
-                    else event.signature
-                )
-                if event.kind == "request"
-                else state.desired_preparation_signature
-            )
-        )
-    )
-    ensures(
-        result[1].rebuild
-        == (
-            event.stack_changed
-            if event.kind == "stack_replace"
-            else (event.grade_referenced if event.kind == "grade_changed" else False)
-        )
-    )
-
-
 @contract(step)
 def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> None:
     requires(state.desired_signature is None or state.desired_signature != "")
@@ -246,16 +170,29 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
             and result[0].applied_signature == state.applied_signature
         )
     )
-    ensures(result[1].dispose == (event.kind == "dispose"))
+    ensures((result[1].action == "dispose") == (event.kind == "dispose"))
     ensures(
         event.kind != "dispose"
-        or (result[0] == new() and result[1] == Effects(dispose=True, affected_only=False))
+        or (result[0] == new() and result[1] == Effects(action="dispose", affected_only=False))
+    )
+    ensures(result[1].action in (None, "prepare", "build", "rebuild", "dispose"))
+    ensures((result[1].signature is not None) == (result[1].action in ("prepare", "build")))
+    ensures((result[1].quality is not None) == (result[1].action == "build"))
+    ensures(
+        result[1].action != "prepare"
+        or (
+            event.kind == "request"
+            and result[1].signature == result[0].desired_preparation_signature
+        )
     )
     ensures(
-        result[1].prepare_signature is None
-        or result[1].prepare_signature == result[0].desired_preparation_signature
+        result[1].action != "build"
+        or (
+            event.kind == "preparation_result"
+            and result[1].signature == event.signature
+            and result[1].quality == event.quality
+        )
     )
-    ensures((result[1].build_signature is None) == (result[1].build_quality is None))
     ensures(
         result[0].desired_preparation_signature
         == (
@@ -273,7 +210,7 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
         )
     )
     ensures(
-        result[1].rebuild
+        (result[1].action == "rebuild")
         == (
             event.stack_changed
             if event.kind == "stack_replace"
@@ -284,13 +221,37 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
 
 @claim
 def only_current_admitted_inspection_can_write(
-    current: bool, admitted: bool, requested: bool, live: bool
+    current: bool, admitted: bool, requested: bool, live: bool, matches: bool, previous: bool
 ) -> None:
-    action = inspection_action(current, admitted, requested, live)
+    action = inspection_action(current, admitted, requested, live, matches, previous)
+    eligible = requested and live and matches
     assert (action is None) == (not current)
-    assert (action == "defer") == (current and not admitted)
-    assert (action == "inspect") == (current and admitted and requested and live)
-    assert (action == "restore") == (current and admitted and (not requested or not live))
+    assert (action == "defer") == (current and (not admitted or (eligible and previous)))
+    assert (action == "inspect") == (current and admitted and eligible and not previous)
+    assert (action == "restore") == (current and admitted and not eligible)
+
+
+@claim
+def inspection_handoff_waits_for_verified_release(
+    current: bool, matches: bool, verified: bool
+) -> None:
+    restore = inspection_receipt(current, False, matches, verified)
+    inspect = inspection_receipt(current, True, matches, verified)
+    assert (restore == "release") == (current and verified)
+    assert (restore == "retry") == (current and not verified)
+    assert (inspect == "restore") == (current and not matches)
+    assert (inspect == "retry") == (current and matches and not verified)
+    assert current or (inspect is None and restore is None)
+
+
+@claim
+def displaced_editor_retries_cannot_enable_inspection() -> None:
+    assert inspection_action(True, False, True, True, True, False) == "defer"
+    assert inspection_action(True, True, True, True, False, False) == "restore"
+    assert inspection_receipt(True, False, False, False) == "retry"
+    assert inspection_action(True, True, True, True, True, True) == "defer"
+    assert inspection_receipt(True, False, False, True) == "release"
+    assert inspection_action(True, True, True, True, True, False) == "inspect"
 
 
 @claim
@@ -341,10 +302,10 @@ def wrapper_requires_image_and_matching_channels(
 def baked_inspection_restores_both_channels() -> None:
     live = effective_bake(True, True, False)
     restored = effective_bake(True, False, False)
-    assert inspection_action(True, False, True, True) == "defer"
-    assert inspection_action(True, True, True, True) == "inspect"
+    assert inspection_action(True, False, True, True, True, False) == "defer"
+    assert inspection_action(True, True, True, True, True, False) == "inspect"
     assert selection_verified(live, True, True, False, True, True, False, False, True)
-    assert inspection_action(True, True, False, True) == "restore"
+    assert inspection_action(True, True, False, True, False, False) == "restore"
     assert selection_verified(restored, False, False, True, True, True, True, True, True)
 
 
@@ -390,7 +351,8 @@ def request_without_gesture_retains_last_good_output() -> None:
         changed[0].desired_signature == "b"
         and changed[0].applied_signature == "a"
         and changed[1].output_mode == "preview"
-        and changed[1].prepare_signature == "b"
+        and changed[1].action == "prepare"
+        and changed[1].signature == "b"
         and not output_allowed(changed[0])
     )
 
@@ -422,9 +384,7 @@ def stale_partial_completion_requires_gesture() -> None:
     late = step(
         new("b"), Event("installation_result", "a", quality="preview", playback_preview=True)
     )
-    assert (
-        late[0] == new("b") and late[1].build_signature is None and late[1].output_mode == "pending"
-    )
+    assert late[0] == new("b") and late[1].action is None and late[1].output_mode == "pending"
 
 
 @claim
@@ -443,7 +403,8 @@ def lagging_full_playback_receipt_requires_authorization_at_delivery(authorized:
     prepared = step(new("b"), Event("preparation_result", "a", playback_preview=authorized))
     installed = step(new("b"), Event("installation_result", "a", playback_preview=authorized))
     assert (
-        prepared[1].build_signature == ("a" if authorized else None)
+        prepared[1].action == ("build" if authorized else None)
+        and prepared[1].signature == ("a" if authorized else None)
         and installed[0].applied_signature == ("a" if authorized else None)
         and installed[1].output_mode == ("preview" if authorized else "pending")
         and not output_allowed(installed[0])
@@ -457,7 +418,7 @@ def late_lower_quality_never_replaces_full_quality() -> None:
     )
     assert (
         prepared[0].applied_quality == "full"
-        and prepared[1].build_signature is None
+        and prepared[1].action is None
         and prepared[1].output_mode == "current"
     )
 
@@ -538,8 +499,8 @@ def return_to_applied_settings_updates_preparation_demand() -> None:
     returned = step(State("b", "a", "full", True), Event("request", "a"))
     assert (
         returned[1].output_mode == "current"
-        and returned[1].prepare_signature == "a"
-        and returned[1].build_signature is None
+        and returned[1].action == "prepare"
+        and returned[1].signature == "a"
     )
 
 
@@ -563,7 +524,7 @@ def stack_replacement_uses_runtime_observation(state: State, event: Event) -> No
     assume(event.quality in ("preview", "full"))
     assume(event.kind == "stack_replace")
     transition = step(state, event)
-    assert transition[0] == state and transition[1].rebuild == event.stack_changed
+    assert transition[0] == state and (transition[1].action == "rebuild") == event.stack_changed
 
 
 @claim
@@ -586,7 +547,7 @@ def grade_edit_uses_runtime_observation(state: State, event: Event) -> None:
     assume(event.quality in ("preview", "full"))
     assume(event.kind == "grade_changed")
     transition = step(state, event)
-    assert transition[0] == state and transition[1].rebuild == event.grade_referenced
+    assert transition[0] == state and (transition[1].action == "rebuild") == event.grade_referenced
 
 
 @claim
@@ -598,7 +559,7 @@ def kernel_match_does_not_override_preparation_correlation() -> None:
     assert (
         mismatched[0].desired_signature == "kernel-a"
         and mismatched[0].applied_signature is None
-        and mismatched[1].build_signature is None
+        and mismatched[1].action is None
     )
 
 
@@ -628,13 +589,13 @@ def disposal_authorizes_cleanup_without_presentation() -> None:
     disposed = step(
         new("a", error="failed", desired_preparation_signature="prep-a"), Event("dispose")
     )
-    assert disposed[1] == Effects(dispose=True, affected_only=False)
+    assert disposed[1] == Effects(action="dispose", affected_only=False)
 
 
 @claim
 def disposal_is_idempotent() -> None:
     disposed = step(new("a", "a"), Event("dispose"))
-    assert disposed[0] == new() and disposed[1].dispose
+    assert disposed[0] == new() and disposed[1].action == "dispose"
 
 
 @claim
@@ -643,9 +604,14 @@ def disposed_demand_rejects_correlated_late_receipts() -> None:
     assert (
         late[0] == new()
         and not output_allowed(late[0])
-        and late[1].build_signature is None
+        and late[1].action is None
         and late[1].output_mode == "pending"
     )
+
+
+@mutation(inspection_action, detects=(only_current_admitted_inspection_can_write,))
+def trust_departed_editor(editor_matches: bool) -> None:
+    change(editor_matches, to=True)
 
 
 @mutation(inspection_action, detects=(only_current_admitted_inspection_can_write,))
@@ -668,21 +634,21 @@ def render_inspection(require_normal: bool, inspecting: bool) -> None:
     change(require_normal and inspecting, to=False)
 
 
-@mutation(_transition, detects=(lagging_full_playback_receipt_requires_authorization_at_delivery,))
+@mutation(step, detects=(lagging_full_playback_receipt_requires_authorization_at_delivery,))
 def lagging_playback_ignores_authorization(event: Event) -> None:
     change(event.playback_preview, to=True)
 
 
-@mutation(_transition, detects=(stale_partial_completion_requires_gesture,))
+@mutation(step, detects=(stale_partial_completion_requires_gesture,))
 def lagging_playback_accepts_partial_quality(event: Event) -> None:
     change(event.playback_preview and event.quality == "full", to=event.playback_preview)
 
 
-@mutation(_transition, detects=(recovery_requires_current_full_installation,))
+@mutation(step, detects=(recovery_requires_current_full_installation,))
 def recovery_ignores_current_signature(recovery_signature_current: bool) -> None:
     change(not recovery_signature_current, to=False)
 
 
-@mutation(_transition, detects=(stack_replacement_uses_runtime_observation,))
+@mutation(step, detects=(stack_replacement_uses_runtime_observation,))
 def stack_replacement_ignores_runtime_observation(event: Event) -> None:
     change(event.stack_changed, to=False)

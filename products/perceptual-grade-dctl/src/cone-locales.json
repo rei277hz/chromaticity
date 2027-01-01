@@ -2,7 +2,7 @@
   "en": {
     "mode": [
       "Mode",
-      "Open Forward and Open Inverse ignore Output. Use matching settings to reverse an open grade. The other modes allow compression and negative clipping in the selected gamut. All modes return linear XYZ D65."
+      "Both open modes ignore Output. Use matching settings to reverse an open grade. Selecting a destination gamut applies full compression by default. All modes return linear XYZ D65."
     ],
     "PG_OPEN_FORWARD": "Open Forward",
     "PG_OPEN_INVERSE": "Open Inverse",
@@ -47,19 +47,15 @@
     ],
     "input_midtones_ev": [
       "Input Midtones EV",
-      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Midtones at least 0.1 J_A above Low Midtones and below reference white."
+      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Midtones at least 0.1 J above the toe input and below reference white."
     ],
     "input_highlights_ev": [
       "Input Highlights EV",
       "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Reference white stays fixed at 203 nits."
     ],
-    "shadow_contrast": [
-      "Shadow Contrast",
-      "Adjust the tone curve slope at Low Midtones in stops. +1 doubles the slope and −1 halves it."
-    ],
     "merged_black_level": [
       "Black Level",
-      "Raise black in J_A units. The lift fades to zero at {value:.6g} J_A, independently of the Midtones anchor."
+      "Raise the black floor in J units. As you raise it, the point where the lift fades to zero moves from {start:.6g} J to {value:.6g} J."
     ],
     "toning": {
       "shadows": "Shadows",
@@ -69,10 +65,10 @@
       "highlights": "Highlights"
     },
     "toning_label": "{level} {axis}",
-    "toning_tip": "Shift the {axis} opponent coordinate at {nits} nits while preserving J_A. Toning fades smoothly near black and extends linearly beyond its Highlights anchor.",
+    "toning_tip": "Shift the {axis} opponent coordinate at {nits} nits while preserving J. Toning fades smoothly near black and extends linearly beyond its Highlights anchor.",
     "saturation_contrast": [
       "Saturation Contrast",
-      "The pivot is raw saturation C/|J_A| = {value:.4g}. Values above 1 lower saturation below the pivot and raise it above the pivot."
+      "The pivot is raw saturation M/|J| = {value:.4g}. Values above 1 lower saturation below the pivot and raise it above the pivot."
     ],
     "saturation_stops": [
       "Saturation",
@@ -92,11 +88,11 @@
     ],
     "radial_density": [
       "{color} Density",
-      "Change chroma gain in percent at the input hue while preserving H–K brightness."
+      "Adjust saturation in percent at the input hue. Increasing Density deepens the color and lowers lightness for positive J."
     ],
     "exposure_stops": [
       "{color} Exposure",
-      "Adjust exposure by up to two stops in either direction based on the final hue before Output. Neutral Protection reduces the effect near gray."
+      "Adjust exposure by up to two stops in either direction based on the final hue before Output. Protect Gray reduces the effect near gray."
     ],
     "midpoint_hue": [
       "{color}–{next} Midpoint Hue",
@@ -107,12 +103,12 @@
       "Trim the midpoint gain in stops relative to the geometric mean of these two density gains."
     ],
     "warp_neutral_protection": [
-      "Neutral Protection",
-      "Set the raw saturation C/|J_A| where half the interpolated Warp Exposure applies. Higher values protect more colors near gray."
+      "Exposure · Protect Gray",
+      "Reduce Warp Exposure near gray. At this saturation M/|J|, half the interpolated stops apply. Higher values protect more colors. Hue and Density are unaffected."
     ],
-    "input_low_midtones_ev": [
-      "Input Low Midtones EV",
-      "Set the input mapped to {nits} nits. +1 EV doubles the input luminance. Keep Low Midtones at least 0.1 J_A below Midtones."
+    "toe_lift_ev": [
+      "Toe Lift EV",
+      "Raise the darkest tones without moving black or Midtones. +1 EV halves the input luminance mapped to {nits} nits. Keep the toe input at least 0.1 J below Midtones."
     ],
     "midtone_contrast": [
       "Midtone Contrast",
@@ -124,15 +120,19 @@
     ],
     "shadow_saturation": [
       "Shadow Saturation · stops",
-      "Adjust raw saturation C/|J_A| by up to ±2 stops in the shadows at fixed hue and H–K brightness. The effect fades toward the midtones."
+      "Adjust raw saturation M/|J| by up to ±2 stops in the shadows at fixed hue and lightness J. The effect fades toward the midtones."
     ],
     "highlight_saturation": [
       "Highlight Saturation · stops",
-      "Adjust raw saturation C/|J_A| by up to ±2 stops in the highlights at fixed hue and H–K brightness. The effect fades toward the midtones."
+      "Adjust raw saturation M/|J| by up to ±2 stops in the highlights at fixed hue and lightness J. The effect fades toward the midtones."
     ],
-    "compression_knee": [
-      "Compression Knee",
-      "Start compression at this fraction of the estimated gamut capacity at the incoming hue and lightness. Higher values protect more colors."
+    "protection": [
+      "Protection",
+      "Leave colors up to this fraction of the selected gamut's estimated chroma limit unchanged. At 0.85, compression starts at 85% of the limit for the incoming hue and lightness."
+    ],
+    "compression_reach": [
+      "Compression Reach",
+      "Zero turns compression off. At 0.5, colors at 120% of the chroma limit land on the boundary. More saturated colors may remain outside. At 1, all positive-lightness colors approach or stay within the estimated limit. Clip Negative works independently."
     ],
     "compression_density": [
       "Compression Density",
@@ -144,17 +144,13 @@
     ],
     "tone_curve_overlay": [
       "Tone Curve Overlay",
-      "Draw the Tone curve from 0 to 1000 equivalent nits on both axes, spaced in J_A. Turn off before rendering a clean image."
-    ],
-    "compression_strength": [
-      "Compression Strength",
-      "Raise Strength to reduce chroma at fixed Density and Knee. Zero bypasses compression. Partial strength can leave colors outside the selected gamut. Clip Negative works independently."
+      "Draw Tone and Black Level from 0 to 1000 equivalent nits on both axes, spaced in J. Turn off before rendering a clean image."
     ]
   },
   "zh_HANS": {
     "mode": [
       "模式",
-      "开放正向和开放逆向均忽略输出设置。使用相同设置可逆向还原开放调色。其余模式可在所选色域内启用彩度压缩和 RGB 负值裁切。所有模式均返回线性 XYZ D65。"
+      "开放正向和开放逆向均忽略输出设置。使用相同设置可逆向还原开放调色。选择目标色域后默认启用全范围压缩。所有模式均返回线性 XYZ D65。"
     ],
     "PG_OPEN_FORWARD": "开放正向",
     "PG_OPEN_INVERSE": "开放逆向",
@@ -199,32 +195,28 @@
     ],
     "input_midtones_ev": [
       "中间调输入 EV",
-      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。中间调输入须比低中间调输入高至少 0.1 J_A，且低于参考白。"
+      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。中间调输入须比趾部输入高至少 0.1 J，且低于参考白。"
     ],
     "input_highlights_ev": [
       "高光输入 EV",
       "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。参考白固定为 203 尼特。"
     ],
-    "shadow_contrast": [
-      "阴影对比度",
-      "以档为单位调整低中间调锚点处的影调曲线斜率。+1 使斜率翻倍，−1 使斜率减半。"
-    ],
     "merged_black_level": [
       "黑电平",
-      "以 J_A 为单位抬升黑位。抬升效果在 {value:.6g} J_A 处消退至零，与中间调锚点无关。"
+      "以 J 为单位抬升黑位。随着黑位升高，抬升效果消退至零的位置从 {start:.6g} J 移到 {value:.6g} J。"
     ],
     "toning": {
       "shadows": "阴影",
       "low_midtones": "低中间调",
       "midtones": "中间调",
-      "white": "白点",
+      "white": "参考白",
       "highlights": "高光"
     },
     "toning_label": "{level} {axis}",
-    "toning_tip": "在 {nits} 尼特处偏移对立色坐标 {axis}，保持 J_A 不变。偏移在黑位附近平滑消退，超过调色的高光锚点后线性延伸。",
+    "toning_tip": "在 {nits} 尼特处偏移对立色坐标 {axis}，保持 J 不变。偏移在黑位附近平滑消退，超过调色的高光锚点后线性延伸。",
     "saturation_contrast": [
       "饱和度对比度",
-      "枢轴设在原始饱和度 C/|J_A| = {value:.4g}。值大于 1 时，降低枢轴以下的饱和度，提高枢轴以上的饱和度。"
+      "枢轴设在原始饱和度 M/|J| = {value:.4g}。值大于 1 时，降低枢轴以下的饱和度，提高枢轴以上的饱和度。"
     ],
     "saturation_stops": [
       "饱和度",
@@ -244,11 +236,11 @@
     ],
     "radial_density": [
       "{color} 密度",
-      "按百分比调整输入色相处的彩度增益，同时保持 H–K 亮度。"
+      "按百分比调整输入色相处的饱和度。明度 J 为正时，增加密度会使颜色更浓，明度降低。"
     ],
     "exposure_stops": [
       "{color} 曝光",
-      "按输出处理前的最终色相调整曝光，最多可增减两档。中性色保护会降低近灰色的调整幅度。"
+      "按输出处理前的最终色相调整曝光，最多可增减两档。中性色保护会减弱近灰色的曝光调整。"
     ],
     "midpoint_hue": [
       "{color}–{next} 中点色相",
@@ -259,12 +251,12 @@
       "以两个锚点密度增益的几何平均值为基准，以档为单位微调中点增益。"
     ],
     "warp_neutral_protection": [
-      "中性色保护",
-      "当原始饱和度 C/|J_A| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
+      "曝光 · 中性色保护",
+      "仅减弱扭曲中的曝光调整，不影响色相和密度。饱和度 M/|J| 达到此值时，应用插值曝光档数的一半。值越高，受保护的近灰色范围越大。"
     ],
-    "input_low_midtones_ev": [
-      "低中间调输入 EV",
-      "设置映射到 {nits} 尼特的输入亮度。+1 EV 使输入亮度翻倍。低中间调输入须比中间调输入低至少 0.1 J_A。"
+    "toe_lift_ev": [
+      "趾部提亮 EV",
+      "提亮最暗的影调，保持黑位和中间调锚点不变。+1 EV 使映射到 {nits} 尼特的输入亮度减半。趾部输入须比中间调输入低至少 0.1 J。"
     ],
     "midtone_contrast": [
       "中间调对比度",
@@ -276,15 +268,19 @@
     ],
     "shadow_saturation": [
       "阴影饱和度 · 档",
-      "在 ±2 档范围内调整阴影的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "在 ±2 档范围内调整阴影的原始饱和度 M/|J|，保持色相和 明度 J不变。效果向中间调逐渐减弱。"
     ],
     "highlight_saturation": [
       "高光饱和度 · 档",
-      "在 ±2 档范围内调整高光的原始饱和度 C/|J_A|，保持色相和 H–K 亮度不变。效果向中间调逐渐减弱。"
+      "在 ±2 档范围内调整高光的原始饱和度 M/|J|，保持色相和 明度 J不变。效果向中间调逐渐减弱。"
     ],
-    "compression_knee": [
-      "压缩膝点",
-      "根据输入色相和明度估算所选色域的彩度上限。彩度达到该上限的这一比例时开始压缩。值越高，保留原样的颜色越多。"
+    "protection": [
+      "彩度保护",
+      "根据输入色相和明度估算目标色域的彩度上限。设为 0.85 时，彩度不超过上限 85% 的颜色保持不变，超过的部分开始压缩。"
+    ],
+    "compression_reach": [
+      "压缩范围",
+      "设为 0 时关闭压缩。设为 0.5 时，彩度为上限 120% 的颜色恰好落在色域边界上，更高彩度的颜色仍可能超出色域。设为 1 时，明度为正的颜色均压至估算边界以内或趋近边界。裁切负值可独立启用。"
     ],
     "compression_density": [
       "压缩密度",
@@ -296,11 +292,7 @@
     ],
     "tone_curve_overlay": [
       "叠加影调曲线",
-      "在画面上绘制影调曲线。两轴的范围均为 0 至 1000 等效尼特，并按 J_A 等距排列。渲染无叠加线的画面前请关闭此选项。"
-    ],
-    "compression_strength": [
-      "压缩强度",
-      "保持密度和膝点不变时，提高强度可降低彩度。设为 0 时不压缩。部分压缩时颜色仍可能超出所选色域。裁切负值可独立启用。"
+      "在画面上绘制包含黑电平的影调曲线。两轴的范围均为 0 至 1000 等效尼特，并按 J 等距排列。渲染无叠加线的画面前请关闭此选项。"
     ]
   }
 }

@@ -475,21 +475,24 @@ class PublicationGateTests(unittest.TestCase):
 
     def test_preflight_failure_wakes_worker_and_lifecycle_reset_cancels_waiter(self):
         gate, running, manager = self.gate(jobs=("RENDER",))
-        gate.evaluation_started("render", 17)
+        epoch = gate.evaluation_started("render", 17)
         ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
+        self.assertEqual(ticket.lease_epoch, epoch)
         results = []
         worker = threading.Thread(target=lambda: self._wait(ticket, results))
         worker.start()
         self.assertIs(gate.take_render_preflight(), ticket)
         manager.windows[0].modal_operators.append(
             SimpleNamespace(bl_idname="OBJECT_OT_bake_image"))
-        with self.assertRaisesRegex(self.module.PublicationDeferred, "bake operation"):
+        with self.assertRaisesRegex(self.module.PublicationDeferred, "bake operation") as raised:
             with gate.render_preflight(ticket):
                 self.fail("preflight ignored an image bake reader")
         worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(len(results), 1)
         self.assertIsInstance(results[0], self.module.PublicationDeferred)
+        self.assertIs(results[0], raised.exception)
+        self.assertEqual(str(results[0]), ticket.state.error)
 
         manager.windows[0].modal_operators.clear()
         ticket = gate.request_render_preflight(17, 1, float(0.0).hex())
@@ -601,7 +604,7 @@ class PublicationGateTests(unittest.TestCase):
         self.assertTrue(gate.finish_render_preflight_failure(ticket))
         self.assertTrue(ticket._finished.is_set())
         self.assertIsInstance(ticket._error, RuntimeError)
-        self.assertEqual(str(ticket._error), effects.error)
+        self.assertEqual(str(ticket._error), ticket.state.error)
         self.assertFalse(gate.has_render_preflight)
         gate.evaluation_finished("render", 17)
 

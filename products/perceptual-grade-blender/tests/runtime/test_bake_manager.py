@@ -563,7 +563,7 @@ class BakeManagerTests(unittest.TestCase):
 
         def deny_release(state, event):
             after, effects = step(state, event)
-            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+            return (after, self.ownership.Effects()) if effects.action == "release" else (after, effects)
 
         with patch.object(self.ownership, "step", side_effect=deny_release):
             self.assertTrue(self.complete())
@@ -989,6 +989,84 @@ class BakeManagerTests(unittest.TestCase):
         controller.manager = self.manager
         return controller
 
+    def test_progress_tracks_request_through_queue_cancel_and_retirement(self):
+        controller = self.controller_for(None, None)
+        controller.redraw = Mock()
+        node = self.node(1)
+        self.assertIsNone(controller.progress(node))
+        with (patch.object(self.module, "monotonic", return_value=100.),
+              patch.object(self.controller, "monotonic", return_value=100.) as clock):
+            controller.sources.bind(("request", 1), (SimpleNamespace(session_uid=17),))
+            self.request(node, defer_snapshot=True, prepare_kernels=lambda *_: True,
+                         retire_callback=controller._retire_sources)
+            first = controller.progress(node)
+            self.assertEqual((first.state.phase, first.seconds), ("queued", 0))
+            self.assertTrue(first.cancellable)
+            self.assertTrue(controller.cancel(node, first.request_id))
+            self.assertNotIn(("request", 1), controller.sources.bindings)
+            self.assertIsNone(controller.progress(node))
+            self.request(node)
+            second = controller.progress(node)
+            self.assertNotEqual(second.request_id, first.request_id)
+            self.assertFalse(controller.cancel(node, first.request_id))
+            self.assertEqual(second.state.phase, "frozen")
+            controller._scheduler_jobs_advance()
+            self.assertEqual(controller.progress(node).state.phase, "running")
+            controller.redraw.reset_mock()
+            clock.return_value = 100.9
+            controller._scheduler_jobs_advance()
+            controller.redraw.assert_not_called()
+            clock.return_value = 177.3
+            controller._scheduler_jobs_advance()
+            controller.redraw.assert_called_once_with()
+            self.assertEqual(controller.progress(node).seconds, 77)
+            self.assertTrue(controller.cancel(node, second.request_id))
+            self.assertEqual(controller.progress(node).state.phase, "cancelling")
+            self.assertFalse(controller.progress(node).cancellable)
+            self.assertFalse(controller.cancel(node, second.request_id))
+            self.assertEqual(self.backend.jobs[0].cancel_calls, 1)
+            self.backend.jobs[0].finished = True
+            controller._scheduler_jobs_advance()
+            self.assertIsNone(controller.progress(node))
+            self.assertFalse(controller.cancel(node, second.request_id))
+            self.assertNotIn("publish", self.events)
+
+    def test_unchanged_bake_mode_reconciles_without_writing_rna_again(self):
+        controller = self.controller_for(None, None)
+        controller.image_valid = Mock(return_value=True)
+        controller.live_error = Mock(return_value=None)
+        controller.gate = lambda: SimpleNamespace(graph_commit=self.admission)
+        controller.synchronize_output = Mock()
+        writes = []
+
+        class Reader:
+            selected = False
+
+            def as_pointer(self):
+                return 1
+
+            @property
+            def pg_use_bake(self):
+                return self.selected
+
+            @pg_use_bake.setter
+            def pg_use_bake(self, value):
+                writes.append((value, self.as_pointer() in controller.mode_updates))
+                self.selected = value
+
+        reader = Reader()
+        for _ in range(3):
+            self.assertFalse(controller.set_mode(reader, False, reconcile=False))
+        self.assertEqual(writes, [])
+        self.assertTrue(controller.set_mode(reader, True, admitted=True))
+        controller.synchronize_output.reset_mock()
+        self.assertTrue(controller.set_mode(reader, True, admitted=True))
+        controller.synchronize_output.assert_called_once_with(reader, use_bake=True)
+        controller.live_error.return_value = "kernel failed"
+        self.assertFalse(controller.set_mode(reader, True, admitted=True))
+        self.assertEqual(writes, [(True, True), (False, True)])
+        self.assertFalse(controller.mode_updates)
+
     def test_missing_reader_requires_a_complete_inventory(self):
         controller = self.controller_for(None, None)
         controller.pending_invalidations.add(1)
@@ -1000,6 +1078,45 @@ class BakeManagerTests(unittest.TestCase):
         self.assertIsNone(controller._scheduler_reconcile_advance(1))
         self.assertNotIn(1, controller.pending_invalidations)
         self.assertNotIn(1, controller.pending_reconciliations)
+
+    def test_replacement_during_input_observation_retains_new_job_and_binding(self):
+        controller = self.controller_for(None, None)
+        reader = self.node(1)
+        reader.bl_idname = "PGShaderGrade"
+        reader.pg_use_bake = False
+        reader.get = lambda _key: None
+        controller.nodes = lambda: (reader,)
+        controller.gate = lambda: SimpleNamespace(graph_commit=self.admission)
+        controller.synchronize_output = Mock()
+        controller.image_valid = Mock(return_value=False)
+        controller.live_error = Mock(return_value=None)
+        controller.pending_reconciliations.add(1)
+        previous = self.request(reader)
+
+        def replace(entry):
+            self.assertIs(entry, previous)
+            self.manager.withdraw(1)
+            self.request(reader)
+            return None
+
+        with patch.object(self.manager, "_resolve_signature", side_effect=replace):
+            self.assertEqual(controller._scheduler_reconcile_advance(1), 0.02)
+        controller.synchronize_output.assert_not_called()
+        self.assertIsNot(self.manager.jobs[1], previous)
+        self.assertIsNone(controller._scheduler_reconcile_advance(1))
+        self.assertIn(1, self.manager.jobs)
+        controller.synchronize_output.assert_called_once_with(reader, use_bake=False)
+
+    def test_full_reader_inventory_releases_missing_startup_work(self):
+        controller = self.controller_for(None, None)
+        controller.gate = lambda: SimpleNamespace(graph_commit=self.admission)
+        controller.pending_reconciliations.add(1)
+        controller.nodes = Mock(side_effect=(self.controller.PublicationDeferred("partial"), ()))
+        with self.assertRaises(self.controller.PublicationDeferred):
+            controller.reconcile()
+        self.assertIn(1, controller.pending_reconciliations)
+        controller.reconcile()
+        self.assertFalse(controller.pending_reconciliations)
 
     def test_reentrant_reader_edit_survives_older_reconciliation(self):
         controller = self.controller_for(None, None)
@@ -1017,6 +1134,26 @@ class BakeManagerTests(unittest.TestCase):
         self.assertIsNone(controller._scheduler_reconcile_advance(1))
         self.assertNotIn(1, controller.pending_reconciliations)
 
+    def test_frame_defers_when_later_reader_requeues_an_earlier_reader(self):
+        controller = self.controller_for(None, None)
+        first, last = self.node(1), self.node(2)
+        for reader in (first, last):
+            reader.bl_idname = "PGShaderGrade"
+            reader.pg_use_bake = False
+            reader.get = lambda _key: None
+
+        def requeue(reader, **kwargs):
+            if reader is last:
+                controller.pending_reconciliations.add(1)
+
+        controller.synchronize_output = requeue
+        with self.assertRaises(self.controller.PublicationDeferred):
+            controller.reconcile_in_scope((first, last), retry_errors=True)
+        self.assertEqual(controller.pending_reconciliations, {1})
+        controller.synchronize_output = Mock()
+        controller.reconcile_in_scope((first, last), retry_errors=True)
+        self.assertFalse(controller.pending_reconciliations)
+
     def receipt_reader(self):
         class Reader(dict):
             bl_idname = "PGShaderGrade"
@@ -1030,6 +1167,45 @@ class BakeManagerTests(unittest.TestCase):
         controller.write_receipt(reader, "route", "backend")
         controller.sources.bind(1, (SimpleNamespace(session_uid=23),))
         return controller, reader
+
+    def test_explicit_image_change_cannot_claim_or_cancel_a_nested_selection(self):
+        controller, reader = self.receipt_reader()
+        self.signatures[1] = "original"
+        self.request(reader)
+        reader.pg_bake_image = {"name": "first"}
+        controller.set_mode = Mock()
+        controller.image_valid = Mock(return_value=True)
+        new_source = SimpleNamespace(session_uid=52)
+
+        def select_again(*args, **kwargs):
+            self.assertNotIn(1, self.manager.jobs)
+            reader.pg_bake_image = {"name": "second"}
+            controller.write_receipt(reader, "second")
+            controller.sources.bind(1, (new_source,))
+            self.signatures[1] = "second"
+            self.request(reader)
+            return {"route": {"receipt_signature": "first", "render_engine": "CPU"}}
+
+        with patch.object(self.controller.bake_routes, "observe", side_effect=select_again):
+            controller.image_changed(reader, None)
+        self.assertIn(1, self.manager.jobs)
+        self.assertEqual(controller.receipt_signature(reader), "second")
+        self.assertEqual(controller.sources.bindings[1], controller.sources.snapshot((new_source,)))
+
+    def test_old_observation_cannot_warn_a_new_binding_with_the_same_signature(self):
+        controller, reader = self.receipt_reader()
+        new_source = SimpleNamespace(session_uid=52)
+
+        def rebind(_reader, _context, *, dependencies, call_site):
+            controller.sources.bind(1, (new_source,))
+            dependencies.append(SimpleNamespace(session_uid=23))
+            return {"route": {"receipt_signature": "route"}}
+
+        with patch.object(self.controller.bake_routes, "observe", side_effect=rebind):
+            controller.observed_signature(reader, None, track_sources=True)
+        receipt = self.controller.BakeReceipt.decode(reader[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertFalse(receipt.source_invalidated)
+        self.assertEqual(controller.sources.bindings[1], controller.sources.snapshot((new_source,)))
 
     def test_same_name_source_replacement_disqualifies_pending_and_bound_bakes(self):
         controller, reader = self.receipt_reader()
@@ -1272,33 +1448,99 @@ class BakeManagerTests(unittest.TestCase):
         self.assertIs(other.pg_bake_image, image)
         self.assertNotIn(schema, image)
 
+    def test_pending_route_only_edit_never_invalidates_old_receipt(self):
+        controller, node = self.receipt_reader()
+        controller.bpy = SimpleNamespace(types=SimpleNamespace(Image=SimpleNamespace))
+        original = controller.sources.bindings[1]
+        other = SimpleNamespace(session_uid=52)
+        pending = controller.sources.bind(("request", 1), (other,))
+        with patch.object(controller, "reconcile") as reconcile:
+            self.assertEqual(controller.invalidate_source(other), 1)
+            reconcile.assert_called_once_with((node,))
+        self.assertFalse(controller.sources.matches(pending))
+        self.assertEqual(controller.sources.bindings[1], original)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertFalse(receipt.source_invalidated)
+        self.assertFalse(controller.pending_invalidations)
+
+    def test_save_cannot_retire_newer_warning_or_lose_rejected_write(self):
+        controller, node = self.receipt_reader()
+        controller.mark_sources((SimpleNamespace(session_uid=23),))
+        replacement = SimpleNamespace(session_uid=52)
+        original = controller._persist_source_change
+
+        def replace(reader):
+            original(reader)
+            controller.write_receipt(reader, "new")
+            controller.sources.bind(1, (replacement,))
+            controller.mark_sources((replacement,))
+
+        with patch.object(controller, "_persist_source_change", side_effect=replace):
+            controller.flush_source_invalidations()
+        self.assertIn(1, controller.pending_invalidations)
+        self.assertIn(1, controller.sources.bindings)
+        with patch.object(controller, "write_receipt", side_effect=RuntimeError("rejected")):
+            with self.assertRaisesRegex(RuntimeError, "rejected"):
+                controller.flush_source_invalidations()
+        self.assertIn(1, controller.pending_invalidations)
+        controller.flush_source_invalidations()
+        self.assertNotIn(1, controller.pending_invalidations)
+        self.assertNotIn(1, controller.sources.bindings)
+        receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
+        self.assertEqual(receipt.signature, "new")
+        self.assertTrue(receipt.source_invalidated)
+
+    def test_rollback_watches_each_prior_source_through_activation_and_save(self):
+        controller, node = self.receipt_reader()
+        sibling = type(node)()
+        sibling.as_pointer = lambda: 2
+        controller.nodes = lambda: (node, sibling)
+        controller.write_receipt(sibling, "sibling")
+        other = SimpleNamespace(session_uid=52)
+        controller.sources.bind(2, (other,))
+        entry = {"request_id": "rebake", "node_key": 1}
+        controller._capture_tracking(entry, (node, sibling))
+        # The new source is unrelated to the original reader's baked image.
+        replacement = SimpleNamespace(session_uid=53)
+        controller.sources.bind(1, (replacement,))
+        controller.mark_sources((other, replacement))
+        controller.flush_source_invalidations()
+        self.assertFalse(controller.pending_invalidations)
+        for reader in (node, sibling):
+            controller.write_receipt(reader, "restored")
+            controller._restore_tracking(entry, reader)
+            receipt = self.controller.BakeReceipt.decode(reader[self.controller.BAKE_NODE_SIGNATURE])
+            self.assertEqual(receipt.source_invalidated, reader is sibling)
+        controller._retire_sources(entry)
+        self.assertEqual(set(controller.sources.bindings), {1, 2})
+
     def test_restore_tracking_retains_pending_invalidation_or_warns_without_baseline(self):
-        controller = self.controller_for(None, None)
-        node = {}
-        controller.write_receipt(node, "old")
+        controller, node = self.receipt_reader()
         original = SimpleNamespace(session_uid=52)
         previous = controller.sources.bind(1, (original,))
+        entry = {"request_id": "rollback", "node_key": 1}
+        controller.pending_invalidations.add(1)
+        controller._capture_tracking(entry, (node,))
         controller.sources.bind(1, ())
-        entry = {"node": node, "node_key": 1, "bake_binding": previous,
-                 "bake_pending_invalidation": True}
-        controller._restore_tracking(entry)
+        controller._restore_tracking(entry, node)
         self.assertIn(1, controller.pending_invalidations)
         receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
         self.assertTrue(receipt.source_invalidated)
         self.assertEqual(controller.sources.bindings[1], previous)
         controller.write_receipt(node, "old")
-        entry["bake_pending_invalidation"] = False
+        entry["bake_tracking"][1] = False
         controller.pending_invalidations.clear()
-        controller._restore_tracking(entry)
+        controller._restore_tracking(entry, node)
         receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
         self.assertFalse(receipt.source_invalidated)
-        self.assertEqual(controller.sources.invalidate((original,)), {1})
-        controller._restore_tracking(entry)
+        controller.sources.forget(1)
+        self.assertEqual(controller.sources.invalidate((original,)), {("rollback", "rollback", 1)})
+        controller._restore_tracking(entry, node)
         receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
         self.assertTrue(receipt.source_invalidated)
         controller.write_receipt(node, "old")
-        entry["bake_binding"] = None
-        controller._restore_tracking(entry)
+        controller.sources.forget(("rollback", "rollback", 1))
+        controller._restore_tracking(entry, node)
         receipt = self.controller.BakeReceipt.decode(node[self.controller.BAKE_NODE_SIGNATURE])
         self.assertTrue(receipt.source_invalidated)
 

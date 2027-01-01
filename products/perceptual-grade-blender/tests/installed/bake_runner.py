@@ -135,12 +135,27 @@ def assert_bake_controls(node, context, warning=None, *, can_bake=None, legacy=F
             if name == "pg_use_bake":
                 observed["enabled"] = self.enabled
 
-        def operator(self, name, **_kwargs):
+        def operator(self, name, **kwargs):
+            op = SimpleNamespace()
             if name == "perceptual_grade.bake":
                 observed["can_bake"] = self.enabled
-            return SimpleNamespace()
+                observed["label"] = kwargs["text"]
+                observed["operator"] = op
+            return op
 
     nodes._draw_bake_controls(node, context, Layout())
+    progress = nodes._bake.progress(node)
+    if progress is not None:
+        assert observed["can_bake"] == progress.cancellable
+        assert observed["operator"].cancel_request == progress.request_id
+        if progress.cancellable:
+            assert observed["label"] == nodes.localization.tr("label.cancel_bake")
+            assert any(nodes._bake_stage(progress.state.phase) in text for text in observed["labels"])
+        else:
+            assert observed["label"] == nodes._bake_stage(progress.state.phase)
+        return observed["operator"]
+    assert observed["label"] == nodes.localization.tr("label.bake")
+    assert not hasattr(observed["operator"], "cancel_request")
     assert observed["enabled"], observed["labels"]
     if can_bake is not None:
         assert observed["can_bake"] == can_bake, observed["labels"]
@@ -190,7 +205,8 @@ def assert_compositor_branch(node, *, use_bake):
     assert not selector.inputs[inactive_name].links
 
 
-def check_baked_inspection(node, branch):
+@patch.object(nodes.vectorscope_ui, "inspection_matches", return_value=True)
+def check_baked_inspection(node, branch, matches):
     key = (2, 3)
     image = node.pg_bake_image
     assert node.inputs["Affected Only"].hide
@@ -210,6 +226,21 @@ def check_baked_inspection(node, branch):
     wait_until(lambda: not runtime.scheduler.has(nodes._INSPECTION_TASK),
                "Cancelled inspection did not retire")
     assert nodes._effective_output_bound(node, require_normal=True)
+
+    # The editor switched before UI polling could explicitly end inspection.
+    # Let the graph writer run first, with no intervening cleanup callback.
+    gate.evaluation_started("compositor", identity)
+    try:
+        nodes._toggle_output(key, node, "affected_only")
+        matches.return_value = False
+    finally:
+        gate.evaluation_finished("compositor", identity)
+    wait_until(lambda: not runtime.scheduler.has(nodes._INSPECTION_TASK),
+               "Displaced inspection did not retire")
+    assert not nodes._inspecting(node)
+    assert nodes._effective_output_bound(node, require_normal=True)
+    branch(node, use_bake=True)
+    matches.return_value = True
 
     gate.evaluation_started("compositor", identity)
     try:
@@ -282,7 +313,7 @@ def bake(node, context, *, on_queued=None):
     is_shader = node.id_data.bl_idname == nodes.SHADER_TREE
     original_cycles_settings = foreground_cycles_settings(context.scene) if is_shader else None
     original_render_settings = foreground_render_settings(context.scene)
-    operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
+    operator = SimpleNamespace(node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, context) == {"FINISHED"}
     assert runtime.scheduler.has(nodes._bake._scheduler_jobs_key), (
         "Bake request did not wake its scheduler"
@@ -392,6 +423,7 @@ def bake_linked_images(scene, mesh_object, material, directory):
     grade = nodes._make_grade()
     shader = nodes.create_node(shader_tree)
     shader.pg_grade = grade
+    shader.compression_enabled = False
     shader.clip_negative = False
     coordinates = shader_tree.nodes.new("ShaderNodeUVMap")
     for texture in (float_texture, byte_texture):
@@ -425,6 +457,7 @@ def bake_linked_images(scene, mesh_object, material, directory):
     compositor.nodes.new("CompositorNodeImage").image = decoy
     comp_grade = nodes.create_node(compositor)
     comp_grade.pg_grade = grade
+    comp_grade.compression_enabled = False
     comp_grade.clip_negative = False
     compositor.links.new(source.outputs["Image"], comp_grade.inputs["Color"])
     compositor.links.new(comp_grade.outputs["Color"], output.inputs["Image"])
@@ -449,6 +482,7 @@ def check_bake_upstream_grade_identity(scene, directory):
     output = group.nodes.new("NodeGroupOutput")
     upstream = nodes.create_node(group)
     upstream.pg_grade = nodes._make_grade()
+    upstream.compression_enabled = False
     upstream.clip_negative = False
     group.links.new(upstream.outputs["Color"], output.inputs["Color"])
     wait_ready(upstream)
@@ -471,6 +505,7 @@ def check_bake_upstream_grade_identity(scene, directory):
     occurrence.node_tree = group
     target = nodes.create_node(tree)
     target.pg_grade = nodes._make_grade()
+    target.compression_enabled = False
     target.clip_negative = False
     tree.links.new(occurrence.outputs["Color"], target.inputs["Color"])
     wait_ready(target)
@@ -496,18 +531,21 @@ def check_bake_upstream_grade_identity(scene, directory):
         failed_pointer = decoy.as_pointer()
         nodes._bake.request(target, context)
         request = manager.jobs[key]
+        cancel = assert_bake_controls(target, context)
         wait_until(
             lambda: request["inputs"] is not None or key not in manager.jobs,
             "Bake did not validate the upstream Grade",
         )
         assert request["inputs"] is not None, target.get(nodes.bake_controller.BAKE_ERROR)
         assert target.get(nodes.bake_controller.BAKE_ERROR) is None
-        nodes._bake.cancel(target)
+        assert nodes.PG_OT_bake.execute(cancel, context) == {"FINISHED"}
 
     # A different turn can change the native inspection socket without
     # changing the route or authored settings. Never serialize that branch.
     nodes._bake.request(target, context)
     request = manager.jobs[key]
+    assert nodes.PG_OT_bake.execute(cancel, context) == {"CANCELLED"}
+    assert manager.jobs[key] is request
     wait_until(lambda: request["state"].phase == "checking" or key not in manager.jobs,
                "Bake did not request final snapshot admission")
     assert key in manager.jobs
@@ -537,6 +575,7 @@ def check_render_layers_indirect_sources(scene, target, context):
     tree = material.node_tree
     grade = nodes.create_node(tree)
     grade.pg_grade = nodes._make_grade()
+    grade.compression_enabled = False
     grade.clip_negative = False
     grade.inputs["Color"].default_value = (.22, .15, .09, 1.)
     emission = tree.nodes.new("ShaderNodeEmission")
@@ -623,6 +662,7 @@ shader_tree.nodes.clear()
 grade_data = nodes._make_grade()
 shader = nodes.create_node(shader_tree)
 shader.pg_grade = grade_data
+shader.compression_enabled = False
 shader.clip_negative = False
 # In-gamut AP1 colors can have negative or above-one channels in Rec.709.
 source_rgba = np.array([
@@ -754,7 +794,7 @@ def fail_after_bake_activation(entry, result):
 try:
     grade_data.pg_settings.saturation_contrast = previous_contrast + 0.125
     nodes._bake._activate = fail_after_bake_activation
-    operator = SimpleNamespace(cancel=False, node_pointer="", tree_pointer="")
+    operator = SimpleNamespace(node_pointer="", tree_pointer="")
     assert nodes.PG_OT_bake.execute(operator, image_context) == {"FINISHED"}
     assert shader.pg_use_bake, "Replacement request disabled the selected bake"
     wait_bake(shader)
@@ -806,6 +846,7 @@ nodes._bake.write_receipt(
 # node had no receipt. Unlinking it clears that baseline and leaves live output.
 unverified = nodes.create_node(shader_tree)
 unverified.pg_grade = grade_data
+unverified.compression_enabled = False
 unverified.clip_negative = False
 link_source(shader_tree, unverified, source)
 wait_ready(unverified)
@@ -952,6 +993,7 @@ gate.evaluation_started("render", scene.as_pointer())
 try:
     shader.pg_use_bake = False
     runtime._scheduler_tick()
+    assert nodes._pending_message(shader)
     assert all(float(item.inputs[0].default_value) == 1.0 for item in shader_selectors)
 finally:
     gate.evaluation_finished("render", scene.as_pointer())
@@ -1018,11 +1060,13 @@ assert_bake_controls(shader, image_context)
 # Blender initially shares the tree and copies the outer socket values.
 copied = nodes.create_node(shader_tree)
 copied.pg_grade = grade_data
+copied.compression_enabled = False
 copied.clip_negative = False
 copied.pg_bake_image = shader.pg_bake_image
 copied.pg_use_bake = True
 assert copied.pg_use_bake, copied.get(nodes.bake_controller.BAKE_ERROR)
-nodes._toggle_output((2, 3), shader, "affected_only")
+with patch.object(nodes.vectorscope_ui, "inspection_matches", return_value=True):
+    nodes._toggle_output((2, 3), shader, "affected_only")
 copied.node_tree = shader.node_tree
 copied.inputs["Affected Only"].default_value = shader.inputs["Affected Only"].default_value
 nodes.PGShaderGrade.copy(copied, shader)
@@ -1091,6 +1135,7 @@ assert shader.pg_bake_image == original_image and shader.pg_use_bake
 # A second shared node can re-use and update the same managed Image.
 shared = nodes.create_node(shader_tree)
 shared.pg_grade = grade_data
+shared.compression_enabled = False
 shared.clip_negative = False
 link_source(shader_tree, shared, source)
 wait_ready(shared)
@@ -1151,6 +1196,7 @@ mesh.materials.append(material)
 obj.active_material_index = 0
 uv_node = nodes.create_node(shader_tree)
 uv_node.pg_grade = nodes._make_grade()
+uv_node.compression_enabled = False
 uv_node.clip_negative = False
 link_source(shader_tree, uv_node, source, uv=True)
 uv_node.pg_bake_width = 16
@@ -1221,6 +1267,7 @@ attribute_node = shader_tree.nodes.new("ShaderNodeAttribute")
 attribute_node.attribute_name = attribute.name
 attribute_grade = nodes.create_node(shader_tree)
 attribute_grade.pg_grade = uv_node.pg_grade
+attribute_grade.compression_enabled = False
 attribute_grade.clip_negative = False
 shader_tree.links.new(attribute_node.outputs["Color"], attribute_grade.inputs["Color"])
 attribute_grade.pg_bake_width = attribute_grade.pg_bake_height = 16
@@ -1273,6 +1320,7 @@ comp_source = compositor.nodes.new("CompositorNodeImage")
 comp_source.image = source_image
 comp_grade = nodes.create_node(compositor)
 comp_grade.pg_grade = grade_data
+comp_grade.compression_enabled = False
 comp_grade.clip_negative = False
 compositor.links.new(comp_source.outputs["Image"], comp_grade.inputs["Color"])
 compositor.links.new(comp_grade.outputs["Color"], comp_output.inputs["Image"])
@@ -1347,6 +1395,7 @@ constant_output = constant_tree.nodes.new("NodeGroupOutput")
 constant_output.is_active_output = True
 constant_grade = nodes.create_node(constant_tree)
 constant_grade.pg_grade = nodes._make_grade()
+constant_grade.compression_enabled = False
 constant_grade.clip_negative = False
 constant_grade.inputs["Color"].default_value = (.2, .3, .4, .65)
 constant_tree.links.new(constant_grade.outputs["Color"], constant_output.inputs["Image"])
@@ -1434,6 +1483,7 @@ stale_discarded = True
 # Change the foreground engine/device at both queue and execution boundaries.
 pending = nodes.create_node(shader_tree)
 pending.pg_grade = nodes._make_grade()
+pending.compression_enabled = False
 pending.clip_negative = False
 pending_source = shader_tree.nodes.new("ShaderNodeTexImage")
 pending_source.image = source_image
@@ -1527,6 +1577,7 @@ assert affected[0]
 np.testing.assert_allclose(limited_values.reshape(4, 4), expected_limited,
                            rtol=0, atol=0.002)
 check_baked_inspection(image_stack, assert_shader_branch)
+image_stack.compression_enabled = False
 image_stack.clip_negative = False
 stack_eevee_values = bake(image_stack, image_stack_context)
 stack_image = image_stack.pg_bake_image
@@ -1817,6 +1868,7 @@ with tempfile.TemporaryDirectory(prefix="pg-bake-save-") as directory:
     restored_tree = restored_material.node_tree
     legacy_reader = nodes.create_node(restored_tree)
     legacy_reader.pg_grade = restored_uv.pg_grade
+    legacy_reader.compression_enabled = False
     legacy_reader.clip_negative = False
     texture = restored_uv.inputs["Color"].links[0].from_node
     link_source(restored_tree, legacy_reader, texture)

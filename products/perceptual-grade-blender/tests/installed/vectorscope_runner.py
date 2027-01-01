@@ -175,16 +175,15 @@ def track_tone_draw(box, state, key, linear, tone, appearance, selected, active_
 vectorscope_ui.display._draw_tone = track_tone_draw
 
 # Observe completed draws, including the actual density texture passed to Blender.
-warp_draws = {}
+warp_draws = []
 output_draws = []
 draw_trace = vectorscope_ui.display._draw_trace
 
 
 def track_scope_trace(rect, trace, key, **kwargs):
     draw_trace(rect, trace, key, **kwargs)
-    if isinstance(key, tuple) and key[-1] == "warp":
-        selection = vectorscope_ui._editors[key[0]].warp_tone
-        warp_draws[selection] = trace
+    if key == (vectorscope_ui.editor.key(window, area), "warp"):
+        warp_draws[:] = [trace]
     elif key == (vectorscope_ui.editor.key(window, area), "output"):
         output_draws[:] = [trace]
 
@@ -368,29 +367,79 @@ def check_additive_trace_pixels():
     report["additive_trace_pixels"] = True
 
 
+def check_warp_pixels(settings):
+    """Check the five concentric rings at reset and with Midtones held."""
+    display = vectorscope_ui.display
+    for width, height in ((548, 484), (304, 256)):
+        box = vectorscope_ui.editor.geometry.layout("WARP", width, height)
+        x, y, side, _ = box["scope"]
+        radii = display.warp_geometry.ring_radii(side, box["scale"])
+        yy, xx = np.ogrid[:height, :width]
+        distance = np.hypot(xx + .5 - x - side / 2, yy + .5 - y - side / 2)
+        with offscreen_plot(width, height) as (surface, framebuffer, key):
+            for held in (False, True):
+                framebuffer.clear(color=(0., 0., 0., 1.))
+                display.draw(surface, box, None, key, "WARP", settings.linear, None, None, 1, None,
+                             settings.warp, settings.toning, active_ring=2 if held else None, ring_held=held)
+                pixels = framebuffer.read_color(0, 0, width, height, 4, 0, "FLOAT")
+                rgb = np.asarray(pixels).reshape(height, width, 4)[..., :3]
+                for i, color in enumerate(("B", "B", "C", "ivory", "ivory")):
+                    band = rgb[abs(distance - radii[i]) < .7]
+                    if held and i != 2:
+                        assert band.max() < .7, ("Ring did not dim", side, i, band.max())
+                    else:
+                        error = np.min(np.max(abs(band - display._PALETTE[color][:3]), axis=-1))
+                        assert error < .15, ("Missing Toning ring", side, held, i, error)
+    report["warp_ring_pixels"] = True
+
+
 def exercise_warp_controls():
     before = pointer.settings(grade)
     yield from pointer.click_control("warp_tab", grade)
-    preferences = vectorscope_ui._editors[vectorscope_ui.editor.key(window, area)]
-    assert preferences.stage == "WARP" and preferences.warp_tone == 5
+    key = vectorscope_ui.editor.key(window, area)
+    preferences = vectorscope_ui._editors[key]
+    assert preferences.stage == "WARP"
     original_position = preferences.position
     preferences.position = (88., 64.)
     box = pointer.box()
     assert box["rect"][:2] != (24., 24.)
     report["warp_page_switch"] = True
-    for selection in range(6):
-        yield from pointer.click_control(f"warp_tone_{selection}", grade)
-        assert preferences.warp_tone == selection
-        yield from wait_for(
-            lambda: (view := state()) is not None and view.status == "current"
-            and view.warp is not None and warp_draws.get(selection) is view.warp[selection],
-            f"Warp filter {selection} did not draw its current density",
-        )
-    # The fixture contains one solid color. Only its band and All carry density.
-    assert sum(bool(np.any(warp_draws[i][..., 3])) for i in range(5)) == 1
-    assert np.any(warp_draws[5][..., 3])
+    assert "warp_tones" not in box
+    check_warp_pixels(before)
+    x, y, width, height = box["scope"]
+    radii = vectorscope_ui.display.warp_geometry.ring_radii(width, box["scale"])
+    points = [(x + width / 2 + r, y + height / 2) for r in radii]
+
+    def drawn(index):
+        view = state()
+        return (view is not None and view.status == "current" and view.warp is not None
+                and warp_draws and warp_draws[0] is view.warp[index])
+
+    yield from wait_for(lambda: drawn(-1), "Warp did not open with the full trace")
+    traces = state().warp
+    # The solid color contributes to one band and to the full trace.
+    assert sum(bool(np.any(trace[..., 3])) for trace in traces[:-1]) == 1
+    assert np.any(traces[-1][..., 3])
+    for index, point in enumerate(points):
+        yield from pointer.move_to(point)
+        assert vectorscope_ui._interaction.toning_feedback(
+            key, window, grade, box, before.warp, before.toning,
+        ) == (index, False)
+        assert drawn(-1)
+        yield from pointer.press_at(point, "warp_center", grade)
+        assert vectorscope_ui._interaction.drags[key[0]].token is None
+        yield from wait_for(lambda: drawn(index), f"Missing Warp slice {index} on press", 5.)
+        pointer.event_at("LEFTMOUSE", "RELEASE", point)
+        yield from wait_for(lambda: drawn(-1), "Warp slice remained after click", 5.)
+        assert state().warp is traces and nodes._gesture_token(key[0]) is None
+    yield from pointer.press_at(points[0], "warp_center", grade)
+    yield from wait_for(lambda: drawn(0), "Shadow ring failed to show its trace", 5.)
+    pointer.event_at("ESC", "PRESS", points[0])
+    pointer.event_at("ESC", "RELEASE", points[0])
+    pointer.event_at("LEFTMOUSE", "RELEASE", points[0])
+    yield from wait_for(lambda: drawn(-1), "Cancelling a press kept the Warp slice", 5.)
     assert pointer.settings(grade) == before
-    report["warp_tone_filters"] = True
+    report["warp_toning_rings"] = True
 
     control = "warp_neutral_protection"
     was_set = grade.is_property_set(control)
@@ -413,7 +462,6 @@ def exercise_warp_controls():
     pointer.event_at("LEFTMOUSE", "RELEASE", start)
     assert pointer.settings(grade) == before and grade.is_property_set(control) == was_set
 
-    yield from pointer.click_control("warp_tone_1", grade)
     adjusted = yield from pointer.drag_control(control, grade, (15, 0), cancel=True)
     assert adjusted.warp.neutral_protection > before.warp.neutral_protection
     assert adjusted == replace(before, warp=replace(
@@ -422,9 +470,9 @@ def exercise_warp_controls():
     assert preferences.warp_anchor == selected_anchor
     report["warp_neutral_protection"] = True
 
-    _, _, width, height = pointer.box()["scope"]
     dx, dy = 15, 11
-    adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), cancel=True)
+    adjusted = yield from pointer.drag_control("warp_center", grade, (dx, dy), start=points[1], cancel=True)
+    yield from wait_for(lambda: drawn(-1), "Cancelling a Toning edit kept the Warp slice", 5.)
     ja = vectorscope_ui.display.warp_geometry.TONING_J[1]
     center = appearance_scope.saturation_coordinates(ja, adjusted.toning.targets[1])
     np.testing.assert_allclose(center, (2. * dx / width, 2. * dy / height), atol=1e-6)
@@ -433,6 +481,26 @@ def exercise_warp_controls():
     assert adjusted == replace(before, toning=replace(before.toning, targets=targets))
     assert pointer.settings(grade) == before
     report["warp_center_drag_offset_cancel"] = True
+
+    # Move through another outline and keep the original band until release.
+    yield from pointer.press_at(points[4], "warp_center", grade)
+    pointer.event_at("MOUSEMOVE", "NOTHING", points[0])
+    assert pointer.settings(grade).toning.targets[4] != before.toning.targets[4]
+    def drawn_highlights():
+        view = state()
+        runtime = vectorscope_ui._runtime
+        retained = runtime._warp_previews.get(key)
+        return (view is not None and view.status == "updating"
+                and retained is not None and retained[0] == runtime.demand(key)
+                and view.warp is retained[1] and view.warp.drag.band == 4
+                and view.warp.ring is not None and view.warp.disk is not None
+                and warp_draws and warp_draws[0] is view.warp.ring)
+
+    yield from wait_for(drawn_highlights, "Warp changed bands while dragging Highlights", 10.)
+    pointer.reset_drag_at(points[0])
+    assert pointer.settings(grade) == before
+    pointer.event_at("LEFTMOUSE", "RELEASE", points[0])
+    yield from wait_for(lambda: drawn(-1), "Releasing a reset ring kept the Warp slice", 10.)
 
     center = pointer.control_point("warp_radial", grade)
     dx, dy = 11, -9
@@ -496,14 +564,14 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         color = display._PALETTE["orange" if highlighted else "ivory"][:3]
         return np.max(np.abs(patch - color), axis=-1) < .1
 
-    # Black Level has a dark center, a bright rim and two separate arrows.
+    # Black Level sits on the first point of the plotted curve.
     x, y = map(round, geometry.black_point(box["curve"], tone.merged_black_level))
-    assert rgb[y - 3:y + 3, x - 3:x + 3].max() < .2
-    for dx, dy in ((0, -6), (0, 6), (-11, 0), (11, 0)):
+    np.testing.assert_allclose(geometry.segments(box["curve"], tone)[0, 0], (x, y), atol=.5)
+    for dx, dy in ((0, -6), (0, 6), (-6, 0), (6, 0)):
         patch = rgb[y + dy - 2:y + dy + 2, x + dx - 2:x + dx + 2]
         assert colored(patch, active == "merged_black_level").any(), (active, dx, dy)
 
-    # Both cap faces and the span stay visible when only one end is active.
+    # Both vertical grips remain visible. The former leader area is clear.
     _, ay, _, ah = box["appearance"]
     controls = display.distribution_geometry
     points = controls.contrast_handles(box["appearance"], appearance, box["scale"])
@@ -512,12 +580,12 @@ def check_tone_handles(rgb, box, tone, appearance, active):
         np.testing.assert_allclose([point[0] for point in points], expected)
     left, pivot, right = (round(point[0]) for point in points)
     y = round(ay + ah + 15)
-    for x, leader in ((left, left + 6), (right, right - 6)):
+    for x, gap in ((left, left + 6), (right, right - 6)):
         face = rgb[y - 4:y + 4, x - 3:x + 3]
-        assert colored(face, active in controls.CONTRAST_HANDLES).sum() >= 36, (active, x)
-        assert rgb[y - 11:y - 9, leader - 2:leader + 2].max() > .4, (active, leader)
-    diamond = rgb[y - 1:y + 1, pivot - 1:pivot + 1]
-    assert np.min(np.max(np.abs(diamond - display._PALETTE["muted"][:3]), axis=-1)) < .1
+        assert colored(face, active in controls.CONTRAST_HANDLES).sum() >= 32, (active, x)
+        assert rgb[y - 11:y - 9, gap - 2:gap + 2].max() < .35, (active, gap)
+    tick = rgb[y - 2:y + 2, pivot - 1:pivot + 1]
+    assert np.min(np.max(np.abs(tick - display._PALETTE["muted"][:3]), axis=-1)) < .1
     for cap in (left, right):
         if abs(cap - pivot) > 16:
             x = (cap + pivot) // 2
@@ -541,6 +609,9 @@ def check_regional_pixels(surface, framebuffer, key, box, settings):
         return np.asarray(pixels).reshape(surface.height, surface.width, 4)[..., :3].copy()
 
     idle = render(None)
+    x, y, w, h = map(round, rect)
+    hovered = render("saturation_stops")
+    np.testing.assert_array_equal(hovered[y:y + h, x:x + w], idle[y:y + h, x:x + w])
     for field, point in geometry.regional_handles(rect, appearance).items():
         active = render(field)
         cx, cy = map(round, point)
@@ -599,10 +670,11 @@ def check_output_pixels():
 
     display = vectorscope_ui.display
     space, defaults, _ = nodes._scope_output_settings(grade)
-    border = replace(defaults, compression_strength=1., compression_knee=0., compression_density=1.)
-    mixed = replace(defaults, compression_strength=.35, compression_knee=.15, compression_density=-.3)
+    border = replace(defaults, compression_reach=1., protection=0., compression_density=1.)
+    mixed = replace(defaults, compression_reach=.35, protection=.15, compression_density=-.3)
     for width, height, settings, active in (
         (584, 524, defaults, None), (304, 256, defaults, None),
+        (304, 256, replace(defaults, compression_enabled=False), None),
         (304, 256, border, None), (304, 256, border, "compression_density"),
         (584, 524, mixed, None),
     ):
@@ -610,7 +682,7 @@ def check_output_pixels():
         if box["size"] == vectorscope_ui.editor.geometry.DEFAULT_OUTPUT_SIZE:
             blf.size(0, 10)
             wordmark = blf.dimensions(0, display.localization.tr("gizmo.wordmark"))[0]
-            assert wordmark <= box["linear_tab"][0] - box["header"][0] - 16
+            assert wordmark <= box["linear_tab"][0] - box["header"][0] - 32
         with offscreen_plot(width, height) as (surface, framebuffer, key):
             framebuffer.clear(color=(0., 0., 0., 1.))
             display.draw(surface, box, state(), key, "OUTPUT", None, None, None, None, active,
@@ -628,7 +700,8 @@ def check_output_pixels():
         for field, (x, y, w, h) in box["output_sliders"].items():
             position = display.output_geometry.position(field, getattr(settings, field))
             radius = (4. if active == field else 3.)
-            check_color((x + w * position, y + h * .25 + radius), "C" if field == active else "orange")
+            color = "C" if field == active else "orange" if settings.compression_enabled else "outline"
+            check_color((x + w * position, y + h * .25 + radius), color)
             left, bottom, width, height = map(round, (x, y + h * .45, w, h * .55))
             assert rgb[bottom:bottom + height, left:left + width].max() > .55, (box["size"], field)
     report["output_panel_pixels"] = True
@@ -651,15 +724,24 @@ def exercise_output_rails():
     key = vectorscope_ui.editor.key(window, area)
     baseline = pointer.settings(grade)
     initial = nodes._output_settings(grade)
-    assert initial == nodes.OutputSettings()
+    assert initial == nodes.OutputSettings() and grade.compression_enabled
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
+    for field in nodes.OUTPUT_LIMITS:
+        point = pointer.control_point(field, grade)
+        yield from pointer.move_to(point)
+        assert interaction._control_at(key, grade, pointer.box(), point).mode == "body"
+        assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) is None
+    yield from pointer.click_control("compression_enabled", grade)
+    assert nodes._output_settings(grade) == initial
     original = nodes._property_values(grade, nodes.OUTPUT_LIMITS)
     for field in nodes.OUTPUT_LIMITS:
         start = pointer.control_point(field, grade)
         yield from pointer.move_to(start)
-        assert interaction.active_output_control(key, pointer.box(), baseline.space) == field
+        assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) == field
         cursor = "SCROLL_X"
         assert interaction.hover_cursors[key[0]][1] == cursor
-        fraction = -.35 if field == "compression_knee" else .35
+        fraction = .35 if field == "compression_density" else -.35
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction), cancel=True)
         value = getattr(edited, field)
         low, high = nodes.OUTPUT_LIMITS[field]
@@ -672,29 +754,29 @@ def exercise_output_rails():
     report["output_compression_rails"] = True
 
     # Sidebar settings, reset and cancel share one press-relative rail.
-    grade.compression_knee = .9
-    assert np.isclose(nodes._scope_output_settings(grade)[1].compression_knee, .9)
-    start = pointer.control_point("compression_knee", grade)
-    delta = output_delta(grade, "compression_knee", -.1)
-    yield from pointer.press_at(start, "compression_knee", grade)
-    assert np.isclose(grade.compression_knee, .9) and nodes._gesture_token(key[0]) is None
+    grade.protection = .9
+    assert np.isclose(nodes._scope_output_settings(grade)[1].protection, .9)
+    start = pointer.control_point("protection", grade)
+    delta = output_delta(grade, "protection", -.1)
+    yield from pointer.press_at(start, "protection", grade)
+    assert np.isclose(grade.protection, .9) and nodes._gesture_token(key[0]) is None
     moved = tuple(np.add(start, delta))
     pointer.event_at("MOUSEMOVE", "NOTHING", moved)
-    assert np.isclose(grade.compression_knee, .8, atol=.03)
+    assert np.isclose(grade.protection, .8, atol=.03)
     pointer.reset_drag_at(moved)
-    assert np.isclose(grade.compression_knee, .65)
-    end = tuple(np.add(moved, output_delta(grade, "compression_knee", -.25)))
+    assert np.isclose(grade.protection, .85)
+    end = tuple(np.add(moved, output_delta(grade, "protection", -.25)))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    assert np.isclose(grade.compression_knee, .4, atol=.03)
-    assert interaction.active_output_control(key, pointer.box(), baseline.space) == "compression_knee"
+    assert np.isclose(grade.protection, .6025, atol=.03)
+    assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) == "protection"
     pointer.event_at("RIGHTMOUSE", "PRESS", end)
     pointer.event_at("RIGHTMOUSE", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
-    assert np.isclose(grade.compression_knee, .9) and grade.is_property_set("compression_knee")
+    assert np.isclose(grade.protection, .9) and grade.is_property_set("protection")
     assert nodes._gesture_token(key[0]) is None
-    grade.compression_knee = initial.compression_knee
-    if dict(original)["compression_knee"] is None:
-        grade.property_unset("compression_knee")
+    grade.protection = initial.protection
+    if dict(original)["protection"] is None:
+        grade.property_unset("protection")
     assert pointer.settings(grade) == baseline
     report["output_sidebar_reset_cancel"] = True
 
@@ -707,12 +789,12 @@ def exercise_stale_output_drags():
     frame, subframe = scene.frame_current, scene.frame_subframe
     # Blender refuses working-space changes while the generated input is dirty.
     image.pack()
-    for change in ("space", "frame", "stage", "selection"):
-        start = pointer.control_point("compression_strength", grade)
-        yield from pointer.press_at(start, "compression_strength", grade)
-        end = start[0] + 30, start[1]
+    for change in ("space", "frame", "stage", "selection", "disable"):
+        start = pointer.control_point("compression_reach", grade)
+        yield from pointer.press_at(start, "compression_reach", grade)
+        end = start[0] - 30, start[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        assert grade.compression_strength > initial.compression_strength and nodes._gesture_token(window_key) is not None
+        assert grade.compression_reach < initial.compression_reach and nodes._gesture_token(window_key) is not None
         if change == "space":
             assert bpy.ops.wm.set_working_color_space(working_space="ACEScg") == {"FINISHED"}
             assert nodes._working_space() == "ACEScg"
@@ -720,23 +802,30 @@ def exercise_stale_output_drags():
             scene.frame_set(frame + 1)
         elif change == "stage":
             vectorscope_ui._change_stage(key, "TONE")
+        elif change == "disable":
+            grade.compression_enabled = False
         else:
             select(tree, source)
         yield from wait_for(lambda: window_key not in vectorscope_ui._interaction.drags,
                             f"Output drag survived a change of {change}", 5.)
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         assert nodes._gesture_token(window_key) is None
-        assert np.isclose(grade.compression_strength, initial.compression_strength)
+        assert np.isclose(grade.compression_reach, initial.compression_reach)
         if change == "space":
             assert bpy.ops.wm.set_working_color_space(working_space=baseline.space) == {"FINISHED"}
         elif change == "frame":
             scene.frame_set(frame, subframe=subframe)
         elif change == "stage":
             yield from pointer.click_control("output_tab", grade)
+        elif change == "disable":
+            assert not grade.compression_enabled
+            grade.compression_enabled = True
         else:
             select(tree, grade)
         assert pointer.settings(grade) == baseline
         yield from wait_for(lambda: drawn_output() is not None, f"Output did not recover after {change}")
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
     report["output_stale_cancel"] = True
 
 
@@ -758,7 +847,7 @@ def exercise_output_controls():
         assert nodes._inspecting(grade) and grade.inputs["Affected Only"].default_value == 1.
 
     baseline = pointer.settings(grade)
-    original = nodes._property_values(grade, ("clip_negative", *nodes.OUTPUT_LIMITS))
+    original = nodes._property_values(grade, nodes._OUTPUT_FIELDS)
     yield from pointer.click_control("output_tab", grade)
     yield from wait_for(lambda: drawn_with_density(True), "Output did not draw the red sample")
     assert not grade.clip_negative and not nodes._inspecting(grade)
@@ -777,7 +866,8 @@ def exercise_output_controls():
     assert nodes._inspecting(grade)
     assert state().status == "updating", "Full trace was still current after switching to Affected Only"
     yield from wait_for(lambda: drawn_with_density(False), "Affected Only retained an in-gamut color")
-    for field, fraction in (("compression_knee", -.35), ("compression_strength", .8)):
+    yield from pointer.click_control("compression_enabled", grade)
+    for field, fraction in (("protection", -.5), ("compression_reach", -.2)):
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction))
     opened, mapped, affected = expected_grade.output.inspect_output_rgb(samples, edited, baseline.space)
     np.testing.assert_array_equal(affected, [[True, False]])
@@ -789,7 +879,9 @@ def exercise_output_controls():
     yield from pointer.click_control("reset_page", grade)
     assert nodes._output_settings(grade) == nodes.OutputSettings()
     assert pointer.settings(grade) == baseline
-    yield from wait_for(lambda: drawn_with_density(False), "Zero Strength retained compressed cyan")
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
+    yield from wait_for(lambda: drawn_with_density(False), "Disabled compression retained compressed cyan")
     report["output_soft_inspection"] = True
 
     samples = paint_samples(-.2)
@@ -805,7 +897,7 @@ def exercise_output_controls():
     for field, value in original:
         if value is None and grade.is_property_set(field):
             grade.property_unset(field)
-    assert nodes._property_values(grade, ("clip_negative", *nodes.OUTPUT_LIMITS)) == original
+    assert nodes._property_values(grade, nodes._OUTPUT_FIELDS) == original
     paint(RED)
     yield from pointer.click_control("tone_tab", grade)
     assert not nodes._inspecting(grade) and grade.inputs["Affected Only"].default_value == 0.
@@ -873,27 +965,34 @@ def exercise_gizmo_controls():
     adjusted = yield from pointer.drag_control("input_highlights_ev", grade, (-20, 0), cancel=True)
     assert adjusted.tone.input_nits[2] < baseline.tone.input_nits[2]
     assert adjusted.tone.input_nits[:2] == baseline.tone.input_nits[:2]
-    for index, (control, contrast) in enumerate((("input_low_midtones_ev", "shadow_contrast"),
-                                                   ("input_midtones_ev", "midtone_contrast"))):
-        yield from pointer.hover_tone_control(control, grade, "SCROLL_XY")
-        for dx, dy in ((8, 0), (0, 15), (8, 15)):
-            adjusted = yield from pointer.drag_control(control, grade, (dx, dy), cancel=True)
-            levels = list(baseline.tone.input_ev)
-            levels[index] = adjusted.tone.input_ev[index]
-            value = getattr(adjusted.tone, contrast)
-            assert (levels[index] > baseline.tone.input_ev[index]) == bool(dx)
-            assert (value > getattr(baseline.tone, contrast)) == bool(dy)
-            assert adjusted == replace(baseline, tone=replace(baseline.tone, input_ev=tuple(levels),
-                                                              **{contrast: value}))
+    yield from pointer.hover_tone_control("toe_lift_ev", grade, "SCROLL_Y")
+    adjusted = yield from pointer.drag_control("toe_lift_ev", grade, (17, 12), cancel=True)
+    expected = baseline.tone.toe_lift_ev + 6. * 12 / box["curve"][3]
+    np.testing.assert_allclose(adjusted.tone.toe_lift_ev, expected, atol=1.e-6)
+    assert adjusted.tone.merged_black_level == baseline.tone.merged_black_level
+    assert adjusted.tone.input_ev[1:] == baseline.tone.input_ev[1:]
+    arc = vectorscope_ui.display.tone_geometry.segments(box["curve"], baseline.tone)[1, 60]
+    moved = yield from pointer.drag_control("toe_lift_ev", grade, (0, 12), start=tuple(arc), cancel=True)
+    assert moved.tone == adjusted.tone
+    index, control, contrast = 1, "input_midtones_ev", "midtone_contrast"
+    yield from pointer.hover_tone_control(control, grade, "SCROLL_XY")
+    for dx, dy in ((8, 0), (0, 15), (8, 15)):
+        adjusted = yield from pointer.drag_control(control, grade, (dx, dy), cancel=True)
+        levels = list(baseline.tone.input_ev)
+        levels[index] = adjusted.tone.input_ev[index]
+        value = getattr(adjusted.tone, contrast)
+        assert (levels[index] > baseline.tone.input_ev[index]) == bool(dx)
+        assert (value > getattr(baseline.tone, contrast)) == bool(dy)
+        assert adjusted == replace(baseline, tone=replace(baseline.tone, input_ev=tuple(levels),
+                                                          **{contrast: value}))
     for field in ("white_contrast", "merged_black_level"):
         assert field not in box
-        horizontal = field == "merged_black_level"
-        start = yield from pointer.hover_tone_control(field, grade, "SCROLL_X" if horizontal else "SCROLL_Y")
-        delta = (15, 0) if horizontal else (0, 15)
+        start = yield from pointer.hover_tone_control(field, grade, "SCROLL_Y")
+        delta = (0, 15)
         adjusted = yield from pointer.drag_control(field, grade, delta, cancel=True, start=start)
         value = getattr(adjusted.tone, field)
         assert value > getattr(baseline.tone, field)
-        if horizontal:
+        if field == "merged_black_level":
             moved = pointer.tone_point(box, field, adjusted)
             travel = [round(v + d) - round(v) for v, d in zip(start, delta)]
             np.testing.assert_allclose(np.subtract(moved, start), travel, atol=1e-4)
@@ -1084,7 +1183,7 @@ def exercise_distribution_controls():
     box = pointer.box()
     x, y, width, height = box["appearance"]
     original = pointer.settings(grade)
-    # The center diamond and the legend are inert.
+    # The center reference tick and the legend are inert.
     for point in ((x + .5 * width, y + height + 15 * box["scale"]), pointer.control_point("tone_readout", grade)):
         yield from pointer.press_at(point, "body", grade)
         end = point[0] - 12, point[1] + 12
@@ -1151,7 +1250,7 @@ def exercise_regional_handles():
     grade.cr_balance = .125
     grade.merged_black_level = .5
     grade.white_contrast = .75
-    grade.input_low_midtones_ev = -.25
+    grade.toe_lift_ev = -.25
     grade.toning_a_0 = 1.
     grade.warp_neutral_protection = .5
     grade.warp_exposure_stops_0 = -.5
@@ -1311,12 +1410,11 @@ def exercise_drags():
             ("saturation_stops", (12, 0), ("saturation_stops",)),
             ("shadow_saturation", (12, 0), ("shadow_saturation",)),
             ("highlight_saturation", (12, 0), ("highlight_saturation",)),
-            ("input_low_midtones_ev", (0, 12), ("shadow_contrast",)),
+            ("toe_lift_ev", (0, 12), ("toe_lift_ev",)),
             ("input_midtones_ev", (0, 12), ("midtone_contrast",)),
-            ("input_low_midtones_ev", (8, 12), ("input_low_midtones_ev", "shadow_contrast")),
             ("input_midtones_ev", (8, 12), ("input_midtones_ev", "midtone_contrast")),
             ("white_contrast", (0, 12), ("white_contrast",)),
-            ("merged_black_level", (12, 0), ("merged_black_level",))):
+            ("merged_black_level", (0, 12), ("merged_black_level",))):
         tone_node = restored_tree.nodes[NODE_NAME]
         before = pointer.settings(tone_node)
         previous = {field: getattr(tone_node, field) for field in fields}
@@ -1342,13 +1440,14 @@ def exercise_drags():
     checkpoint("native Output Auto Key, undo and redo")
     output_node = restored_tree.nodes[NODE_NAME]
     yield from pointer.click_control("output_tab", output_node)
+    assert output_node.compression_enabled
     before = nodes._output_settings(output_node)
     assert window.scene.tool_settings.use_keyframe_insert_auto
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo_push(message="Before Output Auto Key") == {"FINISHED"}
-    field = "compression_strength"
-    edited = yield from pointer.drag_control(field, output_node, output_delta(output_node, field, .5))
-    assert edited.compression_strength > before.compression_strength
+    field = "compression_reach"
+    edited = yield from pointer.drag_control(field, output_node, output_delta(output_node, field, -.5))
+    assert edited.compression_reach < before.compression_reach
     assert not keyframes(restored_tree)
     for action, expected in (("undo", before), ("redo", edited), ("undo", before)):
         with bpy.context.temp_override(window=window, area=area, region=region):
@@ -1471,16 +1570,17 @@ def exercise_stack_output(restored_tree):
     select(restored_tree, stack)
     yield from wait_for(lambda: drawn_output() is not None, "Empty Stack did not draw its own Output")
     assert "linear_tab" not in pointer.box()
-    point = pointer.control_point("compression_strength", stack)
-    yield from pointer.press_at(point, "compression_strength", stack)
-    end = tuple(np.add(point, output_delta(stack, "compression_strength", .5)))
+    assert stack.compression_enabled
+    point = pointer.control_point("compression_reach", stack)
+    yield from pointer.press_at(point, "compression_reach", stack)
+    end = tuple(np.add(point, output_delta(stack, "compression_reach", -.5)))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    assert stack.compression_strength > 0. and local.compression_strength == 0.
+    assert stack.compression_reach < 1. and local.compression_reach == 1.
     assert state().status == "updating", "Stack edit left old Output marked current"
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
-    assert stack.compression_strength == 0. and not stack.is_property_set("compression_strength")
+    assert stack.compression_reach == 1. and not stack.is_property_set("compression_reach")
     assert not keyframes(restored_tree)
     yield from wait_for(lambda: drawn_output() is not None, "Stack Output did not recover after cancellation")
     select(restored_tree, local)
@@ -1540,6 +1640,37 @@ def exercise_animated_frame_cancel():
         nodes._push_gesture_undo = push_undo
 
 
+def exercise_gizmo_selection():
+    """A pencil changes the editor selection. The sidebar has no separate owner."""
+    key = vectorscope_ui.editor.key(window, area)
+    preferences = vectorscope_ui._editors[key]
+    other = nodes.create_per_node_node(tree)
+    other.select = False
+    tree.nodes.active = grade
+
+    def pencil(target, show):
+        with bpy.context.temp_override(window=window, area=area, region=region, pg_gizmo_node=target):
+            assert bpy.ops.perceptual_grade.toggle_vectorscope(show_node=show) == {"FINISHED"}
+            assert tree.nodes.active == target and target.select
+            assert nodes.PG_PT_linear.poll(bpy.context)
+            assert vectorscope_ui.editor.selected(space) == target
+            assert (key in vectorscope_ui._editors) == show
+
+    try:
+        pencil(other, True)
+        assert vectorscope_ui._editors[key] is preferences
+        assert state() is None, "A transferred Gizmo kept another node's plot"
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            other.select = False
+            assert not nodes.PG_PT_linear.poll(bpy.context)
+            assert vectorscope_ui.display_state(bpy.context) is None
+            other.select = True
+        pencil(other, False)
+        pencil(grade, True)
+    finally:
+        tree.nodes.remove(other)
+
+
 def scenario():
     checkpoint("enable vectorscope")
     with bpy.context.temp_override(window=window, area=area, region=region):
@@ -1555,6 +1686,8 @@ def scenario():
     report["direct_image_visible"] = True
     report["direct_sampling_avoids_helper"] = report.get("helper_jobs", 0) == 0
     assert report["direct_sampling_avoids_helper"], "Direct Image sampling started a helper job"
+    exercise_gizmo_selection()
+    yield from wait_for(lambda: current(RED), "Pencil did not restore the selected Grade")
 
     # Stable names, dimensions and sampling settings can refer to a new Image ID.
     original_name = image.name

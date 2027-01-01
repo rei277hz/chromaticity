@@ -23,10 +23,11 @@ BOUNDARIES = (
     }),
     ("lifecycle.superseded_timer_preserves_new_recovery", "runtime/test_lifecycle", {
         GRADE: "_set_lifecycle_phase:submit:_undo_redo_reconcile_tick "
-               "_set_lifecycle_phase:timer:_undo_redo_reconcile_tick "
-               "_startup_reconcile_tick:submit:_startup_reconcile_tick "
-               "_register:submit:_startup_reconcile_tick _register:timer:_startup_reconcile_tick "
-               "_startup_reconcile_tick:ready:_startup_reconcile_ready _register:ready:_startup_task_ready",
+               "_set_lifecycle_phase:timer:_undo_redo_reconcile_tick",
+    }),
+    ("lifecycle.startup_requires_both_verified_passes", "installed/animation_runner", {
+        GRADE: "_register:submit:_startup_reconcile_tick _register:timer:_startup_reconcile_tick "
+               "_register:ready:_startup_task_ready _startup_reconcile_tick:_finish_startup_reconciliation",
     }),
     ("render_preflight.entry_and_publication_require_exclusive_current_ticket", "runtime/test_scheduler_render", {
         GRADE: "_register:timer:_render_preflight_tick _render_pre:submit:_service_render_preflight "
@@ -35,8 +36,11 @@ BOUNDARIES = (
     ("reconciliation.acknowledgement_requires_delivery", "installed/runner", {
         GRADE: "observe_scheduled_work:submit:_advance_reader_reconciliation",
     }),
-    ("preparation.unobserved_frame_fences_publication", "installed/animation_runner", {
-        GRADE: "_register:timer:_frame_reconcile_tick observe_scheduled_work:submit:_advance_frame_reconciliation",
+    ("preparation.frame_release_requires_grade_and_bake", "installed/animation_runner", {
+        GRADE: "_register:timer:_frame_reconcile_tick observe_scheduled_work:submit:_advance_frame_reconciliation "
+               "_handle_preparation_completions:_reconcile_pending_frames_in_scope "
+               "_reconcile_pending_frames:_reconcile_pending_frames_in_scope "
+               "_reconcile_pending_frames_in_scope:_reconcile_evaluated_frame",
     }),
     ("preparation_failure.only_admitted_turn_protects", "runtime/test_preparation_runtime", {
         GRADE: "observe_scheduled_work:submit:_deliver_preparation_failure",
@@ -99,7 +103,13 @@ BOUNDARIES = (
                "_consume_gesture_effects:timer:_deferred_gesture_tick",
     }),
     ("gesture.evaluated_values_cannot_replace_authored_keys", "installed/animation_runner", {
-        GRADE: "_keyframe_gesture:_insert_node_keyframes _insert_node_keyframes:keyframe_insert",
+        GRADE: "_keyframe_gesture:_insert_node_keyframes",
+    }),
+    ("gesture.keyframe_sequence_requires_verified_binding", "installed/animation_runner", {
+        GRADE: "_insert_node_keyframes:keyframe_insert _insert_node_keyframes:insert_recorded",
+    }),
+    ("gesture.reset_needs_final_readback", "installed/animation_runner", {
+        GRADE: "_reset_controls:_apply_reset _restore_gesture:_restore_reset",
     }),
     ("bake.start_requires_current_snapshot", "runtime/test_bake_manager", {
         "features/bake/manager": "_freeze:freeze_snapshot _start_next:create_job",
@@ -112,6 +122,17 @@ BOUNDARIES = (
         GRADE: "_ensure_bake_wrapper:_replace_node_kernel",
         "features/bake/graph": "select_branch:default_value install:node_tree",
     }),
+    ("bake.rollback_preserves_each_reader_warning", "runtime/test_bake_manager", {
+        BAKE: "_publish:_capture_tracking _rollback:_restore_tracking _rollback:_restore_tracking "
+              "_restore_tracking:_persist_source_change _tag_readers:_persist_source_change",
+    }),
+    ("bake.source_warning_retains_nested_edits", "runtime/test_bake_manager", {
+        BAKE: "_consume_source_changes:_persist_source_change invalidate_source:_consume_source_changes "
+              "flush_source_invalidations:_consume_source_changes reconcile_in_scope:_consume_source_changes",
+    }),
+    ("bake.source_invalidation_requires_tracked_receipt", "runtime/test_bake_manager", {
+        BAKE: "observed_signature:_persist_source_change",
+    }),
     ("capture_ownership.failed_cancellation_retries", "runtime/test_bake_manager", {
         BAKE: "_scheduler_pause:submit:_retry_capture_cancellation",
         PLOT: "_ensure_retirement:submit:_retire_paused_capture",
@@ -120,6 +141,16 @@ BOUNDARIES = (
         PLOT: "_start:snapshot_scope _start:create_job _submit_scheduler_task:submit:_advance_scheduled_with_resource "
               "_submit_scheduler_task:on_pause:_pause_scheduled _submit_scheduler_task:on_error:_scheduled_error "
               "_submit_scheduler_task:ready:_task_ready",
+    }),
+    ("vectorscope_scope.only_finished_cached_analysis_can_share_preview", "runtime/test_vectorscope", {
+        PLOT: "_submit_scheduler_task:collect_plot:_collect_cached_analysis",
+    }),
+    ("vectorscope_scope.refresh_can_only_reserve_the_current_cached_drag", "runtime/test_vectorscope", {
+        "features/vectorscope/ui": "_refresh_editors:dispatch_cached_drag",
+        PLOT: "dispatch_cached_drag:dispatch_cached_plot:_start_cached_drag",
+    }),
+    ("vectorscope.drag_preview_requires_live_cached_worker", "runtime/test_vectorscope", {
+        PLOT: "display_state:_drag_preview _drag_preview:preview_allowed",
     }),
     ("vectorscope_scope.publication_requires_live_epoch_or_matching_pin", "runtime/test_vectorscope", {
         PLOT: "_begin_analysis:submit",
@@ -149,10 +180,14 @@ BOUNDARIES = (
 CALLS = {
     "create_job", "freeze_snapshot", "snapshot_scope", "create_task", "call_soon_threadsafe",
     "_submit_preparation", "_schedule_preparation", "_handle_preparation_result", "_next_queued",
+    "_finish_startup_reconciliation", "_reconcile_pending_frames_in_scope", "_reconcile_evaluated_frame",
+    "_apply_reset", "_restore_reset", "_capture_tracking", "_restore_tracking",
+    "_persist_source_change", "_consume_source_changes",
     "_deliver_reader", "_replace_node_kernel", "_write_output_sockets", "_record_compositor_bindings",
     "_acquire_compositor_probe_wrapper_lease", "_tag_compositor_outputs", "_release_wrapper_lease", "_insert_node_keyframes",
     "replace_node_kernel", "set_parameter_selector", "record_compositor_bindings",
-    "tag_compositor_outputs", "keyframe_insert", "register_handlers",
+    "tag_compositor_outputs", "keyframe_insert", "register_handlers", "dispatch_cached_drag",
+    "_drag_preview", "preview_allowed",
 }
 
 
@@ -186,9 +221,14 @@ def boundaries(module, source):
                     callbacks = {arg.arg: arg.value for arg in node.keywords}
                     advance = node.args[2] if len(node.args) > 2 else callbacks["advance"]
                     operation += ":" + name(advance)
-                    for field in ("ready", "on_pause", "on_error", "promotion_satisfied", "receipt_ready"):
+                    for field in ("ready", "on_pause", "on_error", "promotion_satisfied", "receipt_ready",
+                                  "collect_plot"):
                         if field in callbacks:
                             edges[(module, f"{caller}:{field}:{name(callbacks[field])}")] += 1
+            elif operation == "dispatch_cached_plot":
+                operation += ":" + name(node.args[2])
+            elif operation == "insert" and ast.unparse(node.func).endswith(".keyframe_points.insert"):
+                operation = "insert_recorded"
             elif operation == "_dispatch" and module == "runtime/execution":
                 operation = "_dispatch"
             elif ast.unparse(node.func) == "bake_graph.synchronize":

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from invariant_spec import machine, contract, ensures, claim, witness, assume, mutation, change
 from src.policy.preparation import (
     State,
@@ -10,6 +12,8 @@ from src.policy.preparation import (
     collect_slot,
     successor,
     publication_allowed,
+    evaluation_depth,
+    frame_action,
     recipient,
 )
 
@@ -249,6 +253,54 @@ def successor_waits_for_frame_and_receipt(
         scheduled and not (running or pending or frame or current or busy or analysis)
     )
     assert (action == "withdraw") == (scheduled and current and not (running or pending or frame))
+
+
+@claim
+def nested_evaluation_keeps_publication_fenced(depth: int) -> None:
+    assume(depth >= 0)
+    assert evaluation_depth(evaluation_depth(depth, True), False) == depth
+    assert evaluation_depth(depth, False) >= 0
+    assert depth <= 1 or not publication_allowed(evaluation_depth(depth, False) > 0, False)
+
+
+@claim
+def frame_release_requires_grade_and_bake(
+    current: bool,
+    changing: bool,
+    phase: Literal["pending", "observe", "refresh", "bake"],
+    outcome: Literal["ready", "deferred", "failed", "gone"],
+) -> None:
+    action = frame_action(current, changing, phase, outcome)
+    admitted = current and not changing and outcome == "ready"
+    assert (action is None) == (not current)
+    assert (action == "release") == (
+        (current and outcome == "gone") or (admitted and phase == "bake")
+    )
+    assert (action == "protect") == (
+        current and not changing and outcome == "failed" and (phase == "refresh" or phase == "bake")
+    )
+    assert (action == "observe") == (admitted and phase == "pending")
+    assert (action == "refresh") == (admitted and phase == "observe")
+    assert (action == "bake") == (admitted and phase == "refresh")
+    assert not current or outcome != "deferred" or action == "retry"
+
+
+@claim
+def replacement_frame_survives_earlier_receipts() -> None:
+    assert frame_action(True, False, "pending", "ready") == "observe"
+    assert frame_action(True, False, "observe", "ready") == "refresh"
+    assert frame_action(False, False, "refresh", "ready") is None
+    assert frame_action(True, False, "refresh", "ready") == "bake"
+    assert frame_action(True, False, "bake", "deferred") == "retry"
+    assert frame_action(True, False, "bake", "failed") == "protect"
+    assert frame_action(False, False, "bake", "failed") is None
+    assert frame_action(False, False, "bake", "ready") is None
+    assert not publication_allowed(False, True)
+
+
+@mutation(frame_action, detects=(frame_release_requires_grade_and_bake,))
+def forget_failed_frame(outcome: Literal["ready", "deferred", "failed", "gone"]) -> None:
+    change(outcome == "failed", to=False)
 
 
 @claim

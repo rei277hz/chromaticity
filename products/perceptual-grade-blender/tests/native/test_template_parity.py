@@ -7,7 +7,7 @@ import numpy as np
 
 from color_tools.kernel import (
     AppearanceSettings, OutputSettings, Settings, ToneSettings, ToningSettings, Warp6Settings,
-    pg01_spec, inspect_output_rgb, output_rgb, prepare,
+    pg014_spec, inspect_output_rgb, output_rgb, prepare,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
 from color_tools.kernel.node_templates import (
@@ -40,11 +40,12 @@ def clipped_samples():
     return values
 
 
+CLIP_ONLY = OutputSettings(compression_enabled=False, clip_negative=True)
 SOFT_OUTPUT = OutputSettings(
-    compression_strength=.8, compression_knee=.45, compression_density=.35,
+    compression_reach=.8, protection=.45, compression_density=.35,
 )
 BRIGHT_OUTPUT = OutputSettings(
-    compression_strength=1., compression_knee=.5, compression_density=-.6,
+    compression_reach=1., protection=.5, compression_density=-.6,
 )
 
 
@@ -114,7 +115,7 @@ class TemplateParityTests(unittest.TestCase):
                 midpoint_density=(.1, .2, -.1, .15, -.2, .3),
                 exposure_stops=(.3, -.15, -.25, .1, .2, -.2),
             ),
-            tone=ToneSettings(input_ev=(.75, -.7, .5), shadow_contrast=.25, midtone_contrast=.3, white_contrast=.5),
+            tone=ToneSettings(input_ev=(.75, -.7, .5), midtone_contrast=.3, white_contrast=.5),
             appearance=AppearanceSettings(shadow_saturation=.6, highlight_saturation=-.3),
             toning=ToningSettings(targets=((1., -.5), (-.3, .9), (-1., -1.), (.5, .25), (.25, -.4))),
         ))
@@ -124,7 +125,7 @@ class TemplateParityTests(unittest.TestCase):
         angles = np.deg2rad((np.arange(0., 360., 30.)[:, None] + offsets).ravel())
         wheel = np.column_stack((np.full_like(angles, 48.), 20.*np.cos(angles), 20.*np.sin(angles)))
         tone = grade.tone.source[1:] * 100.
-        heights = np.r_[tone, grade.tone.inverse(pg01_spec.TONING_J)]
+        heights = np.r_[tone, grade.tone.inverse(pg014_spec.TONING_J)]
         heights = (heights[:, None] + offsets).ravel()
         heights = np.r_[heights, -heights]
         neutral = np.column_stack((heights, np.zeros((len(heights), 2))))
@@ -151,7 +152,7 @@ class TemplateParityTests(unittest.TestCase):
                     self.assertTrue(np.any(rgb < 0.))
                     if space == "Linear Rec.709" and not adjusted:
                         probes = clipped_samples()
-                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT, BRIGHT_OUTPUT):
+                        for output in (CLIP_ONLY, SOFT_OUTPUT, BRIGHT_OUTPUT):
                             _, limited, mask = inspect_output_rgb(prepared.forward_rgb(probes), output, space)
                             self.assert_affected_only(prepared, probes, context, instantiate_grade,
                                                       limited, mask, output)
@@ -180,7 +181,7 @@ class TemplateParityTests(unittest.TestCase):
                                       (.4, 1., -.1, .7), (1024., 1024., 1024., 1.))
                         stacked = clip_prepared.cube.apply(probes[:, :3])
                         stacked_rgba = np.column_stack((stacked, probes[:, 3]))
-                        for output in (OutputSettings(clip_negative=True), SOFT_OUTPUT, BRIGHT_OUTPUT):
+                        for output in (CLIP_ONLY, SOFT_OUTPUT, BRIGHT_OUTPUT):
                             _, limited, mask = inspect_output_rgb(stacked_rgba, output, space)
                             self.assert_affected_only(clip_prepared, probes, context, instantiate_stack,
                                                       limited, mask, output)

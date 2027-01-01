@@ -6,7 +6,7 @@ from pathlib import Path
 import tomllib
 
 from color_tools.color_core import linear
-from color_tools.perceptual_grade_lut_fit import pg01_linear, pg01_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg01_linear, pg014_spec as spec
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
@@ -14,6 +14,7 @@ TRANSFORM_DECLARATION = ("__DEVICE__ float3 transform(int p_Width,int p_Height,i
                          "float p_R,float p_G,float p_B) {")
 MODES = ("PG_OPEN_FORWARD", "PG_OPEN_INVERSE", "PG_FORWARD_AP1", "PG_FORWARD_REC2020", "PG_FORWARD_REC709")
 BADGES = ("🟥", "🟨", "🟩", "🧊", "🟦", "🟪")
+TONE_INPUTS = ("toe_lift_ev", "input_midtones_ev", "input_highlights_ev")
 
 
 def number(value, digits=12):
@@ -27,18 +28,19 @@ def number(value, digits=12):
 
 def constants():
     values = {k: getattr(spec, k) for k in (
-        "FL", "AW", "GAMMA", "HK", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT", "MIN_HUE_GAP",
-        "BLACK_ENDPOINT", "REGIONAL_PEAK", "DENSITY_MIN", "DENSITY_MAX")}
-    values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
+        "FL", "WHITE_RESPONSE", "GAMMA", "OPPONENT_GAIN", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT",
+        "MIN_HUE_GAP", "MIN_TONE_GAP", "BLACK_START", "BLACK_ENDPOINT", "REGIONAL_PEAK",
+        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK", "PROTECTION_MAX", "COMPRESSION_POWER", "REACH_SCALE")}
+    values.update(TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
     values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
     values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})
-    values["MIN_PROTECTION"], values["MAX_PROTECTION"] = spec.LIMITS["warp_neutral_protection"]
+    values["WARP_PROTECTION_MIN"], values["WARP_PROTECTION_MAX"] = spec.LIMITS["warp_neutral_protection"]
     values["WARP_EV"] = spec.WARP_FIELDS["exposure_stops"][1]
     keys = ("SHADOW", "MID", "HIGH")
-    for name, key, j in zip(spec.DESTINATIONS, keys, spec.TONE_J, strict=True):
+    for name, key, j, nits in zip(TONE_INPUTS, keys, spec.TONE_J, spec.TONE_NITS, strict=True):
         values[key + "_J"] = j
-        values[key + "_NITS"] = spec.DESTINATIONS[name]
-        values["MIN_" + key + "_EV"], values["MAX_" + key + "_EV"] = spec.LIMITS[f"input_{name}_ev"]
+        values[key + "_NITS"] = nits
+        values["MIN_" + key + "_EV"], values["MAX_" + key + "_EV"] = spec.LIMITS[name]
     values["TINT1_J"], values["TINT2_J"] = spec.TONING_J[:2]
     return values
 
@@ -53,13 +55,12 @@ def controls(messages):
     """Resolve owns the presentation. Physical values come from the evaluator."""
     yield picker(messages, "mode", MODES)
     text = dict(messages)
-    for level, nits in spec.DESTINATIONS.items():
-        key = "input_" + level + "_ev"
+    for key, nits in zip(TONE_INPUTS, spec.TONE_NITS, strict=True):
         label, tip = messages[key]
         text[key] = label, tip.format(nits=f"{nits:.6g}")
     for key, value in (("merged_black_level", spec.BLACK_ENDPOINT), ("saturation_contrast", spec.SATURATION_PIVOT)):
         label, tip = messages[key]
-        text[key] = label, tip.format(value=value)
+        text[key] = label, tip.format(value=value, start=spec.BLACK_START)
     for level, nits in zip(spec.TONING_NAMES, spec.TONING_NITS, strict=True):
         for axis in "ab":
             label = messages["toning_label"].format(level=messages["toning"][level], axis=axis)
@@ -69,10 +70,16 @@ def controls(messages):
     for i, hue in enumerate(spec.HUES):
         for field in spec.WARP_FIELDS:
             pattern, tip = messages[field]
-            label = BADGES[i] + " " + pattern.format(color=colors[hue], next=colors[spec.HUES[(i+1) % 6]])
+            label = pattern.format(color=colors[hue], next=colors[spec.HUES[(i+1) % 6]])
+            if not field.startswith("midpoint_"):
+                label = BADGES[i] + " " + label
             text[spec.warp_name(field, i)] = label, tip
-    for control in spec.controls():
-        name = control["name"]
+    # Reorder only the UI declarations. The transform still packs controls by name.
+    sliders = {c["name"]: c for c in spec.controls()}
+    tone = iter(spec.TONE_SLIDER_ORDER)
+    for key in sliders:
+        name = next(tone) if key in spec.TONE_SLIDER_ORDER else key
+        control = sliders[name]
         args = ", ".join(number(control[k]) for k in ("default", "min", "max", "step"))
         yield name, "DCTLUI_SLIDER_FLOAT", args, *text[name]
     for name in ("clip_negative", "tone_curve_overlay"):
@@ -135,6 +142,22 @@ def matrix_literal(matrix):
     return "color_mat(" + ", ".join(map(vector_literal, matrix)) + ")"
 
 
+def chart_source():
+    """Bake the adapted signed JMh basis and the FP32 dot-product residuals."""
+    import numpy as np
+
+    matrix = np.asarray(spec.XYZ_D65_TO_CONES)
+    residual = matrix - matrix.astype(np.float32)
+    x, y = zip(*spec.AB_TO_RESPONSE, strict=True)
+    return "\n".join((
+        f"#define PG_XYZ_TO_CONES {matrix_literal(matrix)}",
+        f"#define PG_CONE_RESIDUAL {matrix_literal(residual)}",
+        f"#define PG_CONES_TO_XYZ {matrix_literal(spec.CONES_TO_XYZ_D65)}",
+        f"#define PG_A_RESPONSE {vector_literal(x)}",
+        f"#define PG_B_RESPONSE {vector_literal(y)}",
+    )) + "\n"
+
+
 def linear_axis_source():
     """Bake the two unit-Y references and their Cb/Cr quarter turns in XYZ."""
     lines = []
@@ -174,8 +197,8 @@ def entry_point():
         ui_mode,
         ui_exposure, ui_source_x, ui_source_y,
         ui_cr_balance, ui_yb_balance, ui_cr_spread, ui_yb_spread, ui_cr_heading, ui_yb_heading,
-        make_float3(ui_input_low_midtones_ev, ui_input_midtones_ev, ui_input_highlights_ev),
-        ui_midtone_contrast, ui_shadow_contrast, ui_white_contrast, ui_merged_black_level,
+        make_float3(ui_toe_lift_ev, ui_input_midtones_ev, ui_input_highlights_ev),
+        ui_midtone_contrast, ui_white_contrast, ui_merged_black_level,
         {{
             {tints}
         }},
@@ -184,8 +207,7 @@ def entry_point():
             {anchors}
         }},
         ui_warp_neutral_protection,
-        pg_shoulder(ui_compression_strength, ui_compression_knee),
-        ui_compression_density, ui_clip_negative
+        ui_protection, ui_compression_reach, ui_compression_density, ui_clip_negative
     }};
     PGGradeResult result = pg_grade(make_float3(p_R, p_G, p_B), s);
     float3 output = result.xyz;
@@ -221,15 +243,11 @@ def cone_source(path):
 
 def numerical_source(source, color_source, cone_table):
     macros = "".join(f"#define PG_{name} {number(value)}\n" for name, value in constants().items())
-    scaled = [[round(v * 1_000_000) / 2**20 for v in row] for row in linear.CAT16]
     headers = [color_source.read_text(encoding="utf-8"), white_guard_source(),
-               output_gamut_source(), macros, linear_axis_source(), cone_source(cone_table)]
+               output_gamut_source(), macros, linear_axis_source(), chart_source(), cone_source(cone_table)]
     for name in ("common", "settings", "linear", "chart", "signed_cones", "chart_direct",
                  "warp", "tone", "appearance", "capacity", "output", "grade"):
-        text = (source / (name + ".dctlh")).read_text(encoding="utf-8")
-        if name == "signed_cones":
-            text = text.replace("PG_SCALED_CAT16", matrix_literal(scaled))
-        headers.append(text)
+        headers.append((source / (name + ".dctlh")).read_text(encoding="utf-8"))
     return "\n".join(headers)
 
 

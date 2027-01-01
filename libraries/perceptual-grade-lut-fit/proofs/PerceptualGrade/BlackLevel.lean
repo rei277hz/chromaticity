@@ -3,8 +3,26 @@ import PerceptualGrade.Curves
 namespace PerceptualGrade
 noncomputable section
 
--- Both x = J_A / M and b = Black Level / M use the same positive
--- Midtones endpoint M. Below zero the lift is cubic, above it rational.
+-- f is the slider fraction. Both J and Black Level are normalized by
+-- the same adaptive endpoint, from 35 to 45 J.
+def blackEnd (f : ℝ) := 35 + 10*f
+def blackRatio (f : ℝ) := 45 * (1 - Real.sqrt (1/10)) * f / blackEnd f
+
+theorem black_bounds {f : ℝ} (hf : f ∈ Set.Icc 0 1) :
+    0 < blackEnd f ∧ blackRatio f ∈ Set.Ico 0 1 := by
+  have h0 := hf.1
+  have h1 := hf.2
+  have he : 0 < blackEnd f := by unfold blackEnd; linarith
+  have hs := Real.sqrt_nonneg ((1:ℝ)/10)
+  have hs2 := Real.sq_sqrt (show (0:ℝ) ≤ 1/10 by norm_num)
+  have hr : 1 - Real.sqrt (1/10) ∈ Set.Ico (0:ℝ) 1 := by
+    constructor <;> nlinarith
+  refine ⟨he, div_nonneg (mul_nonneg (mul_nonneg (by norm_num) hr.1) h0) he.le, ?_⟩
+  apply (div_lt_iff₀ he).mpr
+  have hle : 45*f ≤ blackEnd f := by unfold blackEnd; linarith
+  nlinarith [mul_le_mul_of_nonneg_left hle hr.1, mul_lt_mul_of_pos_right hr.2 he]
+
+-- Below zero the lift is cubic, above it rational.
 def blackLevel (b x : ℝ) : ℝ :=
   if -1 ≤ x ∧ x ≤ 1 then
     if 0 ≤ x then blackPositive b x else x + b*(1+x)^2*(1-(4-b)*x)

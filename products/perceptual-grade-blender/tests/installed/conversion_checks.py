@@ -149,7 +149,7 @@ def _balance_convention(nodes, node, assert_grade_current):
     controls.cr_balance, controls.yb_balance = 1., -1.
     settings = nodes._raw_grade_settings(owner, "Linear Rec.709")
     assert settings.linear.balance == (controls.cr_balance, controls.yb_balance)
-    sliders = settings.pg01_controls()
+    sliders = settings.pg014_controls()
     assert (sliders["cr_balance"], sliders["yb_balance"]) == (1., -1.)
     snapshot = dict(zip(nodes._LINEAR_FIELDS, map(float.fromhex, nodes._snapshot_values(settings))))
     assert (snapshot["cr_balance"], snapshot["yb_balance"]) == (1., -1.)
@@ -163,7 +163,7 @@ def _balance_convention(nodes, node, assert_grade_current):
 def _regional_and_tone_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
     controls = nodes._grade_controls(owner)
-    assert nodes._output_settings(node).compression_knee == .65
+    assert nodes._output_settings(node).protection == .85
     assert not any(hasattr(controls, name) for name in nodes._OUTPUT_FIELDS if owner != node)
     controls.shadow_saturation = 2.
     controls.highlight_saturation = -2.
@@ -171,17 +171,17 @@ def _regional_and_tone_limits(nodes, node, assert_grade_current):
     assert appearance.shadow_saturation == 2. and appearance.highlight_saturation == -2.
     assert not nodes._drain_preparations()
     assert_grade_current(node)
-    # Only the edited anchor stops at the raw J_A gap.
+    # Only the edited anchor stops at the raw J gap.
     tone = nodes._tone_controls(owner)
     tone.input_midtones_ev = -4.
-    tone.input_low_midtones_ev = 6.
-    assert tone.input_midtones_ev == -4. and tone.input_low_midtones_ev < 6.
+    tone.toe_lift_ev = -9.
+    assert tone.input_midtones_ev == -4. and tone.toe_lift_ev > -9.
     nodes._tone_settings(tone)
     # Simulate an invalid evaluated frame bypassing authoring transforms.
     with nodes._suspend(tone):
-        tone.input_low_midtones_ev = 6.
+        tone.toe_lift_ev = -9.
     nodes._refresh_nodes((node,))
-    assert tone.input_low_midtones_ev == 6.
+    assert tone.toe_lift_ev == -9.
     assert node.get(nodes._NODE_ERROR) and node.use_custom_color
     assert node.node_tree.get(nodes._ERROR_KERNEL_KIND) == nodes._KERNEL_SCHEMA
     nodes._reset_tone(tone)
@@ -215,11 +215,10 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_linear.cr_balance = 0.125
         original_grade.pg_linear.yb_heading = -17.0
     with nodes._suspend(original_grade.pg_tone):
-        original_grade.pg_tone.input_low_midtones_ev = 1
+        original_grade.pg_tone.toe_lift_ev = 1
         original_grade.pg_tone.input_midtones_ev = -.5
         original_grade.pg_tone.input_highlights_ev = 2.
         original_grade.pg_tone.midtone_contrast = 1.75
-        original_grade.pg_tone.shadow_contrast = .25
         original_grade.pg_tone.white_contrast = -.5
         original_grade.pg_tone.merged_black_level = 1.
     with nodes._suspend(original_grade.pg_settings):
@@ -232,7 +231,8 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.toning_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     shared.clip_negative = True
-    shared.compression_strength = .75
+    shared.compression_enabled = False
+    shared.compression_reach = .75
     controls = original_grade.pg_settings
     projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
                                    active_index=0, requested=75.0)
@@ -246,7 +246,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     expected = _settings(nodes, original_grade)
     other = nodes.create_node(tree)
     other.pg_grade = original_grade
-    assert not other.clip_negative and other.compression_strength == 0.
+    assert not other.clip_negative and other.compression_enabled and other.compression_reach == 1.
     parent = tree.nodes.new("NodeFrame")
     shared.parent = parent
     shared.location = (25.0, -75.0)
@@ -288,7 +288,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert nodes.PG_OT_convert_grade.execute(operator, context) == {"FINISHED"}, errors
     local = tree.nodes[original_name]
     assert nodes._is_per_node_grade_node(local)
-    assert local.clip_negative and local.compression_strength == .75
+    assert local.clip_negative and not local.compression_enabled and local.compression_reach == .75
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
@@ -522,11 +522,12 @@ def prepare_persistence(nodes, trees):
         shared = nodes.create_node(tree)
         shared.pg_grade = nodes._make_grade()
         shared.pg_grade.pg_linear.exposure = 0.4375
-        shared.pg_grade.pg_tone.input_low_midtones_ev = -1
+        shared.pg_grade.pg_tone.toe_lift_ev = -1
         shared.pg_grade.pg_settings.saturation_contrast = 0.625
-        shared.compression_strength = .625
+        shared.compression_enabled = False
+        shared.compression_reach = .625
         local = nodes.convert_grade_node(shared, "NODE")
-        assert local.compression_strength == .625
+        assert not local.compression_enabled and local.compression_reach == .625
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
         local.exposure = 1.4375
@@ -540,11 +541,11 @@ def prepare_persistence(nodes, trees):
         })
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
-        local.input_low_midtones_ev = 2
-        local.compression_knee = .375
+        local.toe_lift_ev = 2
+        local.protection = .375
         local.clip_negative = True
         shared = nodes.convert_grade_node(local, "DATABLOCK")
-        assert shared.clip_negative and shared.compression_knee == .375
+        assert shared.clip_negative and shared.compression_enabled and shared.protection == .375
         shared.name = "Saved converted static Grade"
         fixtures.append({
             "tree": tree.name, "node": shared.name, "type": shared.bl_idname,
@@ -602,7 +603,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     node.cr_balance = 0.25
     assert node.keyframe_insert(data_path="cr_balance", frame=frame)
     node["generic_driver"] = 0.0
-    node.driver_add("input_low_midtones_ev").driver.expression = "frame / 10.0"
+    node.driver_add("toe_lift_ev").driver.expression = "frame / 10.0"
     node.driver_add("cr_balance").driver.expression = "frame / 20.0"
     node.driver_add('["generic_driver"]').driver.expression = "0.75"
     failures = nodes._refresh_nodes((node,))
@@ -689,7 +690,7 @@ def _transaction_failure_cases(nodes, material, assert_grade_current):
     action = tree.animation_data.action
     slot = tree.animation_data.action_slot
     driver_state = _driver_state(tree)
-    grade_driver_paths = {node.path_from_id("input_low_midtones_ev"), node.path_from_id("cr_balance")}
+    grade_driver_paths = {node.path_from_id("toe_lift_ev"), node.path_from_id("cr_balance")}
     try:
         rename = nodes._rename_conversion_node
         for fail_at, mutate in ((1, False), (2, True)):

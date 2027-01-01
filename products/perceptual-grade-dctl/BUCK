@@ -22,7 +22,7 @@ python_tool(
     deps = [
         "//libraries/color-core:runtime",
         "//libraries/perceptual-grade-lut-fit:pg01_linear",
-        "//libraries/perceptual-grade-lut-fit:pg01_spec",
+        "//libraries/perceptual-grade-lut-fit:pg014_spec",
         "//third_party:numpy",
     ],
 )
@@ -38,7 +38,7 @@ generate(
         "--source-dir", "$(location :sources)",
         "--color-source", "$(location //libraries/color-dctl:linear)",
         "--metadata", "$(location //:product_metadata[dctl])",
-        "--cone-table", "$(location //libraries/perceptual-grade-lut-fit:pg01_capacity[table])",
+        "--cone-table", "$(location //libraries/perceptual-grade-lut-fit:pg012_capacity[table])",
     ],
     outputs = DCTL_FILES,
     tool = ":generator",

@@ -4,6 +4,13 @@ Shared Grade and Grade Stack nodes provide a **Bake** operation in Shader and
 Compositor trees. Per-node animated Grade nodes intentionally do not provide
 Bake, because their settings are time-varying.
 
+For a live GPU Compositor preview, choose **Full** precision when
+checking highlights or matching another host. **Auto** may store
+intermediate images at half precision. Strong highlight expansion
+can exceed the maximum finite half-float value of 65,504 and make
+the Viewer understate a highlight. Switch to Full before changing
+the Grade to compensate.
+
 ## Bake a node result
 
 Select a supported Grade or Stack node, set the output dimensions when the

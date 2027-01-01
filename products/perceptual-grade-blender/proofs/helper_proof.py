@@ -14,8 +14,10 @@ from src.policy.helper import (
     State,
     Event,
     Effects,
+    Action,
     new,
     admitting,
+    active_id,
     close_problem,
     _shutdown,
     _cancelled,
@@ -30,34 +32,43 @@ machine(State, Event, step, initializers=(new,))
 
 @invariant
 def ready_has_passed_probe(state: State) -> bool:
-    return state.phase != "ready" or (state.probe_id is None and not state.close_requested)
+    return state.phase != "ready" or (
+        state.owner_role in (None, "work") and not state.close_requested
+    )
 
 
 @invariant
 def starting_has_queued_probe(state: State) -> bool:
     return state.phase != "starting" or (
-        state.probe_id is not None and state.active_id is None and not state.close_requested
+        state.owner_id is not None
+        and state.owner_role == "queued_probe"
+        and not state.close_requested
     )
 
 
 @invariant
 def probing_occupies_slot(state: State) -> bool:
     return state.phase != "probing" or (
-        state.probe_id is not None
-        and state.active_id == state.probe_id
+        state.owner_id is not None
+        and state.owner_role == "active_probe"
         and not state.close_requested
     )
 
 
 @invariant
 def at_most_one_owned_job_identity(state: State) -> bool:
-    return state.probe_id is None or state.active_id is None or state.probe_id == state.active_id
+    return (
+        state.owner_id is None
+        and state.owner_role is None
+        or state.owner_id is not None
+        and state.owner_role in ("queued_probe", "active_probe", "work")
+    )
 
 
 @invariant
 def retired_work_has_no_ids(state: State) -> bool:
     return state.phase not in ("stopped", "retiring", "failed", "closed") or (
-        state.probe_id is None and state.active_id is None
+        state.owner_id is None and state.owner_role is None
     )
 
 
@@ -92,42 +103,58 @@ def ready_requires_successful_probe(state: State, event: Event) -> None:
             state.phase == "probing"
             and event.kind == "probe_result"
             and event.success
-            and event.job_id == state.probe_id
-            and event.job_id == state.active_id
+            and event.job_id == state.owner_id
+            and state.owner_role == "active_probe"
         )
     )
 
 
 @claim
 def cancelled_probe_withdraws_startup() -> None:
-    out = step(State("probing", 7, 7, None), Event("cancelled", job_id=7, transport="channel"))
+    out = step(
+        State("probing", 7, "active_probe", None), Event("cancelled", job_id=7, transport="channel")
+    )
     assert (
         out[0].phase == "stopping"
         and out[0].close_requested
-        and out[0].active_id == 7
-        and out[1].deadline_stage == "stopping"
-        and out[1].send_shutdown
-        and not out[1].cleanup
+        and active_id(out[0]) == 7
+        and out[1].actions == (Action("deadline", stage="stopping"), Action("send_shutdown"))
     )
 
 
 @claim
 def cancel_before_hello_waits_for_exit() -> None:
-    out = step(State("starting", 7, None, None), Event("cancel", job_id=7))
+    out = step(State("starting", 7, "queued_probe", None), Event("cancel", job_id=7))
     assert (
         out[0].phase == "terminating"
-        and out[0].probe_id == 7
+        and out[0].owner_id == 7
+        and out[0].owner_role == "queued_probe"
+        and active_id(out[0]) is None
         and out[0].close_requested
-        and out[1].deadline_stage == "terminating"
-        and out[1].terminate
-        and not out[1].cleanup
+        and out[1].actions == (Action("deadline", stage="terminating"), Action("terminate"))
+    )
+
+
+@claim
+def queued_probe_has_no_active_receipt_until_hello(job: int, event: Event) -> None:
+    starting = step(new(), Event("launch", job_id=job))[0]
+    stopping = step(starting, Event("cancel", job_id=job, transport="channel"))[0]
+    after = step(stopping, event)[0]
+    assert (
+        active_id(starting) is None
+        and active_id(stopping) is None
+        and active_id(after) is None
+        and not dispatch_allowed(after, job, True)
     )
 
 
 @claim
 def late_probe_success_cannot_revive_cancelled_helper() -> None:
-    late = step(State("stopping", 7, 7, None, True), Event("probe_result", job_id=7, success=True))
-    assert late == (State("stopping", 7, 7, None, True), Effects())
+    late = step(
+        State("stopping", 7, "active_probe", None, True),
+        Event("probe_result", job_id=7, success=True),
+    )
+    assert late == (State("stopping", 7, "active_probe", None, True), Effects())
 
 
 @claim
@@ -139,9 +166,9 @@ def stale_job_receipt_is_ignored(state: State, event: Event) -> None:
     assume(closed_requested(state))
     assume(event.kind == "result")
     assume(state.phase == "ready")
-    assume(state.active_id is not None)
+    assume(state.owner_id is not None)
     assume(event.job_id is not None)
-    assume(event.job_id != state.active_id)
+    assume(event.job_id != state.owner_id)
     assume(running_phases_have_no_error(state))
     out = step(state, event)
     assert out == (state, Effects())
@@ -163,29 +190,23 @@ def terminal_poll_never_touches_transport(state: State, event: Event) -> None:
 
 @claim
 def shutdown_does_not_cleanup_live_process() -> None:
-    out = step(State("ready", None, 8, None), Event("shutdown", transport="channel"))
-    assert (
-        out[0].phase == "stopping"
-        and out[1].deadline_stage == "stopping"
-        and out[1].send_shutdown
-        and not out[1].cleanup
+    out = step(State("ready", 8, "work", None), Event("shutdown", transport="channel"))
+    assert out[0].phase == "stopping" and out[1].actions == (
+        Action("deadline", stage="stopping"),
+        Action("send_shutdown"),
     )
 
 
 @claim
 def exit_authorizes_failure_and_cleanup() -> None:
     out = step(
-        State("terminating", None, 8, "original"), Event("exited", error="later", exit_code=23)
+        State("terminating", 8, "work", "original"), Event("exited", error="later", exit_code=23)
     )
-    assert (
-        out[0] == State("retiring", None, None, "original")
-        and out[1].clear_deadline
-        and out[1].publish_kind == "failure"
-        and out[1].publish_id == 8
-        and out[1].publish_error == "original"
-        and out[1].queue_kind == "fail"
-        and out[1].queue_error == "original"
-        and out[1].cleanup
+    assert out[0] == State("retiring", None, None, "original") and out[1].actions == (
+        Action("clear_deadline"),
+        Action("publish_failure", 8, "original"),
+        Action("fail_queued", error="original"),
+        Action("cleanup"),
     )
 
 
@@ -209,22 +230,18 @@ def shutdown_fences_admission(state: State) -> None:
 
 @claim
 def cancel_request_retains_active_slot() -> None:
-    out = step(State("ready", None, 8, None), Event("cancel", job_id=8))
-    assert (
-        out[0] == State("ready", None, 8, None)
-        and out[1].send_cancel_id == 8
-        and out[1].publish_kind is None
+    out = step(State("ready", 8, "work", None), Event("cancel", job_id=8))
+    assert out[0] == State("ready", 8, "work", None) and out[1].actions == (
+        Action("send_cancel", 8),
     )
 
 
 @claim
 def cancel_acknowledgement_dispatches_successor() -> None:
-    out = step(State("ready", None, 8, None), Event("cancelled", job_id=8, next_id=9))
-    assert (
-        out[0].active_id == 9
-        and out[1].publish_kind == "cancelled"
-        and out[1].publish_id == 8
-        and out[1].dispatch_id == 9
+    out = step(State("ready", 8, "work", None), Event("cancelled", job_id=8, next_id=9))
+    assert active_id(out[0]) == 9 and out[1].actions == (
+        Action("publish_cancelled", 8),
+        Action("dispatch", 9),
     )
 
 
@@ -244,33 +261,33 @@ def stale_stage_timeout_has_no_effects(state: State, event: Event) -> None:
 
 @claim
 def stopping_timeout_requests_termination() -> None:
-    out = step(State("stopping", None, 8, None, True), Event("timeout", stage="stopping"))
+    out = step(State("stopping", 8, "work", None, True), Event("timeout", stage="stopping"))
     assert (
         out[0].phase == "terminating"
-        and out[0].active_id == 8
-        and out[1].deadline_stage == "terminating"
-        and out[1].terminate
+        and active_id(out[0]) == 8
+        and out[1].actions == (Action("deadline", stage="terminating"), Action("terminate"))
     )
 
 
 @claim
 def terminating_timeout_requests_kill() -> None:
-    out = step(State("terminating", None, 8, "failed", True), Event("timeout", stage="terminating"))
+    out = step(
+        State("terminating", 8, "work", "failed", True), Event("timeout", stage="terminating")
+    )
     assert (
         out[0].phase == "killing"
-        and out[0].active_id == 8
-        and out[1].deadline_stage == "killing"
-        and out[1].kill
+        and active_id(out[0]) == 8
+        and out[1].actions == (Action("deadline", stage="killing"), Action("kill"))
     )
 
 
 @claim
 def killing_timeout_marks_unretired() -> None:
-    out = step(State("killing", None, 8, "failed", True), Event("timeout", stage="killing"))
+    out = step(State("killing", 8, "work", "failed", True), Event("timeout", stage="killing"))
     assert (
         out[0].phase == "unretired"
-        and out[0].active_id == 8
-        and out[1].clear_deadline
+        and active_id(out[0]) == 8
+        and out[1].actions == (Action("clear_deadline"),)
         and close_problem(out[0]) is not None
     )
 
@@ -319,41 +336,48 @@ def first_causal_error_is_preserved(state: State, event: Event) -> None:
 @claim
 def successful_probe_admits_work_with_idle_slot(next_id: Optional[int]) -> None:
     out = step(
-        State("probing", 1, 1, None), Event("probe_result", job_id=1, success=True, next_id=next_id)
+        State("probing", 1, "active_probe", None),
+        Event("probe_result", job_id=1, success=True, next_id=next_id),
     )
     assert (
         out[0] == State("ready", None, None, None)
         and admitting(out[0])
-        and out[1] == Effects(publish_kind="result", publish_id=1)
+        and out[1].actions == (Action("publish_result", 1),)
     )
 
 
 @claim
 def cancelled_startup_exit_publishes_cancellation() -> None:
     out = step(
-        State("terminating", 1, 1, None, True), Event("exited", exit_code=-15, error="signal")
+        State("terminating", 1, "active_probe", None, True),
+        Event("exited", exit_code=-15, error="signal"),
     )
     assert (
         out[0].phase == "retiring"
         and out[0].error is None
-        and out[1].publish_kind == "cancelled"
-        and out[1].publish_id == 1
-        and out[1].queue_kind == "cancel"
-        and out[1].cleanup
+        and out[1].actions
+        == (
+            Action("clear_deadline"),
+            Action("publish_cancelled", 1),
+            Action("cancel_queued"),
+            Action("cleanup"),
+        )
     )
 
 
 @claim
 def startup_exit_publishes_probe_failure() -> None:
-    out = step(State("starting", 7, None, None), Event("exited", error="worker exited"))
+    out = step(State("starting", 7, "queued_probe", None), Event("exited", error="worker exited"))
     assert (
         out[0].phase == "retiring"
         and out[0].error == "worker exited"
-        and out[1].publish_kind == "failure"
-        and out[1].publish_id == 7
-        and out[1].publish_error == "worker exited"
-        and out[1].queue_kind == "fail"
-        and out[1].cleanup
+        and out[1].actions
+        == (
+            Action("clear_deadline"),
+            Action("publish_failure", 7, "worker exited"),
+            Action("fail_queued", error="worker exited"),
+            Action("cleanup"),
+        )
     )
 
 
@@ -370,8 +394,8 @@ def poll_after_terminal_cleanup(state: State) -> None:
 @mutation(_shutdown, detects=(shutdown_does_not_cleanup_live_process,))
 def cleanup_before_physical_exit() -> None:
     change(
-        Effects(deadline_stage="stopping", send_shutdown=True),
-        to=Effects(deadline_stage="stopping", cleanup=True),
+        Effects((Action("deadline", stage="stopping"), Action("send_shutdown"))),
+        to=Effects((Action("deadline", stage="stopping"), Action("cleanup"))),
     )
 
 
@@ -391,9 +415,9 @@ def completion_hands_off_only_to_selected_job(active: int, next_job: int, later:
     first = successor(active, None, active, True)
     selected = successor(active, first, next_job, True)
     retained = successor(active, selected, later, True)
-    state = State("ready", None, active, None)
-    after, action = step(state, Event("result", active, next_id=retained))
-    assert action.publish_id == active and action.dispatch_id == next_job
+    state = State("ready", active, "work", None)
+    after, effects = step(state, Event("result", active, next_id=retained))
+    assert effects.actions == (Action("publish_result", active), Action("dispatch", next_job))
     assert dispatch_allowed(after, next_job, True)
     assert not dispatch_allowed(after, active, True)
 
@@ -401,7 +425,14 @@ def completion_hands_off_only_to_selected_job(active: int, next_job: int, later:
 @claim
 def delayed_dispatch_requires_current_waiter(state: State, job: int, queued: bool) -> None:
     assert dispatch_allowed(state, job, queued) == (
-        state.active_id == job and queued and state.phase in ("probing", "ready")
+        active_id(state) == job
+        and queued
+        and (
+            state.phase == "probing"
+            and state.owner_role == "active_probe"
+            or state.phase == "ready"
+            and state.owner_role == "work"
+        )
     )
 
 
@@ -412,4 +443,25 @@ def requeue_finishing_owner(active: Optional[int], candidate: int) -> None:
 
 @mutation(dispatch_allowed, detects=(delayed_dispatch_requires_current_waiter,))
 def send_superseded_job(state: State, identity: int) -> None:
-    change(state.active_id == identity, to=True)
+    change(state.owner_id == identity, to=True)
+
+
+@claim
+def launch_and_probe_are_deadline_ordered(job: int) -> None:
+    starting, launch = step(new(), Event("launch", job_id=job))
+    probing, hello = step(starting, Event("hello"))
+    assert launch.actions == (Action("deadline", stage="starting"), Action("launch"))
+    assert hello.actions == (Action("clear_deadline"), Action("dispatch", job))
+    assert active_id(probing) == job
+
+
+@claim
+def idle_exit_settles_queue_before_cleanup(error: str) -> None:
+    state = State("ready", None, None, None)
+    after, effects = step(state, Event("exited", error=error))
+    assert after.error == error
+    assert effects.actions == (
+        Action("clear_deadline"),
+        Action("fail_queued", error=error),
+        Action("cleanup"),
+    )

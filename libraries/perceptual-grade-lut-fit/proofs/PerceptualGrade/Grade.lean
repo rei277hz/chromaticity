@@ -53,10 +53,10 @@ structure Grade where
   warp : ℝ → ℝ
   density : ℝ → ℝ
   tone : ℝ → ℝ
+  initial : ℝ
   region : ℝ → ℝ
   weight : ℝ → ℝ
   lift : ℝ
-  fade : ℝ
   tint : ℝ → ℝ × ℝ
   contrast : ℝ
   saturation : ℝ
@@ -73,8 +73,9 @@ structure ValidGrade (g : Grade) : Prop where
   warp : CertifiedSpline g.warp g.revolution
   density : ∀ h, 0 < g.density h
   tone : CertifiedSpline g.tone (Set.Ici 0)
-  fade : 0 < g.fade
-  lift : g.lift ∈ Set.Ico 0 1
+  tone_zero : g.tone 0 = 0
+  initial : 0 < g.initial
+  lift : g.lift ∈ Set.Icc 0 1
   contrast : 0 < g.contrast
   saturation : 0 < g.saturation
   region : ∀ t, |g.region t| ≤ 2
@@ -82,29 +83,24 @@ structure ValidGrade (g : Grade) : Prop where
 
 def openStages (g : Grade) : List Stage :=
   [matStage g.enter, exact (chartEnter g.fl g.aw g.gamma), polar g.sourceHue,
-   rayStage g.revolution g.warp id (fun h _ => g.density h),
-   rayStage Set.univ id g.tone (fun _ _ => 1),
+   warpStage g.revolution g.warp g.density,
+   exact (tonePixel g.tone g.initial),
    regionalStage g.region g.weight,
-   back (polar g.warpedHue), liftStage g.lift g.fade, toningStage g.aw g.tint,
+   back (polar g.warpedHue), liftStage (blackRatio g.lift) (blackEnd g.lift), toningStage g.tint,
    polar g.finalHue, satStage g.contrast g.saturation g.pivot,
    exact (latePixel g.ev g.protection),
    back (polar g.finalHue), exact (chartLeave g.fl g.aw g.gamma), matStage g.leave]
-
-theorem ray_exact {domain : Set ℝ} {angle magnitude : ℝ → ℝ} {gain : ℝ → ℝ → ℝ}
-    (ha : StrictMonoOn angle domain) (hm : StrictMonoOn magnitude (Set.Ici 0))
-    (hg : ∀ h t, 0 < gain h t) :
-    reversible (rayStage domain angle magnitude gain) :=
-  ⟨fun _ _ _ => ray_forward, fun _ _ _ => ray_inverse ha hm hg⟩
 
 theorem grade_stages_exact {g : Grade} (h : ValidGrade g) :
     ∀ s ∈ openStages g, reversible s := by
   simp only [openStages, List.forall_mem_cons, List.not_mem_nil, false_implies,
     forall_const, and_true]
   exact ⟨matrix_exact h.enter, exact_of_left (chart_left_inverse h.fl h.aw h.gamma),
-    polar_exact _, ray_exact h.warp.strict (strictMono_id.strictMonoOn _) (fun hue _ => h.density hue),
-    ray_exact (strictMono_id.strictMonoOn _) h.tone.strict (fun _ _ => zero_lt_one),
+    polar_exact _, ⟨fun _ _ _ => warp_forward h.density, fun _ _ _ => warp_inverse h.warp.strict h.density⟩,
+    ⟨fun _ _ _ a b => a.symm.trans b,
+     fun _ _ _ a b => tone_injective h.tone.strict h.tone_zero h.initial (a.trans b.symm)⟩,
     regional_exact g.region g.weight,
-    back_exact (polar_exact _), black_exact h.fade h.lift.1 h.lift.2, toning_exact h.aw _,
+    back_exact (polar_exact _), black_exact (black_bounds h.lift).1 (black_bounds h.lift).2.1 (black_bounds h.lift).2.2, toning_exact _,
     polar_exact _, saturation_exact h.contrast h.saturation _,
     exposure_exact _ _, back_exact (polar_exact _),
     exact_of_left (chart_right_inverse h.fl h.aw h.gamma), matrix_exact h.leave⟩

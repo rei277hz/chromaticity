@@ -1,40 +1,13 @@
-
-// One opened chart for the entire grade. Coordinates are signed J_A, a, b.
-__DEVICE__ float pg_opponent_gain(float a, float b) {
-    float c = pg_hypot(a, b);
-    if (c == 0.0f) return 1.0f;
-    float x = a / c, y = b / c;
-    float c2 = x*x - y*y, s2 = 2.0f*x*y;
-    float c3 = c2*x - s2*y, s3 = s2*x + c2*y;
-    float c4 = c2*c2 - s2*s2, s4 = 2.0f*c2*s2;
-    float e = 1.0f-.0582f*x-.0258f*c2-.1347f*c3+.0289f*c4
-                   -.1475f*y-.0308f*s2+.0385f*s3+.0096f*s4;
-    return (1204.0f / PG_AW) * e;
-}
-
+// Signed ACES JMh. Open the response tangentially in t above r = 0.5.
 __DEVICE__ float pg_response(float cone) {
-    float p = _powf(PG_FL * _fabs(cone), .42f);
-    // Continue tangentially above a response magnitude of 200. Combining
-    // opening and encoding avoids subtracting nearly equal values at 400.
-    float r = p <= 27.13f ? 400.0f*p/(27.13f+p) : 100.0f*(1.0f+p/27.13f);
+    float t = _powf(PG_FL * _fabs(cone), .42f) / 27.13f;
+    float r = t <= 1.0f ? t / (1.0f+t) : .25f*(1.0f+t);
     return cone < 0.0f ? -r : r;
 }
 
 __DEVICE__ float pg_expand(float response) {
     float r = _fabs(response);
-    float p = r <= 200.0f ? 27.13f*r/(400.0f-r) : 27.13f*(.01f*r-1.0f);
-    float cone = _powf(p, 50.0f/21.0f) / PG_FL;
+    float t = r <= .5f ? r / (1.0f-r) : 4.0f*r-1.0f;
+    float cone = _powf(27.13f*t, 50.0f/21.0f) / PG_FL;
     return response < 0.0f ? -cone : cone;
-}
-
-__DEVICE__ float pg_brightness(float3 q) {
-    return pg_hypot(q.x, _sqrtf(PG_HK * pg_hypot(q.y, q.z)));
-}
-
-// Positive solution of (gain*J_A)^2 + 66*gain*C = target^2.
-// Divide by the target first to avoid squaring HDR coordinates.
-__DEVICE__ float3 pg_ray(float3 q, float target) {
-    if (target == 0.0f) return color_zero3();
-    float halfChroma = (.5f * PG_HK) * pg_hypot(q.y, q.z) / target;
-    return q * (target / (pg_hypot(q.x, halfChroma) + halfChroma));
 }

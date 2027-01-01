@@ -2,10 +2,11 @@
 
 ## Blender
 
-Both hosts use the same PG 0.1 model. In Blender, start in **Linear**
+Both hosts use the same PG 0.1.3 model. In Blender, start in **Linear**
 with exposure and white balance. Use **Warp** to rotate a hue or adjust
-its density. **Tone** sets the brightness curve and **Black Level** lifts
-the deepest shadows. Use **Toning** to tint five lightness regions.
+its density. Set the lightness curve in **Tone**. Use **Toe Lift EV**
+for shadow detail and **Black Level** for the floor. Use **Toning** to
+tint five lightness regions.
 
 Adjust **Appearance** while watching skin, neutrals and saturated objects.
 The **Exposure** sliders in Warp use the resulting hue, so revisit them
@@ -28,7 +29,9 @@ global and regional saturation, then revisit exposure by hue.
 To undo an open Grade, copy its settings to a second node and choose
 **Open Inverse**. Both open modes ignore Output. The inverse requires an
 invertible Linear matrix, so keep both spreads above −100% and avoid
-aligning the two color axes.
+aligning the two color axes. Keep the source available. Extreme signed
+colors can lose precision when the graded result is stored in a
+floating-point image, even with matching inverse settings.
 
 For a final compression pass, choose **Forward ACEScg AP1**,
 **Forward Rec.2020** or **Forward Rec.709** and increase **Compression

@@ -144,8 +144,8 @@ def release():
 
 
 def test_hit_regions():
-    first = SimpleNamespace(bl_idname=nodes.NODE_TYPES[nodes.SHADER_TREE])
-    second = SimpleNamespace(bl_idname=nodes.STACK_NODE_TYPES[nodes.SHADER_TREE])
+    first = SimpleNamespace(bl_idname=nodes.NODE_TYPES[nodes.SHADER_TREE], select=True)
+    second = SimpleNamespace(bl_idname=nodes.STACK_NODE_TYPES[nodes.SHADER_TREE], select=True)
 
     def editor(active, x, y, scale=1):
         region = SimpleNamespace(type="UI", x=x, y=y,
@@ -170,7 +170,9 @@ def test_hit_regions():
     left.spaces.active.show_region_ui = True
     left.regions[0].width = 1
     assert nodes._gesture_target_at(window, 50, 100) is None
-    right.spaces.active.edit_tree.nodes.active = SimpleNamespace(bl_idname="ShaderNodeValue")
+    second.select = False
+    assert nodes._gesture_target_at(window, 900, 300) is None
+    right.spaces.active.edit_tree.nodes.active = SimpleNamespace(bl_idname="ShaderNodeValue", select=True)
     assert nodes._gesture_target_at(window, 900, 300) is None
 
 

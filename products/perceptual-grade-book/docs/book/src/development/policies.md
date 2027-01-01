@@ -99,7 +99,7 @@ A midpoint lies between 5% and 95% of its destination interval, and all
 primary and midpoint density gains are positive. These constraints let
 the inverse locate a unique half-sector, recover the source hue and undo
 the density gain. Warp Exposure runs after global saturation. Its common
-positive gain preserves the ratio used by Neutral Protection.
+positive gain preserves the ratio used by **Exposure · Protect Gray**.
 
 ![Blender Warp authoring](../assets/illustrations/grade-policy/10-warp-authoring-sequence.svg)
 
@@ -476,7 +476,7 @@ only `closed` has the absorbing-state border.
 One selector switches each native Grade kernel between two parameter banks.
 Each bank contains one 512×1 RGBA32F image, or 8,192 bytes of pixel data.
 The image stores conversion matrices, Tone anchors and spline coefficients,
-stage flags, Warp anchors and interpolation coefficients, Neutral Protection,
+stage flags, Warp anchors and interpolation coefficients, the Warp Exposure protection threshold,
 five Toning targets and the Appearance controls. Output edits leave both banks untouched.
 
 Publication stages the inactive image while readers use the active one.
@@ -667,7 +667,7 @@ fingerprint version makes older receipts stale while keeping their valid baked
 Images selectable.
 
 The bake settings digest uses the same Linear, Tone, and Grade field lists as
-the host. It records Warp anchors and Neutral Protection, Tone controls,
+the host. It records Warp anchors and the Warp Exposure protection threshold, Tone controls,
 five Toning targets, Appearance controls, and Output settings. The
 target, its enabled Stack entries, and live upstream Grades or Stacks
 therefore contribute their numerical settings to the receipt.
@@ -1086,7 +1086,7 @@ Runtime and installed tests check the observations supplied by Blender.
   exercise selection among queued tasks, resource ownership, and completion
   polling. Installed Blender tests exercise publication and recovery with
   real Grade and Stack nodes.
-* The PG 0.1 Lean proofs check real-arithmetic properties of the Linear map,
+* The PG 0.1.3 Lean proofs check real-arithmetic properties of the Linear map,
   spline, regional saturation and Output. Numerical parity tests exercise finite
   precision. The Warp certificate checks wrapped hue gaps and one full turn.
 * Runtime Grade preparation tests cover numerical preparation followed by image
@@ -1209,7 +1209,7 @@ The links below open the policy implementations, formal requirements, and
 runtime consumers.
 
 * Preparation scheduler: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/preparation.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/preparation_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/preparation.py).
-* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [PG 0.1 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/pg01_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
+* Warp authoring checks the complete six-anchor geometry before an edit enters the Grade. [Projection and certificate](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/kernel/warp6.py) · [PG 0.1.3 control limits](https://github.com/rei277hz/chromaticity/blob/main/libraries/perceptual-grade-lut-fit/src/pg013_spec.py) · [Blender RNA tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/native/test_warp_rna.py).
 * The Grade preparation runtime prepares the snapshot and packs its parameter image. [Implementation](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/preparation.py) · [runtime tests](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/tests/runtime/test_grade_preparation.py).
 * Node output: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/policy/node.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/node_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/features/grade/host.py).
 * Helper process: [policy](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/policy/helper.py) · [requirements](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/proofs/helper_proof.py) · [consumer](https://github.com/rei277hz/chromaticity/blob/main/products/perceptual-grade-blender/src/runtime/execution.py).

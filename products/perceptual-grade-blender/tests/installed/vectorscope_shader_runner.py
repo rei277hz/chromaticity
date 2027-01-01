@@ -179,7 +179,7 @@ def runtime_diagnostics():
             "future_done": analysis_active.future.done(),
         },
         "queued_generations": {
-            str(key): value[1].generation for key, value in runtime.queued.items()
+            str(key): entry.ticket.generation for key, entry in runtime.queued.items()
         },
         "scheduler_phase": (None if runtime.coordinator is None
                             else runtime.coordinator.phase),
@@ -398,7 +398,7 @@ def scenario():
                 for item in changed_ids
             ))
         report["scope_update_batches"] = scope_update_batches[-12:]
-        ticket = scheduler_runtime.demands.get(scope_editor_key)
+        ticket = scheduler_runtime.demand(scope_editor_key)
         report["scope_source_epoch"] = scheduler_runtime.source_epochs.get(scope_editor_key)
         report["scope_capture_signature"] = (
             None if ticket is None else ticket.capture_signature
@@ -413,7 +413,7 @@ def scenario():
     scheduler_runtime.invalidate = track_scope_invalidate
 
     def scope_samples_current():
-        ticket = scheduler_runtime.demands.get(scope_editor_key)
+        ticket = scheduler_runtime.demand(scope_editor_key)
         return (
             current()
             and ticket is not None
@@ -502,9 +502,15 @@ def scenario():
 
     def track_scope_publication(key, event, **kwargs):
         effects = original_scope_dispatch(key, event, **kwargs)
-        if key == scope_editor_key and effects.publish:
+        # A retained trace can publish while a newer Grade is already in RNA.
+        # Attribute only the demanded result, using the snapshot that produced it.
+        if (key == scope_editor_key and effects.publish
+                and scheduler_runtime._scope_state(key).published_for_demand):
             timestamp = time.monotonic()
-            settings_signature = nodes._settings_signature_for(shared)
+            settings = scheduler_runtime.payloads[key].settings
+            settings_signature = nodes._signature(
+                shared.id_data.bl_idname, nodes._snapshot_values(settings), settings.space,
+            )
             scope_publications.append({
                 "settings_signature": settings_signature,
                 "generation": event.ticket_generation,
@@ -628,8 +634,10 @@ def scenario():
         assert nodes._gesture_token(window.as_pointer()) is not None, (
             label, "Linear Gizmo drag ended before the plot update",
         )
-        while measure["published_at_ns"] is None:
-            ticket = runtime.demands.get(scope_editor_key)
+        # A dependency notification can invalidate the display between the
+        # publication callback and this timer. Wait for both receipts.
+        while measure["published_at_ns"] is None or not current():
+            ticket = runtime.demand(scope_editor_key)
             preparation = nodes._preparation_runtime
             with preparation._host_lock:
                 host_active = preparation._host_active
@@ -692,8 +700,8 @@ def scenario():
             )
             assert nodes._gesture_token(window.as_pointer()) is not None
             yield 0.01
-        assert current(), (label, "the current Grade has no published trace")
-        ticket = runtime.demands[scope_editor_key]
+        assert runtime.payloads[scope_editor_key].settings == pointer.settings(shared), label
+        ticket = runtime.demand(scope_editor_key)
         samples = runtime._cached_samples(ticket.capture_signature)
         settings = pointer.settings(shared)
         processed = expected_grade.analyze(settings, samples)[0]
@@ -841,10 +849,29 @@ def scenario():
         "Shared Shader scope did not plot both chroma samples before source-white drag",
     )
 
+    def check_mixed_trace(before, edited, target, delta):
+        # Compression can move red and blue in different directions. The gesture
+        # steers the weighted target selected on press, not the brightest bin.
+        pixels = np.column_stack((target.rgb, np.ones(len(target.weights))))
+        to_rec709 = scope_analysis.linear_to_rec709(edited.space)
+
+        def position(settings):
+            rgb = expected_grade.analyze(settings, pixels)[0]
+            cb, cr = scope_analysis._project(rgb[:, :3], np.eye(3), to_rec709)
+            return target.weights @ np.column_stack((cb, cr))
+
+        movement = position(edited) - position(before)
+        assert movement @ delta > 0, ("mixed target moved against drag", movement, delta)
+        ticket = scheduler_runtime.demand(scope_editor_key)
+        samples = scheduler_runtime._cached_samples(ticket.capture_signature)
+        processed = expected_grade.analyze(edited, samples)[0]
+        expected = scope_analysis.analyze(processed, np.eye(3), edited.space)
+        np.testing.assert_allclose(state().rgba, expected, rtol=0., atol=1e-5)
+
     captures = len(capture_jobs)
     baseline = pointer.settings(grade)
     checkpoint("native shared Shader drag")
-    xy = yield from pointer.drag(shared, (-24, 20))
+    xy = yield from pointer.drag(shared, (-24, 20), check_mixed_trace=check_mixed_trace)
     assert (shared.pg_grade.pg_linear.source_x, shared.pg_grade.pg_linear.source_y) == xy
     assert pointer.settings(grade) == baseline
     assert len(capture_jobs) == captures, "Shared Shader drag recaptured unchanged inputs"
@@ -863,7 +890,7 @@ def scenario():
         item.vector = (0.25 if mesh.vertices[loop.vertex_index].co.x < 0 else 0.75, 0.5)
     mesh.update()
     mesh.update_tag()
-    ticket = scheduler_runtime.demands.get(scope_editor_key)
+    ticket = scheduler_runtime.demand(scope_editor_key)
     scope_watch = scheduler_runtime.watches.get(scope_editor_key)
     report["mixed_source_before_wait"] = {
         "capture_jobs": tuple(capture_jobs),
@@ -1038,7 +1065,7 @@ def scenario():
     assert capture_jobs.count("appearance") == appearance_captures == 0
     report["appearance_final_tracks_warp"] = True
 
-    ticket = scheduler_runtime.demands[scope_editor_key]
+    ticket = scheduler_runtime.demand(scope_editor_key)
     samples = scheduler_runtime._cached_samples(ticket.capture_signature)
     settings = pointer.settings(shared)
     processed = expected_grade.analyze(settings, samples)[0]
@@ -1088,7 +1115,7 @@ def scenario():
         vertex.co.x *= 0.5
 
     def coverage():
-        demand = scheduler_runtime.demands[scope_editor_key]
+        demand = scheduler_runtime.demand(scope_editor_key)
         current_samples = scheduler_runtime._cached_samples(demand.capture_signature)
         return 0.0 if current_samples is None else float(current_samples[..., 3].sum())
 
@@ -1098,7 +1125,7 @@ def scenario():
     def coverage_refreshed(previous, weight):
         if not appearance_current() or state().status != "current":
             return False
-        demand = scheduler_runtime.demands[scope_editor_key]
+        demand = scheduler_runtime.demand(scope_editor_key)
         if demand.capture_signature == previous.capture_signature:
             return False
         mass = coverage()
@@ -1110,7 +1137,7 @@ def scenario():
         return np.isclose(mass, original_mass, rtol=.05)
 
     for weight in (1.0, 0.0):
-        previous_ticket = scheduler_runtime.demands[scope_editor_key]
+        previous_ticket = scheduler_runtime.demand(scope_editor_key)
         deform.value = weight
         yield from wait_for(
             lambda: coverage_refreshed(previous_ticket, weight),
@@ -1146,11 +1173,11 @@ def advance():
         runtime = vectorscope_ui._runtime
         scope_key = report.get("scope_editor_key")
         if runtime is not None and scope_key is not None:
-            ticket = runtime.demands.get(scope_key)
+            ticket = runtime.demand(scope_key)
             payload = runtime.payloads.get(scope_key)
             samples = (None if ticket is None else
                        runtime._cached_samples(ticket.capture_signature))
-            trace = runtime.displays.get(scope_key)
+            trace = runtime.linear_plot(scope_key)
             report["scope_failure"] = {
                 "source_epoch": runtime.source_epochs.get(scope_key),
                 "capture_signature": (None if ticket is None

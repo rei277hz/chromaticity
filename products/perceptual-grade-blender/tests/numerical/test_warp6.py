@@ -1,11 +1,11 @@
-"""One-winding Warp, H–K compensation and final-hue exposure."""
+"""One-winding Warp, constant lightness and final-hue exposure."""
 import unittest
 from dataclasses import replace
 
 import numpy as np
 
 from color_tools.kernel.warp6 import (
-    ANCHOR_DEGREES, FIELD_RANGES, Warp6Settings, apply_state, brightness, certificate,
+    ANCHOR_DEGREES, FIELD_RANGES, Warp6Settings, apply_state, certificate,
     expose, project, project_pair, sectors,
 )
 
@@ -50,10 +50,12 @@ class Warp6Tests(unittest.TestCase):
         for j in (-1200., -24., 0., 65., 1050.):
             original = wheel(np.linspace(-180., 180., 3601), j)
             moved = apply_state(original, grade)
-            np.testing.assert_allclose(brightness(moved), brightness(original), rtol=1.e-12)
+            radius = np.hypot(moved[:, 1], moved[:, 2])
+            np.testing.assert_allclose(moved[:, 0]**2 + 50.*radius, j**2 + 50.*20., rtol=1.e-12)
+            np.testing.assert_array_equal(np.sign(moved[:, 0]), np.sign(original[:, 0]))
             np.testing.assert_allclose(apply_state(moved, grade, invert=True), original, atol=5.e-10)
 
-    def test_density_knots_and_hk_compensation(self):
+    def test_density_knots_and_compensated_brightness(self):
         grade = Warp6Settings(radial_density=(50., -50., 100., -40., 0., -5.),
                               midpoint_density=(1., -1., 0., -.5, .5, .25))
         gain = 1. + .01*np.array(grade.radial_density)
@@ -63,7 +65,9 @@ class Warp6Tests(unittest.TestCase):
             moved = apply_state(original, grade)
             radius = np.hypot(moved[:, 1], moved[:, 2])
             np.testing.assert_allclose(radius/moved[:, 0], expected * 20./48.)
-            np.testing.assert_allclose(brightness(moved), brightness(original))
+            np.testing.assert_allclose(moved[:, 0]**2 + 50.*radius, 48.**2 + 50.*20.)
+            self.assertTrue(np.all(moved[expected > 1., 0] < 48.))
+            self.assertTrue(np.all(moved[expected < 1., 0] > 48.))
 
     def test_final_hue_exposure_and_neutral_protection(self):
         grade = Warp6Settings(exposure_stops=(1., -1., 0., .2, -.3, .5), neutral_protection=.25,

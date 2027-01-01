@@ -52,9 +52,16 @@ class LocalizationTests(unittest.TestCase):
     def test_blender_bridge_uses_context_and_default_tooltip_context(self):
         messages = localization.host_messages("zh_CN")
         self.assertEqual(localization.native("property.compression_density"), "Compression Density")
+        self.assertEqual(messages[(localization.CONTEXT, "Gamut Compression")], "色域压缩")
+        self.assertEqual(messages[(localization.CONTEXT, "Compression")], "色域压缩")
+        self.assertEqual(messages[(localization.CONTEXT, "Protection")], "彩度保护")
+        self.assertEqual(messages[(localization.CONTEXT, "Compression Reach")], "压缩范围")
         self.assertEqual(messages[(localization.CONTEXT, "Compression Density")], "压缩密度")
-        self.assertIn("色域边界", localization.tr("tooltip.compression_knee", locale="zh_CN"))
+        self.assertIn("色域边界", localization.tr("tooltip.protection", locale="zh_CN"))
         self.assertEqual(messages[(localization.CONTEXT, "Exposure")], "曝光")
+        self.assertEqual(messages[(localization.CONTEXT, "Exposure · Protect Gray")], "曝光 · 中性色保护")
+        self.assertEqual(messages[(localization.CONTEXT, "White Contrast")], "参考白对比度")
+        self.assertEqual(localization.tr("tone.white", locale="zh_CN"), "参考白")
         self.assertEqual(messages[(localization.CONTEXT, "Grade")], "调色")
         self.assertEqual(
             messages[("*", "Exposure in stops. +1 doubles linear RGB values.")],

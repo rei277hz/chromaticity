@@ -88,6 +88,12 @@ class GizmoGeometryTests(unittest.TestCase):
             self.assertAlmostEqual(width / .8, height / .9)
             self.assertGreater(min(width, height), 0.)
             self.assertEqual(set(box["output_sliders"]), set(self.settings.OUTPUT_LIMITS))
+            previous = box["rect"][0]
+            for name in ("compression_enabled", "clip_negative", "affected_only"):
+                x0, y0, w, h = box[name]
+                self.assertGreater(x0, previous)
+                self.assertTrue(self.geometry.contains(box["rect"], (x0 + w, y0 + h)))
+                previous = x0 + w
             self.assertLess(box["output_tab"][0] + box["output_tab"][2], box["reset_page"][0])
             self.assertLess(box["reset_page"][0] + box["reset_page"][2], box["close"][0])
             for field, (left, bottom, w, h) in box["output_sliders"].items():
@@ -117,7 +123,8 @@ class GizmoGeometryTests(unittest.TestCase):
                 display = self.display
                 with (patch.multiple(display, _lines=Mock(), _text=Mock(), _circle=Mock()),
                       patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-                    display._draw_output_controls(box, self.settings.OutputSettings(), field, box["scale"])
+                    display._draw_output_controls(box, self.settings.OutputSettings(),
+                                                  field, box["scale"])
                     display._circle.assert_any_call(
                         (x + width * position, y + height * .25), 4. * box["scale"],
                         display._PALETTE["C"], 2 * box["scale"],
@@ -134,7 +141,7 @@ class GizmoGeometryTests(unittest.TestCase):
 
     def test_exact_tone_at_all_drag_targets_and_fixed_white(self):
         for ev in ((0., 0., 0.), (-1., .5, -1.), (2., -.25, 1.)):
-            tone = self.settings.ToneSettings(input_ev=ev, shadow_contrast=.8)
+            tone = self.settings.ToneSettings(input_ev=ev)
             model = self.geometry.tone_model(tone)
             sources, targets = self.geometry.tone_anchor_levels(model)
             self.assertEqual(sources[2], 1.)
@@ -142,58 +149,89 @@ class GizmoGeometryTests(unittest.TestCase):
             self.assertEqual(self.geometry.tone_peak_j(tone), targets[-1])
             np.testing.assert_allclose(model.remap(sources*100.), targets*100., atol=1e-10)
 
-    def test_only_the_four_knots_control_the_spline(self):
+    def test_shadow_arc_and_remaining_knots_control_the_spline(self):
         g = self.tone_geometry
         for ev in ((0., 0., 0.), (1., -.75, 1.), (-.5, .5, -1.)):
-            tone = self.settings.ToneSettings(input_ev=ev, shadow_contrast=.8, midtone_contrast=1.3, white_contrast=-1.)
+            tone = self.settings.ToneSettings(input_ev=ev, midtone_contrast=1.3, white_contrast=-1.)
             model = self.geometry.tone_model(tone)
             peak = self.geometry.tone_peak_j(tone)
             for box in self.tone_boxes():
                 with self.subTest(size=box["size"], scale=box["scale"], ev=ev):
                     rect, scale = box["curve"], box["scale"]
                     hit = partial(g.control_at, box, tone, 1)
-                    fields = ("input_low_midtones_ev", "input_midtones_ev", "white_contrast", "input_highlights_ev")
-                    for i, name in enumerate(fields, 1):
-                        point = self.geometry.curve_point(rect, model.source[i], model.target[i], peak)
+                    fields = ("toe_lift_ev", "input_midtones_ev", "white_contrast", "input_highlights_ev")
+                    sources, targets = self.geometry.tone_anchor_levels(model)
+                    for i, name in enumerate(fields):
+                        point = self.geometry.curve_point(rect, sources[i], targets[i], peak)
                         self.assertEqual(hit(point), name)
                     curves = g.segments(rect, tone)
                     np.testing.assert_allclose(curves[:-1, -1], curves[1:, 0])
                     self.assertAlmostEqual(curves[-1, -1, 0],
                                            rect[0] + rect[2] * min(1., model.source[-1] / peak))
                     self.assertLessEqual(curves[-1, -1, 1], rect[1] + rect[3] + 1.e-9)
-                    for curve in curves:
+                    for segment, curve in enumerate(curves):
                         # Very short intervals can be covered by their anchor circles.
                         midpoint = curve[len(curve) // 2]
                         if min(math.dist(endpoint, midpoint) for endpoint in (curve[0], curve[-1])) > 7 * scale:
-                            self.assertEqual(hit(midpoint), "exposure")
+                            self.assertEqual(hit(midpoint), "toe_lift_ev" if segment < 2 else "exposure")
 
-    def test_black_disc_and_arrows_are_independent_of_curve_background(self):
+    def test_black_level_is_the_left_endpoint_and_moves_vertically(self):
         g = self.tone_geometry
         maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
         for box in self.tone_boxes():
-            rect, scale = box["curve"], box["scale"]
+            rect = box["curve"]
             x, y, side, _ = rect
-            tone = self.settings.ToneSettings()
-            hit = partial(g.control_at, box, tone, 1)
-            self.assertEqual(hit((x + .75 * side, y + .2 * side)), "exposure")
-            self.assertIsNone(hit((x + .75 * side, y - 10 * scale)))
             for fraction in (0., .8, 1.):
                 value = fraction * maximum
-                bx, by = g.black_point(rect, value)
-                self.assertAlmostEqual(bx, x + .25 * side * fraction)
-                self.assertEqual(by, y + .75 * side)
-                hit = partial(g.control_at, box, replace(tone, merged_black_level=value), 1)
-                for dx in (-15, -14, 0, 14, 15):
-                    for dy in (-10, 0, 10):
-                        self.assertEqual(hit((bx + dx * scale, by + dy * scale)), "merged_black_level")
-                self.assertEqual(hit((bx, by + 11 * scale)), "exposure")
-                self.assertEqual(hit((bx, by - 11 * scale)), "exposure")
-                self.assertEqual(hit((bx + 16 * scale, by)), "exposure")
-                if fraction == 0.:
-                    self.assertIsNone(hit((bx - 16 * scale, by)))
-            lifted = replace(tone, merged_black_level=maximum * .8)
-            bx, _ = g.black_point(rect, lifted.merged_black_level)
-            self.assertNotEqual(g.control_at(box, lifted, 1, (bx, y + .2 * side)), "merged_black_level")
+                tone = self.settings.ToneSettings(merged_black_level=value)
+                point = g.black_point(rect, value)
+                hit = partial(g.control_at, box, tone, 1)
+                self.assertEqual(hit(point), "merged_black_level")
+                np.testing.assert_allclose(g.segments(rect, tone)[0, 0], point)
+                self.assertEqual(point[0], x)
+                self.assertEqual(hit((x + .25 * side * fraction, y + .75 * side)), "exposure")
+                self.assertEqual(g.drag_value("merged_black_level", value, side, 0., rect, tone), value)
+                target = g.drag_value("merged_black_level", value, 0., 3., rect, tone)
+                self.assertAlmostEqual(g.black_point(rect, target)[1], min(point[1] + 3., g.black_point(rect, maximum)[1]))
+
+    def test_high_black_floor_does_not_hide_the_toe_target(self):
+        g = self.tone_geometry
+        tone = self.settings.ToneSettings(input_ev=(0., -8., 0.), merged_black_level=self.kernel.pg014_spec.MAX_BLACK)
+        sources, targets = self.geometry.tone_anchor_levels(self.geometry.tone_model(tone))
+        for box in self.tone_boxes():
+            rect = box["curve"]
+            floor = g.black_point(rect, tone.merged_black_level)
+            toe = self.geometry.curve_point(rect, sources[0], targets[0], self.geometry.tone_peak_j(tone))
+            self.assertEqual(g.control_at(box, tone, 0, floor), "merged_black_level")
+            self.assertEqual(g.control_at(box, tone, 0, toe), "toe_lift_ev")
+
+    def test_toe_drag_moves_six_ev_per_height_and_pins_upper_curve(self):
+        g = self.tone_geometry
+        for level in (0., 15., self.kernel.pg014_spec.MAX_BLACK):
+            for ev in (-4., 0., 2.):
+                tone = self.settings.ToneSettings(input_ev=(ev, .25, 0.), merged_black_level=level)
+                model = self.geometry.tone_model(tone)
+                for side in (120., 300., 640.):
+                    rect = (0., 0., side, side)
+                    for change in (-1., 0., .035, 1.):
+                        value = g.drag_value("toe_lift_ev", ev, side, change * side / 6., rect, tone)
+                        self.assertAlmostEqual(value, ev + change)
+                        edit = replace(tone, input_ev=(value, .25, 0.))
+                        edited = self.geometry.tone_model(edit)
+                        np.testing.assert_allclose(edited.slopes[2:], model.slopes[2:])
+                        np.testing.assert_array_equal(g.segments(rect, edit)[2:], g.segments(rect, tone)[2:])
+                        self.assertEqual(g.drag_value("toe_lift_ev", ev, 0., 0., rect, edit), ev)
+
+    def test_toe_drag_respects_ev_range_and_midtone_gap(self):
+        g = self.tone_geometry
+        rect = (0., 0., 300., 300.)
+        for mid in (-8., 1.):
+            tone = self.settings.ToneSettings(input_ev=(0., mid, 0.))
+            low, high = g.toe_limits(tone)
+            self.assertEqual(g.drag_value("toe_lift_ev", 0., 0., -900., rect, tone), low)
+            self.assertEqual(g.drag_value("toe_lift_ev", 0., 0., 900., rect, tone), high)
+            self.assertEqual(low > g.TONE_LIMITS[0][0], mid < 0.)
+            replace(tone, input_ev=(low, mid, 0.))
 
     def test_no_control_in_the_gap_between_plots(self):
         for box in self.tone_boxes():
@@ -208,14 +246,14 @@ class GizmoGeometryTests(unittest.TestCase):
         tone = self.settings.ToneSettings()
         model = self.geometry.tone_model(tone)
         self.assertEqual(g.KNOT_FIELDS, (
-            ("input_low_midtones_ev", "shadow_contrast"),
+            ("toe_lift_ev",),
             ("input_midtones_ev", "midtone_contrast"),
             ("white_contrast",), ("input_highlights_ev",),
         ))
         for box in self.tone_boxes():
             rect = box["curve"]
             width = rect[2]
-            for index, fields in enumerate(g.KNOT_FIELDS):
+            for index, fields in enumerate(g.KNOT_FIELDS[1:], 1):
                 for name in fields:
                     drag = partial(g.drag_value, name, 0., rect=rect, tone=tone)
                     if name.endswith("_contrast"):
@@ -238,11 +276,11 @@ class GizmoGeometryTests(unittest.TestCase):
                         edited = self.geometry.tone_model(replace(tone, input_ev=tuple(values)))
                         self.assertAlmostEqual(edited.source[index + 1] - model.source[index + 1],
                                                -.01 * self.geometry.tone_peak_j(tone))
-                    low, high = self.kernel.pg01_spec.LIMITS[name]
+                    low, high = self.kernel.pg014_spec.LIMITS[name]
                     self.assertAlmostEqual(drag(width * 5, width * 5), high)
                     self.assertAlmostEqual(drag(-width * 5, -width * 5), low)
             maximum = self.settings.TONE_LIMITS["merged_black_level"][1]
-            self.assertAlmostEqual(g.drag_value("merged_black_level", 0., .125 * width, 0., rect, tone),
+            self.assertAlmostEqual(g.drag_value("merged_black_level", 0., 0., width * maximum / (2. * g.TONE_J[-1]), rect, tone),
                                    maximum / 2.)
             self.assertEqual(g.drag_value("exposure", 0., width, -width, rect, tone),
                              self.geometry.EXPOSURE_RANGE[1])
@@ -256,9 +294,9 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_regional_contours_match_the_grade_at_post_tone_brightness(self):
         g = self.distribution_geometry
         rect = (0., 0., 1., 1.)
-        levels = np.linspace(.01, self.kernel.pg01_spec.REGIONAL_PEAK, 501)
+        levels = np.linspace(.01, self.kernel.pg014_spec.REGIONAL_PEAK, 501)
         samples = np.broadcast_to(g._SAMPLES[:, None, :], (len(g._SAMPLES), len(levels), 3))
-        ray = self.kernel.warp6.ray(samples, levels[None, :])
+        ray = samples * levels[None, :, None]
         for shadow, highlight, contrast, stops in (
                 (2., -2., 1., 0.), (-2., 2., .1, .625), (.75, -.6, 4., -1.5)):
             appearance = self.settings.AppearanceSettings(contrast, stops, shadow, highlight)
@@ -308,7 +346,7 @@ class GizmoGeometryTests(unittest.TestCase):
         positions = np.array((.25, .5, .75))
         samples = np.zeros((3, 3))
         samples[:, 0] = 50.
-        samples[:, 1] = 50. * self.kernel.pg01_spec.SATURATION_PIVOT * np.array((.5, 1., 2.))
+        samples[:, 1] = 50. * self.kernel.pg014_spec.SATURATION_PIVOT * np.array((.5, 1., 2.))
         for contrast, stops in ((.1, -2.), (.1, 2.), (1., 0.), (1., -1.),
                                 (1.75, .375), (4., -2.), (4., 2.)):
             appearance = self.settings.AppearanceSettings(saturation_contrast=contrast, saturation_stops=stops)
@@ -382,7 +420,7 @@ class GizmoGeometryTests(unittest.TestCase):
     def test_saturation_axis_labels_show_raw_values_and_regional_readouts_show_stops(self):
         display = self.display
         settings = self.kernel.Settings()
-        p = self.kernel.pg01_spec.SATURATION_PIVOT
+        p = self.kernel.pg014_spec.SATURATION_PIVOT
         for rect, scale in self.distribution_plots():
             box = self.geometry.layout("TONE", 1200 * scale, 900 * scale, scale)
             box["appearance"] = rect
@@ -399,13 +437,68 @@ class GizmoGeometryTests(unittest.TestCase):
                     readout = display._tone_readout(name, settings.linear, settings.tone, settings.appearance)
                     self.assertIn("+0.000 stops", readout)
 
+    def test_clock_only_marks_retained_previews_and_errors_stay_visible(self):
+        display = self.display
+        box = self.geometry.layout("TONE", 1200, 900)
+        settings = self.kernel.Settings()
+        state = SimpleNamespace(status="updating", error=None, rgba=None, tone_histogram=None,
+                                warp=None, output=None, appearance=None, appearance_status="updating")
+        with (patch.dict(sys.modules, gpu=Mock()),
+              patch.multiple(display, _fill=Mock(), _text=Mock(), _lines=Mock(), _circle=Mock(),
+                             _draw_regional_contours=Mock(), _contrast_caps=Mock()),
+              patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+            self.assertFalse(display._stale_preview(None))
+            self.assertFalse(display._stale_preview(state))
+            display._draw_status(box, None)
+            display._draw_status(box, state)
+            display._text.assert_not_called()
+            display._draw_appearance(box, state, "grade", settings.tone, settings.appearance, None)
+            self.assertFalse(any("Updating" in call.args[0] for call in display._text.call_args_list))
+            for field in ("rgba", "tone_histogram", "warp", "output", "appearance"):
+                setattr(state, field, object())
+                self.assertTrue(display._stale_preview(state))
+                state.status = "preview"
+                self.assertTrue(display._stale_preview(state))
+                state.status = "updating"
+                setattr(state, field, None)
+            state.status = "current"
+            state.appearance = object()
+            for status in ("retained", "preview", "updating"):
+                state.appearance_status = status
+                self.assertTrue(display._stale_preview(state))
+            state.appearance_status = "current"
+            self.assertFalse(display._stale_preview(state))
+            display._draw_header(box, "TONE")
+            display._circle.assert_not_called()
+            display._draw_header(box, "TONE", stale=True)
+            display._circle.assert_called_once()
+            state.status, state.error = "error", "Test failure"
+            display._draw_status(box, state)
+            self.assertIn("Test failure", display._text.call_args.args[0])
+
+    def test_contrast_grips_have_a_horizontal_rail_and_inert_tick(self):
+        display = self.display
+        with patch.multiple(display, _lines=Mock(), _fill_polygon=Mock()):
+            for rect, scale in self.distribution_plots():
+                points = self.distribution_geometry.contrast_handles(
+                    rect, self.kernel.Settings().appearance, scale)
+                display._contrast_caps(points, display._PALETTE["ivory"], scale)
+                left, right, low, high = display._lines.call_args.args[0]
+                self.assertEqual((left, right), (points[0], points[2]))
+                self.assertEqual(left[1], right[1])
+                self.assertEqual(low[0], high[0])
+                self.assertEqual(low[0], points[1][0])
+                self.assertLess(low[1], high[1])
+                self.assertEqual(display._fill_polygon.call_count, 4)
+                display._fill_polygon.reset_mock()
+
     def test_tone_draws_the_active_control_and_no_sliders(self):
         display = self.display
         settings = self.kernel.Settings()
         box = self.geometry.layout("TONE", 1200, 900)
         with (patch.dict(sys.modules, gpu=Mock()),
-              patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(), _text=Mock(),
-                             _contrast_caps=Mock(), _draw_regional_contours=Mock(), _black_disc=Mock(),
+              patch.multiple(display, _fill=Mock(), _fill_polygon=Mock(), _lines=Mock(), _circle=Mock(), _text=Mock(),
+                             _contrast_caps=Mock(), _draw_regional_contours=Mock(), _floor_marker=Mock(),
                              _draw_tone_legend=Mock(), _warp_slider=Mock(), _exposure_slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
             g = self.distribution_geometry
@@ -413,7 +506,7 @@ class GizmoGeometryTests(unittest.TestCase):
                                 ("contrast_left", "Saturation Contrast"), ("contrast_right", "1.000×"),
                                 ("shadow_saturation", "Shadow Saturation"),
                                 ("highlight_saturation", "Highlight Saturation"),
-                                ("input_low_midtones_ev", "Shadow Contrast"),
+                                ("toe_lift_ev", "Toe Lift"),
                                 ("input_midtones_ev", "Midtone Contrast"),
                                 ("white_contrast", "White Contrast"),
                                 ("exposure", "Exposure"), ("merged_black_level", "Black Level")):
@@ -422,14 +515,15 @@ class GizmoGeometryTests(unittest.TestCase):
                 display._draw_tone(box, None, "grade", settings.linear, settings.tone, settings.appearance,
                                    1, mode)
                 self.assertIn(label, display._text.call_args.args[0])
-                if mode == "saturation_stops":
-                    display._fill.assert_any_call(box["appearance"], display._PALETTE["plot_highlight"])
+                fills = [call.args[1] for call in display._fill.call_args_list
+                         if call.args[0] == box["appearance"]]
+                self.assertEqual(fills, [display._PALETTE["plot"]])
                 caps = g.contrast_handles(box["appearance"], settings.appearance, 1.)
                 display._draw_regional_contours.assert_called_with(
                     box["appearance"], 1., settings.appearance, mode)
                 black = self.tone_geometry.black_point(box["curve"], 0.)
                 for icon, point, active in ((display._contrast_caps, caps, mode in g.CONTRAST_HANDLES),
-                                            (display._black_disc, black, mode == "merged_black_level")):
+                                            (display._floor_marker, black, mode == "merged_black_level")):
                     icon.assert_called_with(point, display._PALETTE["orange" if active else "ivory"], 1.)
             display._draw_tone_legend.assert_not_called()
             display._warp_slider.assert_not_called()
@@ -439,7 +533,7 @@ class GizmoGeometryTests(unittest.TestCase):
         display = self.display
         blf = Mock()
         with (patch.dict(sys.modules, blf=blf),
-              patch.multiple(display, _contrast_caps=Mock(), _regional_icon=Mock(), _black_disc=Mock(), _text=Mock())):
+              patch.multiple(display, _contrast_caps=Mock(), _regional_icon=Mock(), _floor_marker=Mock(), _text=Mock())):
             for box in self.tone_boxes():
                 scale = box["scale"]
                 x, y, width, height = box["tone_readout"]
@@ -458,7 +552,7 @@ class GizmoGeometryTests(unittest.TestCase):
                             tr("property.merged_black_level"),
                         ])
                         centers = (display._contrast_caps.call_args.args[0][1],
-                                   display._regional_icon.call_args.args[0], display._black_disc.call_args.args[0])
+                                   display._regional_icon.call_args.args[0], display._floor_marker.call_args.args[0])
                         last = x
                         for (cx, cy), (_, tx, ty, size, _, w) in zip(centers, labels, strict=True):
                             self.assertLess(last, cx)
@@ -476,49 +570,61 @@ class GizmoGeometryTests(unittest.TestCase):
         with (patch.multiple(display, _fill=Mock(), _lines=Mock(), _circle=Mock(),
                              _text=Mock(), _warp_slider=Mock()),
               patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
-            display._draw_warp(box, None, "grade", settings.warp, settings.toning, settings.tone,
-                               5, 1, "midpoint")
+            display._draw_warp(box, None, "grade", settings.warp, settings.toning, 1, "midpoint")
             self.assertEqual(display._warp_slider.call_count, 6)
             strokes = [args.args for args in display._lines.call_args_list if len(tuple(args.args[0])) == 8]
             self.assertEqual(sum(s[1] == display._PALETTE["text"] for s in strokes), 1)
             self.assertGreaterEqual(sum(s[1] == display._PALETTE["orange"] for s in strokes), 5)
 
-    def test_warp_views_share_web_strokes_and_select_trace_and_center(self):
+    def test_warp_rings_show_all_tints_and_only_isolate_the_held_band(self):
         display = self.display
         settings = self.kernel.Settings()
         toning = self.kernel.ToningSettings(targets=((2., -1.), (3., 4.), (-5., 2.), (1., 6.), (.4, 1.)))
         box = self.geometry.layout("WARP", 1200, 900)
         state = SimpleNamespace(warp=tuple(object() for _ in range(6)))
+        colors = ("B", "B", "C", "ivory", "ivory")
 
-        def render(selection):
-            draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock())
+        def render(active=None, held=False, locale="en"):
+            draw = SimpleNamespace(strokes=[], circle=Mock(), slider=Mock(), trace=Mock(), text=Mock())
 
             def record_lines(points, color, width, **_kwargs):
                 draw.strokes.append((tuple(points), color, width))
 
             with (patch.multiple(display, _lines=record_lines, _circle=draw.circle, _fill=Mock(),
-                                 _text=Mock(), _warp_slider=draw.slider, _draw_trace=draw.trace),
-                  patch.object(display.localization, "tr", partial(display.localization.tr, locale="en"))):
+                                 _text=draw.text, _warp_slider=draw.slider, _draw_trace=draw.trace),
+                  patch.object(display.localization, "tr", partial(display.localization.tr, locale=locale))):
                 display._draw_warp(box, state, "grade", settings.warp, toning,
-                                   settings.tone, selection, None, "radial")
-            draw.trace.assert_called_once_with(box["scope"], state.warp[selection], ("grade", "warp"))
+                                   None, "radial", active_ring=active, ring_held=held)
+            draw.trace.assert_called_once_with(box["scope"], state.warp[active if held else -1], ("grade", "warp"))
             draw.slider.assert_called_once_with(
-                box["warp_neutral_protection"], "Neutral Protection", settings.warp.neutral_protection,
+                box["warp_neutral_protection"], display.localization.tr("property.warp_neutral_protection", locale=locale),
+                settings.warp.neutral_protection,
                 (.008, 1.5), box["scale"],
             )
+            if active is not None:
+                label = display.localization.tr("tone." + display.TONING_NAMES[active], locale=locale)
+                self.assertIn((label, display._PALETTE[colors[active]]),
+                              [(call.args[0], call.args[4]) for call in draw.text.call_args_list])
             return draw
 
-        all_view = render(5)
+        self.assertNotIn("warp_tones", box)
+        idle = render()
         x, y, side, _ = box["scope"]
         radius = side / 2
         view = display.warp_geometry.web(settings.warp, toning)
-        for index, (cx, cy) in enumerate(view.centers):
-            with self.subTest(selection=index):
-                selected = render(index)
-                self.assertEqual(selected.strokes, all_view.strokes)
-                self.assertEqual(selected.circle.call_count, all_view.circle.call_count + 1)
+        for active in range(5):
+            hover, held = render(active), render(active, True, "zh_HANS")
+            for draw in (hover, held):
+                self.assertEqual(draw.strokes, idle.strokes)
+            for index, (cx, cy) in enumerate(view.centers):
                 center = x + radius + radius * cx, y + radius + radius * cy
-                selected.circle.assert_any_call(center, 5., display._PALETTE["C"], 2.)
+                tint = display._PALETTE[colors[index]]
+                r = 30. - 6. * index
+                idle.circle.assert_any_call(center, r, tint, 1.4, clip=box["scope"])
+                width = 2.4 if index == active else 1.4
+                hover.circle.assert_any_call(center, r, tint, width, clip=box["scope"])
+                dimmed = tint if index == active else (*tint[:3], .3)
+                held.circle.assert_any_call(center, r, dimmed, width, clip=box["scope"])
 
     def test_linear_page_draws_six_fixed_75_percent_targets_and_four_live_handles(self):
         display = self.display

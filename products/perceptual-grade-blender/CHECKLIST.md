@@ -1,7 +1,9 @@
 # Output Gizmo implementation checklist
 
-- [x] Bind Strength, Knee, Density and Clip Negative to the consuming node.
-- [x] Apply forward-only compression once after the Grade or composed Stack.
+- [x] Bind Gamut Compression, Protection, Compression Reach, Compression Density and Clip Negative to the consuming node.
+- [x] Dim and lock the three sliders when compression is off. Cancel an active drag on disable.
+- [x] Apply forward-only scene compression once after the Grade or composed Stack.
+- [x] Load the PG 0.1.4 JMh capacity for each of the three scene gamuts.
 - [x] Compare actual scene RGB before and after Output for Affected Only.
 - [x] Keep the xy plot, working-space label and controls available on empty Stacks.
 - [x] Preserve alpha and restore normal viewing before save, bake and render.
@@ -26,7 +28,7 @@ buck2 test --remote-only --keep-going \
 buck2 run //tools/ci:format --
 buck2 build --remote-only --show-output \
   '//products/perceptual-grade-blender:extension[zip]' \
-  //products/perceptual-grade-blender:verify_policies
+  //products/perceptual-grade-blender:{verify_policies,pg01_proof}
 sl status
 ```
 

@@ -248,6 +248,10 @@ def run(config, report):
                    key=lambda area: area.width * area.height)
     editor = max((area for area in window.screen.areas if area.type == "NODE_EDITOR"),
                  key=lambda area: area.width * area.height)
+    # Switching workspaces can start shader compilation. Until publication is
+    # admitted, a newly created Grade may have no Color sockets to link.
+    yield from _wait(lambda: not nodes._grade_resources.gate.blocked(),
+                     "shader compilation before building the fixture", timeout=60.)
     grade, plane_height = _make_fixture(window, viewport, editor, nodes, options["source_path"])
     editor_region = _window_region(editor)
     viewport_region = _window_region(viewport)

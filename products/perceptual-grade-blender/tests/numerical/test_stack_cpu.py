@@ -12,7 +12,7 @@ from color_tools.kernel.settings import (
     Settings,
     ToneSettings,
     Warp6Settings,
-    from_pg01,
+    from_pg014,
 )
 from color_tools.kernel.prepare import prepare
 from color_tools.kernel.lut import axis
@@ -30,12 +30,12 @@ def bake_until_receipt(job, expected_quality):
 
 
 class CPUStackLUTTests(unittest.TestCase):
-    def test_stack_vertices_use_the_live_pg01_forward_and_inverse(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "pg01-fixtures.json").read_text())
+    def test_stack_vertices_use_the_live_pg014_forward_and_inverse(self):
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg014-fixtures.json").read_text())
         mixed = {case["name"]: case for case in report["cases"]}
         for name in ("mixed", "inverse"):
             case = mixed[name]
-            settings, _ = from_pg01(case["controls"])
+            settings, _ = from_pg014(case["controls"])
             grade = prepare(settings)
             direction = "INVERSE" if case["inverse"] else "FORWARD"
             job = StackCPUBackend().create_prepared(
@@ -152,6 +152,37 @@ class CPUStackLUTTests(unittest.TestCase):
         self.assertEqual(prepared.diagnostics["inverse_approximate_vertices"], 0)
         self.assertLess(prepared.diagnostics["inverse_max_residual"], 1.)
 
+    def test_inverse_diagnostics_measure_stored_float32_vertices(self):
+        # Strong desaturation makes the inverse generate large signed colors.
+        # Forwarding the unrounded solution misses errors in the published LUT.
+        settings = Settings(space="ACEScg", appearance=AppearanceSettings(
+            saturation_contrast=.1, saturation_stops=-3.,
+            shadow_saturation=-2., highlight_saturation=-2.))
+        grade = prepare(settings)
+        job = StackCPUBackend().create_prepared(
+            (grade,), "ACEScg", True, settings=(settings,), directions=("INVERSE",),
+        )
+        try:
+            prepared = bake_until_receipt(job, "preview")
+        finally:
+            job.close()
+
+        cube = prepared.cube
+        self.assertEqual(cube.values.dtype, np.float32)
+        vertices = cube.values.reshape(-1, 3) @ cube.from_lut.T
+        rgba = np.column_stack((vertices, np.ones(len(vertices))))
+        recovered = grade.forward_rgb(rgba)[:, :3] @ cube.to_lut.T
+        coordinates = axis()[::2].astype(np.float32).astype(np.float64)
+        targets = np.stack(np.meshgrid(coordinates, coordinates, coordinates, indexing="ij"), axis=-1)
+        targets = targets.reshape(-1, 3)
+        tolerance = np.maximum(3.e-5, 1.e-4 * np.max(np.abs(targets), axis=1))
+        residual = np.max(np.abs(recovered - targets), axis=1) / tolerance
+        self.assertGreater(np.max(residual), 1.)
+        self.assertEqual(prepared.diagnostics["inverse_approximate_vertices"],
+                         np.count_nonzero(residual > 1.))
+        np.testing.assert_allclose(prepared.diagnostics["inverse_max_residual"], np.max(residual),
+                                   rtol=1.e-8)
+
     def test_inverse_opens_hdr_targets_without_reapplying_linear(self):
         settings = Settings(space="ACEScg", linear=LinearSettings(exposure=4.),
                             toning=ToningSettings(targets=((20., -10.),) * 5))
@@ -175,7 +206,7 @@ class CPUStackLUTTests(unittest.TestCase):
             warp=Warp6Settings(radial_hue_offset=(4., -3., 1., 0., -2., 3.),
                                exposure_stops=(.5, -.25, .1, .3, -.5, .2),
                                neutral_protection=.6),
-            tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15, shadow_contrast=.25,
+            tone=ToneSettings(input_ev=(.8, .1, -.25), merged_black_level=.15,
                               midtone_contrast=.2, white_contrast=-.4),
             toning=ToningSettings(
                 targets=((.25, .6), (.3, -.5), (1., -.4), (.5, .15), (-.2, .3)),

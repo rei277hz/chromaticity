@@ -3,7 +3,7 @@ import PGDependencies
 namespace PerceptualGrade
 noncomputable section
 
--- The pivot is |J_A| times the fixed raw saturation. At J_A=0 the
+-- The pivot is |J| times the fixed raw saturation. At J=0 the
 -- upper branch is linear, including at zero chroma.
 def sat (a p x : ℝ) : ℝ :=
   if x < p then x*p/(a*(p-x)+x) else p+a*(x-p)

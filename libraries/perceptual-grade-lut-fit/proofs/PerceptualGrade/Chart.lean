@@ -3,7 +3,7 @@ import PGDependencies
 namespace PerceptualGrade
 noncomputable section
 
--- chart.enter uses the odd extension of each positive fractional power.
+-- ok_jmh.enter uses the odd extension of each positive fractional power.
 def signedPow (x p : ℝ) : ℝ := if 0 ≤ x then x^p else -(-x)^p
 
 theorem signed_pow_zero (p : ℝ) (hp : 0 < p) : signedPow 0 p = 0 := by
@@ -91,8 +91,8 @@ theorem opened_reverse {r : ℝ} (hr : 0 ≤ r) : openedMag (expandedMag r) = r 
     rw [expandedMag, ite_eq_right h, openedMag, ite_eq_right hu]
     ring
 
--- The direct inverse used by the hosts agrees with closing and then
--- expanding the physical response in the fitter, even on the linear tail.
+-- The direct inverse agrees with closing and then
+-- expanding the physical response, even on the linear tail.
 theorem expanded_closed {r : ℝ} (hr : 0 ≤ r) :
     27.13 * closedMag r / (400 - closedMag r) = expandedMag r := by
   by_cases h : r ≤ 200
@@ -143,96 +143,17 @@ theorem cone_right_inverse {fl : ℝ} (hf : 0 < fl) (r : ℝ) :
   rw [coneEncode, coneDecode, mul_div_cancel₀ _ hf.ne', signed_pow_reverse _ _ (by norm_num)]
   exact odd_axis_cancel (by norm_num [expandedMag]) expanded_positive (fun _ h => opened_reverse h) r
 
--- The four Cartesian harmonics in metric._eccentricity are powers of
--- a unit complex number. Bounding each real component separately already
--- leaves a strict positive margin even before scaling by 1204 / AW.
+-- Responses are in 400 units. The ACES dim surround scales both
+-- opponents equally by 43 × 0.9, including at J = 0.
 def axisRadius (p : ℝ × ℝ) := Real.sqrt (p.1^2 + p.2^2)
-def unitAxes (p : ℝ × ℝ) : ℝ × ℝ :=
-  if axisRadius p = 0 then (1, 0) else (p.1 / axisRadius p, p.2 / axisRadius p)
-def unitLength (p : ℝ × ℝ) := p.1^2 + p.2^2 = 1
+def colorAxes (p : ℝ × ℝ) := (38.7*p.1, 38.7*p.2)
+def coneAxes (p : ℝ × ℝ) := (p.1/38.7, p.2/38.7)
 
-theorem normalized_axes (p : ℝ × ℝ) : unitLength (unitAxes p) := by
-  unfold unitAxes
-  split
-  · norm_num [unitLength]
-  · rename_i h
-    simp only [unitLength, div_pow, ← add_div]
-    apply (div_eq_iff (pow_ne_zero 2 h)).mpr
-    rw [one_mul, axisRadius, Real.sq_sqrt (by positivity)]
+theorem axes_left_inverse (p : ℝ × ℝ) : coneAxes (colorAxes p) = p := by
+  simp [colorAxes, coneAxes, mul_div_cancel_left₀ _ (by norm_num : (38.7:ℝ) ≠ 0)]
 
-def scaleAxes (k : ℝ) (p : ℝ × ℝ) := (k*p.1, k*p.2)
-
-theorem axis_scale {k : ℝ} (hk : 0 < k) (p : ℝ × ℝ) :
-    unitAxes (scaleAxes k p) = unitAxes p := by
-  have h : axisRadius (scaleAxes k p) = k * axisRadius p := by
-    simp only [axisRadius, scaleAxes, mul_pow, ← mul_add,
-      Real.sqrt_mul (sq_nonneg k), Real.sqrt_sq hk.le]
-  rw [unitAxes, unitAxes, h]
-  simp [scaleAxes, hk.ne', mul_div_mul_left _ _ hk.ne']
-
-def harmonicProduct (u v : ℝ × ℝ) :=
-  (u.1*v.1-u.2*v.2, u.1*v.2+u.2*v.1)
-
-theorem harmonic_unit {u v : ℝ × ℝ} (hu : unitLength u) (hv : unitLength v) :
-    unitLength (harmonicProduct u v) := by
-  simp only [unitLength, harmonicProduct] at *
-  rw [show (u.1*v.1-u.2*v.2)^2 + (u.1*v.2+u.2*v.1)^2 =
-    (u.1^2+u.2^2)*(v.1^2+v.2^2) by ring, hu, hv, one_mul]
-
-theorem harmonic_bounds {u : ℝ × ℝ} (h : unitLength u) :
-    -1 ≤ u.1 ∧ u.1 ≤ 1 ∧ -1 ≤ u.2 ∧ u.2 ≤ 1 := by
-  unfold unitLength at h
-  constructor
-  · nlinarith [sq_nonneg (u.1+1), sq_nonneg u.2]
-  constructor
-  · nlinarith [sq_nonneg (u.1-1), sq_nonneg u.2]
-  constructor
-  · nlinarith [sq_nonneg (u.2+1), sq_nonneg u.1]
-  · nlinarith [sq_nonneg (u.2-1), sq_nonneg u.1]
-
-def eccentricityFactor (u : ℝ × ℝ) :=
-  let v := harmonicProduct u u
-  let w := harmonicProduct v u
-  let z := harmonicProduct v v
-  1 - 0.0582*u.1 - 0.0258*v.1 - 0.1347*w.1 + 0.0289*z.1
-    - 0.1475*u.2 - 0.0308*v.2 + 0.0385*w.2 + 0.0096*z.2
-
-theorem eccentricity_positive {u : ℝ × ℝ} (h : unitLength u) : 0 < eccentricityFactor u := by
-  have hv := harmonic_unit h h
-  have hw := harmonic_unit hv h
-  have hz := harmonic_unit hv hv
-  obtain ⟨_, hx, _, hy⟩ := harmonic_bounds h
-  obtain ⟨_, hx2, _, hy2⟩ := harmonic_bounds hv
-  obtain ⟨_, hx3, hy3, _⟩ := harmonic_bounds hw
-  obtain ⟨hx4, _, hy4, _⟩ := harmonic_bounds hz
-  unfold eccentricityFactor
-  linarith only [hx, hy, hx2, hy2, hx3, hy3, hx4, hy4]
-
-def opponentGain (aw : ℝ) (p : ℝ × ℝ) :=
-  1204 / aw * eccentricityFactor (unitAxes p)
-
-theorem opponent_gain_positive {aw : ℝ} (ha : 0 < aw) (p : ℝ × ℝ) :
-    0 < opponentGain aw p :=
-  mul_pos (by positivity) (eccentricity_positive (normalized_axes p))
-
-theorem opponent_gain_scale {k : ℝ} (hk : 0 < k) (aw : ℝ) (p : ℝ × ℝ) :
-    opponentGain aw (scaleAxes k p) = opponentGain aw p := by
-  rw [opponentGain, opponentGain, axis_scale hk]
-
-def colorAxes (aw : ℝ) (p : ℝ × ℝ) := scaleAxes (opponentGain aw p) p
-def coneAxes (aw : ℝ) (p : ℝ × ℝ) := scaleAxes (opponentGain aw p)⁻¹ p
-
-theorem axes_left_inverse {aw : ℝ} (ha : 0 < aw) (p : ℝ × ℝ) :
-    coneAxes aw (colorAxes aw p) = p := by
-  have hg := opponent_gain_positive ha p
-  rw [coneAxes, colorAxes, opponent_gain_scale hg]
-  simp [scaleAxes, hg.ne']
-
-theorem axes_right_inverse {aw : ℝ} (ha : 0 < aw) (p : ℝ × ℝ) :
-    colorAxes aw (coneAxes aw p) = p := by
-  have hg := opponent_gain_positive ha p
-  rw [colorAxes, coneAxes, opponent_gain_scale (inv_pos.mpr hg)]
-  simp [scaleAxes, hg.ne']
+theorem axes_right_inverse (p : ℝ × ℝ) : colorAxes (coneAxes p) = p := by
+  simp [colorAxes, coneAxes, mul_div_cancel₀ _ (by norm_num : (38.7:ℝ) ≠ 0)]
 
 -- Row 1 of the forward basis is the achromatic response before the
 -- lightness power. The inverse has neutral coefficient 460/1403 = 1/3.05.
@@ -256,19 +177,19 @@ theorem chart_basis_right_inverse (p : ℝ × ℝ × ℝ) : chartBasis (response
   exact ⟨by ring, by ring, by ring⟩
 
 def chartCoords (aw gamma : ℝ) (p : ℝ × ℝ × ℝ) :=
-  (100 * signedPow (p.1 / aw) gamma, colorAxes aw p.2)
+  (100 * signedPow (p.1 / aw) gamma, colorAxes p.2)
 
 def responseCoords (aw gamma : ℝ) (p : ℝ × ℝ × ℝ) :=
-  (aw * signedPow (p.1 / 100) gamma⁻¹, coneAxes aw p.2)
+  (aw * signedPow (p.1 / 100) gamma⁻¹, coneAxes p.2)
 
 theorem chart_coords_left_inverse {aw gamma : ℝ} (ha : 0 < aw) (hg : 0 < gamma)
     (p : ℝ × ℝ × ℝ) : responseCoords aw gamma (chartCoords aw gamma p) = p := by
-  simp only [responseCoords, chartCoords, axes_left_inverse ha, mul_div_cancel_left₀ _
+  simp only [responseCoords, chartCoords, axes_left_inverse, mul_div_cancel_left₀ _
     (by norm_num : (100:ℝ) ≠ 0), signed_pow_inverse _ _ hg, mul_div_cancel₀ _ ha.ne']
 
 theorem chart_coords_right_inverse {aw gamma : ℝ} (ha : 0 < aw) (hg : 0 < gamma)
     (p : ℝ × ℝ × ℝ) : chartCoords aw gamma (responseCoords aw gamma p) = p := by
-  simp only [responseCoords, chartCoords, axes_right_inverse ha, mul_div_cancel_left₀ _ ha.ne',
+  simp only [responseCoords, chartCoords, axes_right_inverse, mul_div_cancel_left₀ _ ha.ne',
     signed_pow_reverse _ _ hg, mul_div_cancel₀ _ (by norm_num : (100:ℝ) ≠ 0)]
 
 def mapCones (f : ℝ → ℝ) (p : ℝ × ℝ × ℝ) := (f p.1, f p.2.1, f p.2.2)
@@ -285,7 +206,7 @@ theorem chart_neutral (fl aw gamma x : ℝ) :
     chartEnter fl aw gamma (x,x,x) =
       (100 * signedPow (3.05 * coneEncode fl x / aw) gamma, 0, 0) := by
   have he (r : ℝ) : 2*r+r+r/20 = 3.05*r := by ring
-  simp [chartEnter, chartCoords, chartBasis, mapCones, colorAxes, scaleAxes, he]
+  simp [chartEnter, chartCoords, chartBasis, mapCones, colorAxes, he]
 
 theorem chart_white {fl aw gamma : ℝ} (ha : 0 < aw) (hw : 3.05 * coneEncode fl 1 = aw) :
     chartEnter fl aw gamma (1,1,1) = (100,0,0) := by

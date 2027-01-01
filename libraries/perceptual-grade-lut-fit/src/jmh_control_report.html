@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JMh · Shadow Brightness and Toe</title>
+<style>
+:root{color-scheme:dark;background:#141618;color:#f1f0eb;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;--soft:#b2b7be;--line:#353a3f}
+*{box-sizing:border-box}body{max-width:1500px;margin:auto;padding:24px clamp(14px,3vw,48px) 80px}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(30px,4vw,58px);letter-spacing:-.055em;font-weight:590}
+h2{font-size:23px;font-weight:560;letter-spacing:-.025em;margin:6px 0}
+h3{font-size:16px;font-weight:580}p{color:var(--soft);max-width:88ch;margin:7px 0 16px}
+header,section{margin-top:28px;border-top:1px solid var(--line);padding-top:20px}
+header{margin-top:0;border:0}small,.note,figcaption{font-size:13px;color:var(--soft)}
+mark{color:#a3e6c8;background:none;text-transform:uppercase;letter-spacing:.14em;font-size:12px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+button,select{cursor:pointer;font:inherit;font-size:14px;background:#25292d;color:inherit;border:1px solid #45494d;border-radius:6px;padding:7px 10px;max-width:100%}
+button:hover,select:hover{border-color:#dbdfdf}button:focus-visible,select:focus-visible{outline:2px solid #90ccff}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
+article{padding:14px;background:#1c1f22;border-top:2px solid var(--ink);border-radius:4px}
+article select{width:100%;margin:5px 0}article header{padding:0;margin:0}article h3,figcaption b{color:var(--ink)}
+figure{min-width:0}canvas{display:block;width:100%;aspect-ratio:1.35;touch-action:pan-y;cursor:crosshair}
+output{font-size:13px}article label{display:flex;justify-content:space-between;align-items:baseline;margin-top:10px}
+input{width:100%;accent-color:var(--ink);margin:5px 0;cursor:pointer}
+.interval{display:flex;justify-content:space-between;color:var(--soft);font-size:12px}
+.warning{color:#ffc99e;min-height:1.5em}button.link{border:0;background:none;padding:2px;color:#a3e6c8}
+.wrap{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:13px}
+td,th{border-bottom:1px solid var(--line);text-align:right;padding:8px 10px}
+th{color:var(--soft);font-weight:500}td:first-child,th:first-child{text-align:left;padding-left:0}
+tr[data-focus=true]{background:#213632}tr:hover{background:#24292d}img{display:block;width:100%;margin:10px 0}
+summary{cursor:pointer;color:#b8e3d6;margin:15px 0}
+@media(max-width:950px){.cards{grid-template-columns:1fr}canvas{max-height:380px}article{padding:10px}}
+</style>
+</head>
+<body>
+<header>
+<mark>PG 0.1 JMh &nbsp; / &nbsp; LUT-fit research</mark>
+<h1>Shadow Brightness &amp; Toe</h1>
+<p>Three ways to edit the same Tone curve. Compare how far the upper shadows move when you deepen the darkest tones. Finish the blind review before inspecting the labeled photographs below.</p>
+</header>
+<section>
+<h2>Move the controls</h2>
+<div class="row"><label for="look">Starting look</label><select id="look"></select>
+<label for="mode">Plot</label><select id="mode"><option value="diff">Output change · EV</option><option value="tone">Tone · output EV</option><option value="slope">Slope · dJ out / dJ in</option></select>
+<button id="reset">Restore look</button><button id="neutral">Zero both controls</button></div>
+<div class="row" id="steps"><span>Match Toe at black</span></div>
+<div class="cards" id="plots"></div>
+<p id="cursor" class="note"></p>
+<p>The horizontal axis shows neutral input EV relative to 203 nits. The dashed curve shows the starting look. Toe steps match the change in log slope at black. Positive steps deepen shadows. The gray sections under a Toe slider are unavailable at the current Brightness. A blocked edit leaves the previous values in place.</p>
+</section>
+<section>
+<h2>How independent are the controls?</h2>
+<p>Each row averages the nine frozen looks. Higher uniqueness means that more of the weaker control’s effect survives after removing its overlap with the other control, Midtones, Midtone Contrast and Black Level. Smaller changes above −9 EV indicate better isolation.</p>
+<div id="score" class="wrap"></div>
+<p id="explain"></p>
+<details><summary>All mappings and measurement bands</summary>
+<p>Click a mapping to open it in its family’s plot. Direction checks Brightness over −16 to −3 EV and Toe over −16 to −9 EV. Isolation compares deep response to spill above −9 EV. The neighboring bands move both boundaries by one stop. Equal-weight percentile ranks are computed within each family. Only training data choose the finalists.</p>
+<div id="all" class="wrap"></div></details>
+<h2>Per-grade response</h2>
+<div class="row"><select id="detail" aria-label="Design for per-grade results"></select></div>
+<div id="grades" class="wrap"></div>
+<p>Overlap is the signed cosine of the two local open AP1 responses. Sensitivities are photographic RMS per control unit. Reach measures how much of the supported shadow sample responds. Wrong-way energy uses absolute EV changes across the full shadow band. Each unavailable edit is counted against slider travel.</p>
+</section>
+<section>
+<h2>Reserve photographs</h2>
+<div class="row"><select id="frame" aria-label="Photograph"></select><select id="scene-look" aria-label="Photograph look"></select><select id="edit" aria-label="Photograph edit"></select></div>
+<p>Left to right · Starting look, edit and 8× absolute difference. The second row magnifies a crop chosen on the ungraded scene. These are pre-rendered edits from the starting look. They are independent of the live Tone plots.</p>
+<div id="sheets" class="cards"></div><p id="method"></p>
+</section>
+<section><h2>Frozen Grade replay</h2><div id="replay" class="wrap"></div>
+<p>All nine grades retain their original settings outside the lower Tone controls. Errors use the frozen photographic weights. The inverse checks store open AP1 between the forward and inverse passes. The display stage runs forward only.</p>
+</section>
+<script id="data" type="application/json">__REPORT__</script>
+<script>
+'use strict';
+__MATH__
+const $=id=>document.getElementById(id), D=JSON.parse($('data').textContent);
+const keys=['current',D.fixed,D.coupled], families=['current','fixed','coupled'];
+const colors=['#adc9f9','#f1b67f','#8ee1be'], models=D.models;
+const sorted=Object.keys(models).sort((a,b)=>families.indexOf(models[a].family)-families.indexOf(models[b].family)
+  ||models[b].score-models[a].score);
+const pct=x=>(100*x).toFixed(2)+'%', num=x=>x.toFixed(3), sign=x=>(x>0?'+':'')+x;
+const add=(id,v,name)=>$(id).add(new Option(name,v));
+const grades=Object.keys(D.settings);
+for(const g of grades)add('look',g,g==='reset'?'Reset':g==='mixed'?'Mixed grade':g);
+for(const k of sorted)add('detail',k,models[k].label);
+$('detail').value=D.coupled;
+$('look').value=grades[2];
+const states=[];
+function table(id,head,rows,focused=[]){
+  $(id).innerHTML='<table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map((row,i)=>'<tr data-focus="'+focused.includes(i)+'">'+row.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+function cards(){
+  $('plots').replaceChildren();
+  for(const [i,f] of families.entries()){
+    const card=document.createElement('article');
+    card.style.setProperty('--ink',colors[i]);
+    card.innerHTML='<h3>'+['Reference','Fixed range','Coupled range'][i]+'</h3><select id="pick'+i+'" aria-label="'+f+' design"></select>'+
+    '<canvas id="chart'+i+'" width="800" height="600" aria-label="Tone plot"></canvas><div id="read'+i+'" class="note"></div>'+
+    [0,1].map(n=>'<label for="s'+i+n+'">'+(i?['Shadow Brightness','Toe']:['Shadow Contrast','Low Midtones input'])[n]+
+      '<output id="v'+i+n+'"></output></label><input type="range" step="any" id="s'+i+n+'"><div class="interval" id="lim'+i+n+'"></div>').join('')+
+    '<div class="note" id="phys'+i+'"></div><div role="status" class="warning note" id="blocked'+i+'"></div>';
+    $('plots').append(card);
+    for(const k of sorted.filter(k=>models[k].family===f))add('pick'+i,k,models[k].label);
+    $('pick'+i).value=keys[i];
+    $('pick'+i).onchange=()=>{start(i);render()};
+    for(let n=0;n<2;n++)$('s'+i+n).oninput=e=>{
+      const p=states[i].coords.slice();p[n]=+e.target.value;
+      move(i,p);render();
+    };
+    $('chart'+i).onpointermove=e=>{
+      const rect=e.target.getBoundingClientRect();
+      cursor=Math.max(-16,Math.min(0,16*((e.clientX-rect.left)/rect.width*800-100)/666-16));render();
+    };
+  }
+}
+function start(i){
+  const g=$('look').value,key=$('pick'+i).value,v=D.settings[g],tools=toneTools(D,g,key);
+  const row=models[key].looks[g];
+  states[i]={tools,key,row,coords:row.start.slice(),original:tools.curve(v.input_low_midtones_ev,v.shadow_contrast)};
+  $('blocked'+i).textContent='';
+}
+function move(i,coords){
+  const s=states[i];
+  if(!coords||!s.tools.decode(...coords)){
+    $('blocked'+i).textContent='Outside the legal range at this setting.';
+    return;
+  }
+  $('blocked'+i).textContent='';s.coords=coords;
+}
+function reset(){states.length=0;for(let i=0;i<3;i++)start(i);render()}
+let cursor=-8;
+function render(){
+  const mode=$('mode').value;
+  let lo=0,hi=0;
+  const series=states.map(({coords,tools,original},i)=>{
+    const physical=tools.decode(...coords), next=tools.curve(...physical),bounds=tools.bounds(...coords);
+    for(let n=0;n<2;n++){
+      const s=$('s'+i+n),[a,b]=bounds[n];
+      s.min=a;s.max=b;s.value=coords[n];$('v'+i+n).textContent=num(coords[n]);
+      $('lim'+i+n).innerHTML='<span>'+num(a)+'</span><span>'+num(b)+'</span>';
+      if(n===1){
+        const shades=Array.from({length:101},(_,j)=>tools.decode(coords[0],a+(b-a)*j/100)?'#777':'#393939');
+        $('lim'+i+n).style.borderTop='3px solid';
+        $('lim'+i+n).style.borderImage='linear-gradient(to right,'+shades.join(',')+') 1';
+      }
+    }
+    $('phys'+i).textContent='Low input '+num(physical[0]-13.25)+' EV · Contrast '+num(physical[1]);
+    const pick=ev=>{
+      const [base,bs]=original(ev), [out,ds]=next(ev);
+      return mode==='tone'?[base,out]:mode==='slope'?[bs,ds]:[0,out-base];
+    };
+    const values=Array.from({length:501},(_,j)=>pick(-16+j*16/500));
+    for(const [a,b] of values){lo=Math.min(lo,a,b);hi=Math.max(hi,a,b)}
+    const [a,b]=pick(cursor);
+    $('read'+i).textContent='Start '+num(a)+'  →  Edited '+num(b);
+    return values;
+  });
+  $('cursor').textContent='Input '+num(cursor)+' EV · '+$('mode').selectedOptions[0].text+' · Move across any plot to compare.';
+  if(mode==='diff'){hi=Math.max(.1,hi,-lo)*1.07;lo=-hi}else{lo=Math.floor(lo);hi=Math.max(.1,hi)*1.08}
+  for(const [i,values] of series.entries()){
+    const ctx=$('chart'+i).getContext('2d');
+    const x=ev=>100+(ev+16)/16*666,y=value=>30+490*(hi-value)/(hi-lo);
+    ctx.clearRect(0,0,800,600);ctx.font='23px system-ui';ctx.fillStyle='#bec2c8';
+    const line=(a,b,c,d,color)=>{ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke()};
+    ctx.lineWidth=1;ctx.textAlign='right';
+    for(let n=0;n<5;n++){
+      const value=lo+(hi-lo)*n/4;
+      line(100,y(value),766,y(value),'#495058');
+      ctx.fillText(value.toFixed(2),90,y(value)+7);
+    }
+    ctx.textAlign='center';
+    for(let ev=-16;ev<=0;ev+=4){line(x(ev),30,x(ev),520,'#41474e');ctx.fillText(ev,x(ev),558)}
+    for(let c=0;c<2;c++){
+      ctx.beginPath();ctx.setLineDash(c?[]:[10,9]);ctx.strokeStyle=c?colors[i]:'#ccc';ctx.lineWidth=c?4:2;
+      for(const [j,v] of values.entries())ctx.lineTo(x(-16+j*16/500),y(v[c]));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);ctx.lineWidth=1.5;line(x(cursor),30,x(cursor),520,'#eee');
+  }
+}
+cards();reset();
+$('reset').onclick=$('look').onchange=reset;
+$('mode').onchange=render;
+$('neutral').onclick=()=>{states.forEach((s,i)=>move(i,[0,0]));render()};
+for(const step of [-.5,-.25,.25,.5]){
+  const button=document.createElement('button');button.textContent=sign(step)+' stop';
+  button.onclick=()=>{
+    for(let i=0;i<3;i++){
+      start(i);
+      const s=states[i],e=s.row.edits.find(e=>e.control==='toe'&&e.delta===step);
+      move(i,e?s.tools.encode(...e.pair):null);
+    }
+    render();
+  };
+  $('steps').append(button);
+}
+function scores(){
+  table('score',['Design','Isolation','Matched RMS','Reversed input','Train unique','Holdout','Validation','Blocked / 72'],
+    keys.map(k=>{const c=D.comparison[k],m=models[k],s=m.summary;
+      return [m.label,pct(s.isolation),num(c.common_rms)+' EV',pct(c.input_reversed),pct(s.unique),
+              pct(c.photo.holdout),pct(c.photo.validation),s.blocked]}));
+  $('explain').textContent='Matched RMS compares '+D.comparison.current.common_steps+
+    ' common edits on the −16 to −3 EV input ramp, measuring spill where the starting output reaches −9 EV or higher. Reversed input is the fraction of this full ramp that moves against Brightness.';
+  table('all',['Mapping','Family','Rank score','Direction','Isolation','One EV lower','One EV higher','Unique','Travel','Weak','Blocked'],
+    sorted.map(k=>{const m=models[k],s=m.summary;
+      return ['<button class="link" data-map="'+k+'">'+m.label+'</button>',m.family,m.score==null?'—':pct(m.score),
+              ...[s.direction,s.isolation,s.lower,s.higher,s.unique,s.travel].map(pct),s.weak,s.blocked]}),
+    keys.map(k=>sorted.indexOf(k)));
+  $('all').onclick=e=>{
+    const k=e.target.dataset.map;if(!k)return;
+    const id='pick'+families.indexOf(models[k].family);$(id).value=k;$(id).onchange();
+    $('detail').value=k;details();$('look').scrollIntoView({block:'start'});
+  };
+  const r=D.check.replay;
+  table('replay',['Design','Balanced holdout','Balanced validation','Float64 worst','Float32 p99.9','Worst ramp Δ'],
+    keys.map(k=>[models[k].label,...['holdout','validation'].map(s=>r.totals[s].balanced.double[k].toFixed(9)),
+      r.inverse64[k].maximum.toExponential(2),r.inverse[k].photo_p999.toExponential(2),
+      Math.max(...Object.values(models[k].looks).map(v=>v.pixel_error)).toExponential(2)]));
+}
+function details(){
+  const model=models[$('detail').value];
+  table('grades',['Look','Overlap','Unique','Reach','Brightness RMS','Toe RMS','Wrong-way energy','Toe vs Black','Toe vs Midtones','Unavailable'],
+    grades.map(g=>{const s=model.looks[g];return [g,num(s.cosine),pct(s.unique),pct(s.reach),
+      s.brightness.rms.toPrecision(3),s.toe.rms.toPrecision(3),pct(s.wrong_way),
+      num(s.toe.black_cosine),num(s.toe.mid_cosine),s.blocked.map(([k,n])=>k+' '+sign(+num(n))).join(', ')||'—']}));
+}
+scores();details();$('detail').onchange=details;
+const scenes=D.scenes;
+for(const [i,f] of scenes.frames.entries())add('frame',i,f.title+' · '+f.source);
+for(const l of scenes.looks)add('scene-look',l.id,l.name);
+for(const n of [-.5,-.25,.25,.5])add('edit','Toe '+n,'Toe '+sign(n)+' stop');
+for(const n of [-.05,.05])add('edit','Brightness '+n,'Brightness '+sign(n*100)+'%');
+$('edit').value='Toe 0.5';$('method').textContent=scenes.method;
+function photos(){
+  $('sheets').replaceChildren();
+  const frame=scenes.frames[+$('frame').value];
+  for(const [i,k] of keys.entries()){
+    const row=frame.rows.find(r=>r.model===k&&r.look===$('scene-look').value);
+    const edit=row.edits.find(e=>e.control+' '+e.delta===$('edit').value);
+    const card=document.createElement('figure');
+    card.style.setProperty('--ink',colors[i]);
+    card.innerHTML='<figcaption><b>'+models[k].label+'</b></figcaption>';
+    if(edit){
+      const image=new Image();image.alt='Original, edit and difference';image.src=edit.preview;
+      image.onerror=()=>image.replaceWith('Cannot load this preview.');
+      card.append(image,'Changed '+pct(edit.changed)+' · 100 × Oklab RMS '+num(edit.rms));
+    }else card.append('Unavailable at this starting look.');
+    $('sheets').append(card);
+  }
+}
+photos();$('frame').onchange=$('scene-look').onchange=$('edit').onchange=photos;
+</script>
+</body></html>

@@ -16,7 +16,7 @@ from pg_book_build import assemble, languages, parts, site, zip_utils
 
 
 NUMERICAL_CHARTS = {
-    'linear-basis', 'tone-curves', 'tone-saturation', 'toning-targets',
+    'linear-basis', 'tone-curves', 'toe-lift', 'tone-saturation', 'toning-targets',
     'appearance-chroma', 'warp-exposure-effectiveness', 'output-rgb-compression', 'lut-input-grid',
     'lut-interpolation',
 }
@@ -171,11 +171,11 @@ class BookTests(unittest.TestCase):
             'workflow': ('Linear', 'Warp', 'Tone', 'Toning', 'Appearance', 'Output'),
             'linear': ('Exposure', 'Match White', 'Working White', 'Balance', 'Spread',
                        'Heading', 'ACEScg'),
-            'tone': ('Black Level', 'Input Low Midtones EV', 'Input Midtones EV',
-                     'Input Highlights EV', 'White Contrast', '阴影对比度', '中间调对比度',
+            'tone': ('Black Level', 'Toe Lift EV', 'Input Midtones EV',
+                     'Input Highlights EV', 'White Contrast', '趾部提亮 EV', '中间调对比度',
                      '叠加影调曲线', 'Node-Owned Grade'),
             'color': ('扭曲', '分区调色', '外观', '输出', '饱和度对比度',
-                      '中点密度', '阴影饱和度', '高光饱和度', 'C / |J_A|',
+                      '中点密度', '阴影饱和度', '高光饱和度', 'M / |J|',
                       '压缩起点', '压缩强度', '压缩密度', '裁切负值'),
         }
         for name, required in controls.items():
@@ -349,7 +349,7 @@ class BookTests(unittest.TestCase):
         color = (source / 'theory/color.md').read_text()
         guard = (source / 'theory/hk-guard.md').read_text()
         tone = (source / 'theory/tone.md').read_text()
-        self.assertIn('PG 0.1', intro)
+        self.assertIn('PG 0.1.3', intro)
         self.assertIn('libraries/perceptual-grade-lut-fit', intro)
         resolve = architecture.split('## Resolve DCTL product', 1)[1].split('\n## ', 1)[0]
         stage_names = (
@@ -364,14 +364,16 @@ class BookTests(unittest.TestCase):
         self.assertIn('## Toning', color)
         self.assertIn('## Appearance', color)
         self.assertIn('## Measure gamut capacity', guard)
-        self.assertIn('## PG 0.1 Output shoulder', guard)
+        self.assertIn('## PG 0.1.3 Output shoulder', guard)
         self.assertIn('evaluate_stage("output"', guard)
         self.assertIn('## Apply Output once', guard)
         self.assertNotIn('Subtractive Density', guard)
         self.assertNotIn('Saturation Compression', guard)
         self.assertIn('## Regional saturation', tone)
         self.assertIn('## Black Level', tone)
-        self.assertIn('203 × 2⁻⁸·⁵, 50.75, 203 and 1,000', tone)
+        self.assertIn('203 × 2⁻¹²·⁵, 36.54, 203 and 1,000', tone)
+        self.assertIn('J^2+50M', color)
+        self.assertIn('−9.5, −5.25, −2 and 0 stops', color)
         rendered = html.unescape((self.output / 'technical/en/development/architecture.html').read_text())
         positions = [rendered.index(f'<td>{name}</td>') for name in stage_names]
         self.assertEqual(positions, sorted(positions))
@@ -465,7 +467,7 @@ class BookTests(unittest.TestCase):
 
     def test_numerical_charts_are_accessible_static_vectors(self):
         svg_namespace = '{http://www.w3.org/2000/svg}'
-        self.assertEqual(len(CHART_PATHS), 9)
+        self.assertEqual(len(CHART_PATHS), 10)
         provenance = json.loads((self.output / 'downloads/provenance/numerical-figures.json').read_text())
         self.assertEqual(provenance['renderer']['name'], 'PGFPlots')
         self.assertEqual({name for name in provenance['outputs'] if name.startswith('images/')},
@@ -582,8 +584,8 @@ class BookTests(unittest.TestCase):
 
     def test_math_and_shared_runtime_assets(self):
         structure = (self.output / 'technical/en/theory/structure.html').read_text()
-        self.assertIn('data-tex="j=H/100=M/100"', structure)
-        self.assertIn('data-tex="J_{\\mathrm{HK}}"', html.unescape(structure))
+        self.assertIn('data-tex="j=J/100"', structure)
+        self.assertIn('data-tex="M=\\sqrt{a^2+b^2}"', html.unescape(structure))
         self.assertNotIn('![Published relationship', structure)
         self.assertIn('data-tex=', (self.output / 'technical/en/theory/hk-guard.html').read_text())
         self.assertFalse((self.output / 'vendor').exists())

@@ -3,8 +3,8 @@
 Begin with the model or product boundary that owns the behavior. The
 [architecture chapter](architecture.md) maps the reference, Blender runtime,
 and Resolve DCTL layers. Change the shared physical settings in
-`libraries/perceptual-grade-lut-fit/src/pg01_spec.py` and the equations in
-the fitter. Check both products with the `:pg01_reference` evaluator and its
+`libraries/perceptual-grade-lut-fit/src/pg013_spec.py` and the equations in
+the fitter. Check both products with the `:pg013_reference` evaluator and its
 public fixtures. Implement host integration in the corresponding product.
 
 For a model change, define the forward behavior and its valid domain first.

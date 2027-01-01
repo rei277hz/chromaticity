@@ -25,7 +25,7 @@ GRADE_SETTINGS = {
     },
     "tone": {
         "input_ev": [0., 0., 0.], "midtone_contrast": 0.,
-        "shadow_contrast": 0., "white_contrast": 0., "merged_black_level": 0.,
+        "white_contrast": 0., "merged_black_level": 0.,
     },
     "warp": {
         "exposure_stops": [0.] * 6, "radial_density": [0.] * 6,
@@ -68,7 +68,7 @@ def _bank_settings_sample(index):
         },
         "tone": {
             "input_ev": [offset * .1, 0., 0.], "midtone_contrast": .5 * offset,
-            "shadow_contrast": .1, "white_contrast": .2, "merged_black_level": float(index),
+            "white_contrast": .2, "merged_black_level": float(index),
         },
         "warp": {
             "exposure_stops": [offset / 10.] * 6,

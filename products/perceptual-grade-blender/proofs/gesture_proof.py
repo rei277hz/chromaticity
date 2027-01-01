@@ -34,9 +34,12 @@ from src.features.interaction.policy.gesture import (
     author_candidate,
     author_channels,
     insert_channel,
+    keyframe_receipt,
     finish_allowed,
     Resolution,
     resolve,
+    edit_conflict,
+    reset_action,
     keyframe_allowed,
     keyframe_effect,
     keyframe_result,
@@ -392,9 +395,25 @@ def evaluated_values_cannot_replace_authored_keys(
     tweaking: bool,
 ) -> None:
     action = insert_channel(binding, matches, count, locked, driven, has_nla, tweaking)
+    assert not (locked or driven) or action == "error"
     assert action != "native" or (binding and matches and count in (0, 1))
     assert action != "recorded" or (binding and not matches and count == 1)
     assert action != "recorded" or not (locked or driven or has_nla or tweaking)
+
+
+@claim
+def keyframe_sequence_requires_verified_binding(
+    tree: bool, binding: bool, created: bool, native: bool, verified: bool
+) -> None:
+    action = keyframe_receipt(tree, binding, created, native, verified)
+    assert (action == "adopt") == (tree and not binding and created and native and verified)
+    assert (action == "continue") == (tree and binding and verified)
+    assert (action is not None) == (tree and verified and (binding or (native and created)))
+
+
+@mutation(keyframe_receipt, detects=(keyframe_sequence_requires_verified_binding,))
+def trust_unverified_channel(verified: bool) -> None:
+    change(not verified, to=False)
 
 
 @witness
@@ -450,6 +469,41 @@ def native_finish_never_pushes_undo(changed: bool) -> None:
 @claim
 def adapter_checkpoint_requires_change(changed: bool) -> None:
     assert manual_undo("adapter", changed) == changed
+
+
+@claim
+def reset_needs_final_readback(
+    current: bool, same_frame: bool, phase: Literal["begin", "written", "notified"], verified: bool
+) -> None:
+    action = reset_action(current, same_frame, phase, verified)
+    assert (action is None) == (not current)
+    assert (action == "discard") == (current and not same_frame)
+    assert (action == "cancel") == (current and same_frame and not verified)
+    assert (action == "confirm") == (current and same_frame and verified and phase == "notified")
+    assert (action == "write") == (current and same_frame and verified and phase == "begin")
+    assert (action == "notify") == (current and same_frame and verified and phase == "written")
+
+
+@claim
+def failed_reset_owns_retry(token: int, exclusive: bool, verified: bool) -> None:
+    restore = resolve(token, token, None, "cancel")
+    retry = resolve(token, token, restore.cancellation, "restored", False)
+    second = resolve(token, token, retry.cancellation, "retry")
+    receipt = resolve(token, token, second.cancellation, "restored", verified)
+    assert reset_action(True, True, "begin", True) == "write"
+    assert reset_action(True, True, "written", True) == "notify"
+    assert reset_action(True, True, "notified", False) == "cancel"
+    assert retry == Resolution("retry")
+    assert edit_conflict(True, False, exclusive, retry.cancellation is not None)
+    assert resolve(token, token, retry.cancellation, "finish") == retry
+    assert second == Resolution("restoring", "restore")
+    assert (receipt.action == "release") == verified
+    assert receipt.action != "confirm"
+
+
+@mutation(reset_action, detects=(reset_needs_final_readback,))
+def accept_partial_reset(verified: bool) -> None:
+    change(not verified, to=False)
 
 
 @claim

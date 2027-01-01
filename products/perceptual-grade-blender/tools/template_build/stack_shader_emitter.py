@@ -1,11 +1,11 @@
-"""Emit Stack compute GLSL from the native PG 0.1 Grade equations."""
+"""Emit Stack compute GLSL from the native PG 0.1.4 Grade equations."""
 
 from numbers import Real
 from types import SimpleNamespace
 
 from .grade_graph import ParameterBindings, ParameterGraph
 from .stack_inverse_shader import INVERSE_SOURCE
-from ..kernel.prepare import GAMMA, prepare_linear, viewing
+from ..kernel.prepare import prepare_linear
 
 
 class _Expression:
@@ -49,14 +49,12 @@ class _ComputeParameters:
 
 
 class _ComputeGraph(ParameterGraph):
-    """Use ParameterGraph's PG 0.1 math with GLSL expression sockets."""
+    """Use ParameterGraph's PG 0.1.4 math with GLSL expression sockets."""
 
     def __init__(self):
         self.tree = SimpleNamespace(bl_idname="ShaderNodeTree")
         self.lines = []
         self._expressions = {}
-        fl, aw = viewing()
-        self.prepared = SimpleNamespace(fl=fl, aw=aw, gamma=GAMMA)
         self.parameters = _ComputeParameters(self)
 
     def _emit(self, kind, expression):
@@ -121,9 +119,6 @@ class _ComputeGraph(ParameterGraph):
             return yes if condition else no
         return self._emit("vec3", f"({_code(condition)} > 0.0 ? {_code(yes)} : {_code(no)})")
 
-    def vselect_components(self, condition, yes, no):
-        return self._emit("vec3", f"mix({_code(no)}, {_code(yes)}, greaterThan({_code(condition)}, vec3(0.0)))")
-
     def clamp(self, value, low=0.0, high=1.0):
         return self._emit("float", f"clamp({_code(value)}, {_code(low)}, {_code(high)})")
 
@@ -136,9 +131,6 @@ class _ComputeGraph(ParameterGraph):
 
     def dot(self, value, row):
         return self._emit("float", f"dot({_code(value)}, {_code(row)})")
-
-    def matrix(self, value, rows):
-        return self.vector(tuple(self.dot(value, row) for row in rows))
 
     def _texture_mix(self, factor, low, high, *, vector=False):
         kind = "vec3" if vector else "float"
@@ -155,7 +147,7 @@ def grade_source():
     graph = _ComputeGraph()
     encoded = graph.encode_open_cones(_Expression("cones", "vec3"))
     emit("vec3 encode_open_cones(vec3 cones)", graph,
-         _code(graph.vector((encoded.J_A, encoded.a, encoded.b))))
+         _code(graph.vector((encoded.j, encoded.a, encoded.b))))
 
     graph = _ComputeGraph()
     rgb = _Expression("rgb", "vec3")
@@ -176,13 +168,13 @@ def grade_source():
             result = getattr(graph, name)(state, inverse=inverse)
             prefix = "undo" if inverse else "stage"
             emit(f"vec3 {prefix}_{name}(vec3 chart)", graph,
-                 _code(graph.vector((result.J_A, result.a, result.b))))
+                 _code(graph.vector((result.j, result.a, result.b))))
 
     emit_stages(False)
     for name, cones_only in (("stack_release", False), ("decode_cones", True)):
         graph = _ComputeGraph()
-        ja, a, b = graph.split(_Expression("chart", "vec3"))
-        decoded = graph.decode_chart(ja, a, b, cones_only=cones_only)
+        j, a, b = graph.split(_Expression("chart", "vec3"))
+        decoded = graph.decode_chart(j, a, b, cones_only=cones_only)
         emit(f"vec3 {name}(vec3 chart)", graph,
              f"{_code(decoded.valid)} > 0.0 ? {_code(decoded.color)} : vec3(uintBitsToFloat(0x7f800000u))")
 

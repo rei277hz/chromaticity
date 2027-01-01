@@ -36,7 +36,7 @@ def undo_retained_resources_are_not_removed(event: Event) -> None:
     assume(event.owned)
     assume(event.retain_for_undo)
     transition = step(State("observe"), event)
-    assert transition[1].action == "retain" and transition[0].phase == "retain"
+    assert transition == (State("terminal"), Effects("retain"))
 
 
 @claim
@@ -89,6 +89,26 @@ def failed_eviction_prevents_deletion() -> None:
 def disposal_fences_before_detach(state: State, event: Event) -> None:
     transition = step(state, event)
     assert transition[1].action != "detach" or (state.phase == "fence" and (not event.failed))
+
+
+@claim
+def detach_always_requires_fresh_observation(event: Event) -> None:
+    detached = step(State("fence"), Event())
+    assert detached == (new_retirement(), Effects("detach"))
+    assert step(detached[0], event) == (State("observe"), Effects("observe"))
+
+
+@claim
+def final_resource_actions_terminate(state: State, event: Event) -> None:
+    after, effects = step(state, event)
+    assert effects.action not in ("retain", "remove") or after == State("terminal")
+
+
+@claim
+def retirement_phases_are_distinguishable(first: State, second: State) -> None:
+    assume(first.phase != second.phase)
+    receipt = Event(live=True, owned=True)
+    assert step(first, receipt)[1] != step(second, receipt)[1]
 
 
 @claim
@@ -255,7 +275,12 @@ def unused_resource_retires_after_eviction() -> None:
 
 @mutation(step, detects=(deletion_requires_eviction_and_fresh_eligibility,))
 def removal_skips_cache_eviction() -> None:
-    change((State("evict"), Effects("evict")), to=(State("remove"), Effects("remove")))
+    change((State("evict"), Effects("evict")), to=(State("terminal"), Effects("remove")))
+
+
+@mutation(step, detects=(final_resource_actions_terminate,))
+def repeat_native_removal() -> None:
+    change((State("terminal"), Effects("remove")), to=(State("recheck"), Effects("remove")))
 
 
 @mutation(eligible, detects=(live_users_prevent_deletion,))

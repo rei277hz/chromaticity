@@ -59,6 +59,13 @@ class CompositorGuiTests(unittest.TestCase):
                     details = output[-16000:] + "\n" + json.dumps(data, indent=2)
                     self.assertEqual(process.returncode, 0, details)
                     self.assertIsNone(data.get("error"), details)
+                    print("Viewer", phase, "AUTO in-range normalized RGB error", data["auto_in_range"])
+                    for row in data["rows"]:
+                        if row["device"] == "GPU":
+                            print("Viewer", phase, row["config"], row["precision"],
+                                  "raw normalized error at probe",
+                                  *(f"{domain}={error:.6g}@{index}"
+                                    for domain, (error, index) in row["raw_maxima"].items()))
                     with self.subTest(phase=phase):
                         self.assertTrue(data.get("passed"), data.get("pixel_failures") or details)
                     if phase == "exercise":

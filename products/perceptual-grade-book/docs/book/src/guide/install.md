@@ -6,8 +6,9 @@ To install the latest published package, open Blender's Extensions preferences,
 choose **Install from Disk**, and select the
 [Blender extension ZIP](../downloads/perceptual_grade-v0.1.0-alpha.zip).
 The workflows below follow current source and may describe controls added after
-that package snapshot. For PG 0.1, build the current extension and keep a
-backup of projects made with earlier versions.
+that package snapshot. For PG 0.1.3, build the current extension and keep a
+backup of projects made with earlier versions. The new model does
+not migrate earlier Grade settings.
 
 In a Shader or Compositor editor, use **Add → Color → Grade** or **Grade Stack**.
 Select a node and open the **Perceptual Grade** sidebar in the editor's N-panel.
@@ -20,7 +21,7 @@ datablock or a Node-Owned Grade and open **Gizmo** in the Linear panel.
 ## DaVinci Resolve DCTL
 
 The [published DCTL ZIP](../downloads/perceptual_grade_dctl-v0.1.0-alpha.zip)
-is an earlier snapshot. For the single-node PG 0.1 grade, use the
+is an earlier snapshot. For the single-node PG 0.1.3 grade, use the
 [current build](https://rei277hz.github.io/perceptual-grade/technical/en/development/building.html).
 Choose `Perceptual-Grade.dctl` for English or `Perceptual-Grade-zh-HANS.dctl`
 for Simplified Chinese. Keep the previous files for projects that use them.

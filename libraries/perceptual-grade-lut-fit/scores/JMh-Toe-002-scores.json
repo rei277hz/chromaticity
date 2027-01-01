@@ -1,0 +1,68 @@
+{
+  "study_id": "6543a7e9a1c9714cc008fbe4bb687967758c11a59aaefdddc91981da1c6658c9",
+  "scores": [
+    {
+      "pair": "001",
+      "small": "B",
+      "large": "B",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "002",
+      "small": "B",
+      "large": "B",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "003",
+      "small": "B",
+      "large": "B",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "004",
+      "small": "B",
+      "large": "A",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "005",
+      "small": "B",
+      "large": "B",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "006",
+      "small": "B",
+      "large": "Neither",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "007",
+      "small": "A",
+      "large": "A",
+      "choice": "A",
+      "notes": ""
+    },
+    {
+      "pair": "008",
+      "small": "Neither",
+      "large": "B",
+      "choice": "B",
+      "notes": ""
+    },
+    {
+      "pair": "009",
+      "small": "A",
+      "large": "A",
+      "choice": "A",
+      "notes": ""
+    }
+  ]
+}

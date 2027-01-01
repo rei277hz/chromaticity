@@ -15,7 +15,7 @@ from src.features.grade.policy.bank_publication import (
     State,
     Event,
     Effects,
-    _inactive_bank,
+    inactive_bank,
     acknowledged,
     protect_native,
     reader_allowed,
@@ -342,7 +342,7 @@ def repair_and_final_closure_have_separate_retries() -> None:
 
 @mutation(step, detects=(staging_uses_a_valid_inactive_bank,))
 def active_bank_can_be_staged(event: Event) -> None:
-    change(_inactive_bank(event.active_bank), to=event.active_bank)
+    change(inactive_bank(event.active_bank), to=event.active_bank)
 
 
 @mutation(step, detects=(staging_requires_authorized_admission,))

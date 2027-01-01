@@ -1,6 +1,6 @@
 from typing import Optional
 
-from invariant_spec import machine, invariant, claim, witness, mutation, change
+from invariant_spec import machine, invariant, claim, witness, assume, mutation, change
 from src.features.bake.policy.bake import (
     State,
     Event,
@@ -9,6 +9,7 @@ from src.features.bake.policy.bake import (
     binding_policy,
     new,
     can_enqueue,
+    can_cancel,
     next_turn,
     can_overtake,
     reader_owned,
@@ -16,10 +17,15 @@ from src.features.bake.policy.bake import (
     reader_verified,
     containment_verified,
     reader_retry,
+    reader_observation,
+    reader_inventory,
     _current,
     step,
     publish_image_validity,
     invalidation_scope,
+    source_action,
+    source_receipt,
+    restore_sources,
     input_change,
     restored_source_stale,
     bake_toggle_available,
@@ -55,6 +61,18 @@ def request_requires_valid_signature(signature: Optional[str]) -> None:
 @claim
 def queue_is_bounded_and_serial_per_node(count: int, busy: bool) -> None:
     assert can_enqueue(count, busy) == (0 <= count < 8 and not busy)
+
+
+@claim
+def cancel_button_tracks_withdrawable_request(state: State, same_request: bool) -> None:
+    after, effects = step(state, Event("invalidate"))
+    assert can_cancel(state, same_request) == (
+        same_request
+        and (
+            effects.action == "discard"
+            or (state.phase != "cancelling" and after.phase == "cancelling")
+        )
+    )
 
 
 @claim
@@ -150,6 +168,25 @@ def preparation_cannot_authorize_obsolete_capture(
 
 
 @claim
+def withdrawal_matches_changed_inputs_only(state: State, event: Event) -> None:
+    assume(event.kind == "invalidate")
+    assert step(state, event) == (
+        (state, Effects())
+        if event.current_signature == state.signature
+        else step(state, Event("close"))
+    )
+
+
+@claim
+def withdrawal_preserves_physical_ownership(state: State) -> None:
+    assume(state.phase in ("running", "pausing", "cancelling"))
+    assert step(state, Event("close")) == (
+        State("cancelling", state.signature),
+        Effects("cancel" if state.phase == "running" else None),
+    )
+
+
+@claim
 def withdrawal_during_freeze_cannot_dispatch(receipt: Event) -> None:
     withdrawn = step(State("freezing", "a"), Event("invalidate"))
     result = step(withdrawn[0], receipt)
@@ -237,6 +274,33 @@ def only_independent_requests_may_overtake(
 ) -> None:
     allowed = can_overtake(known, same_destination, reads_previous, previous_reads)
     assert allowed == (known and not same_destination and not reads_previous and not previous_reads)
+
+
+@claim
+def missing_bake_reader_requires_current_inventory(
+    current: bool, complete: bool, present: bool
+) -> None:
+    action = reader_inventory(current, complete, present)
+    assert (action == "forget") == (current and complete and not present)
+    assert (action == "reconcile") == (current and complete and present)
+    assert (action == "retry") == (current and not complete)
+    assert current or action is None
+
+
+@claim
+def replacement_request_survives_nested_bake_observation(
+    current: bool, same: bool, requeued: bool, job: bool
+) -> None:
+    action = reader_observation(current, same, requeued, job)
+    assert (action == "check_request") == (current and same and not requeued and job)
+    assert (action == "synchronize") == (current and same and not requeued and not job)
+    assert (action == "retry") == (current and (not same or requeued))
+    assert current or action is None
+
+
+@mutation(reader_observation, detects=(replacement_request_survives_nested_bake_observation,))
+def invalidate_replacement_job(same_request: bool) -> None:
+    change(not same_request, to=False)
 
 
 @claim
@@ -427,6 +491,51 @@ def input_receipts_require_unchanged_live_sources(
 
 
 @claim
+def only_receipt_dependencies_persist(receipt: bool, request: bool) -> None:
+    action = source_action(receipt, request)
+    assert (action == "persist") == receipt
+    assert (action == "recheck") == (request and not receipt)
+    assert (action is None) == (not request and not receipt)
+
+
+@claim
+def source_warning_retains_nested_edits(current: bool, requeued: bool, verified: bool) -> None:
+    action = source_receipt(current, requeued, verified)
+    assert (action == "forget") == (current and not requeued and verified)
+    assert (action == "retry") == (current and not requeued and not verified)
+    assert (action is None) == (not current or requeued)
+
+
+@mutation(source_receipt, detects=(source_warning_retains_nested_edits,))
+def retire_newer_warning(requeued: bool) -> None:
+    change(requeued, to=False)
+
+
+@claim
+def rollback_preserves_each_reader_warning(matches: Optional[bool], prior_pending: bool) -> None:
+    owner = restore_sources(True, False)
+    sibling = restore_sources(matches, prior_pending)
+    assert (sibling.binding == "restore") == (matches is not None)
+    assert sibling.invalidate == (prior_pending or matches is None or not matches)
+    assert sibling.requeue == prior_pending
+    assert owner.binding == "restore" and not owner.invalidate
+
+
+@claim
+def replacement_edit_cancels_without_spoiling_original() -> None:
+    after, effect = step(State("queued", "b"), Event("invalidate"))
+    assert source_action(False, True) == "recheck"
+    assert after.phase == "terminal" and effect.action == "discard"
+    assert not restore_sources(True, False).invalidate
+    assert restore_sources(False, False).invalidate
+
+
+@mutation(source_action, detects=(only_receipt_dependencies_persist,))
+def conflate_request_and_receipt(receipt: bool, request: bool) -> None:
+    change(receipt, to=receipt or request)
+
+
+@claim
 def restoration_needs_an_unchanged_source_baseline(
     matches: Optional[bool],
     pending: bool,
@@ -519,14 +628,30 @@ def manual_bypass_selects_live_output() -> None:
 
 @claim
 def shared_image_binding_requires_valid_matching_route() -> None:
-    valid = binding_policy("route", True, True)
-    invalid_image = binding_policy("route", False, True)
-    wrong_domain = binding_policy("route", True, False)
+    valid = binding_policy("route", True, True, True)
+    invalid_image = binding_policy("route", False, True, True)
+    wrong_domain = binding_policy("route", True, False, True)
     assert (
         valid.receipt_signature == "route"
         and invalid_image.receipt_signature is None
         and wrong_domain.receipt_signature is None
     )
+
+
+@claim
+def explicit_image_binding_preserves_successor(
+    generation: bool, same_image: bool, same_baseline: bool, signature: Optional[str]
+) -> None:
+    current = reader_owned(generation, same_image, same_baseline)
+    effect = binding_policy(signature, True, True, current)
+    assert (effect.receipt_signature is not None) == (
+        generation and same_image and same_baseline and signature is not None
+    )
+
+
+@mutation(binding_policy, detects=(explicit_image_binding_preserves_successor,))
+def accept_displaced_image(current: bool) -> None:
+    change(current, to=True)
 
 
 @claim
@@ -785,3 +910,8 @@ def skip_reader_receipt(receipt: bool, selection: bool, binding: bool) -> None:
 @mutation(containment_verified, detects=(containment_requires_fresh_readback,))
 def rely_on_initial_reader_scan(blocked: bool, same_generation: bool, verified: bool) -> None:
     change(blocked and same_generation and verified, to=blocked and same_generation)
+
+
+@mutation(step, detects=(withdrawal_matches_changed_inputs_only,))
+def withdraw_matching_demand(event: Event, state: State) -> None:
+    change(event.current_signature != state.signature, to=True)

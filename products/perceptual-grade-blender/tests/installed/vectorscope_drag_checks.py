@@ -24,7 +24,7 @@ class ExpectedGrade:
 
     def analyze(self, settings, pixels):
         grade = self.prepare(settings)
-        rgb = self.output.output_rgb(grade.forward_rgb(pixels))
+        rgb = self.output.output_rgb(grade.forward_rgb(pixels), space=settings.space)
         return rgb, grade.appearance_from_rgb(rgb)
 
     def pixel(self, settings, color):
@@ -219,24 +219,13 @@ class ScopePointer:
             return x + width * output.position(control, getattr(settings, control)), y + height * .25
         if "curve" in box and control not in box:
             return self.tone_point(box, control, self.settings(node))
-        if control.startswith("warp_tone_"):
-            index = int(control.rsplit("_", 1)[1])
-            x, y, width, height = box["warp_tones"][index]
-            return x + width / 2, y + height / 2
-        if control in {"warp_radial", "warp_midpoint", "warp_center"}:
+        if control in {"warp_radial", "warp_midpoint"}:
             settings = self.settings(node)
             key = self.ui.editor.key(self.window, self.area)
             preferences = self.ui._editors[key]
-            tone_index = None if preferences.warp_tone == 5 else preferences.warp_tone
             view = self.ui.display.warp_geometry.web(settings.warp, settings.toning)
             index = (preferences.warp_anchor if preferences.warp_anchor is not None else 0)
-            if control == "warp_center":
-                assert tone_index is not None, "All view must not expose an editable Toning center"
-                point = view.centers[tone_index]
-            elif control == "warp_midpoint":
-                point = view.midpoints[index]
-            else:
-                point = view.corners[index]
+            point = view.midpoints[index] if control == "warp_midpoint" else view.corners[index]
             x, y, width, height = box["scope"]
             return (x + (point[0] + 1.) * width / 2., y + (point[1] + 1.) * height / 2.)
         x, y, width, height = box[control]
@@ -250,9 +239,10 @@ class ScopePointer:
         rect = box["curve"]
         x, y, width, height = rect
         if control in curve.KNOTS:
-            index = curve.KNOT_FIELDS.index(curve.KNOTS[control]) + 1
+            index = curve.KNOT_FIELDS.index(curve.KNOTS[control])
             model = geometry.tone_model(tone)
-            return geometry.curve_point(rect, model.source[index], model.target[index], geometry.tone_peak_j(tone))
+            sources, targets = geometry.tone_anchor_levels(model)
+            return geometry.curve_point(rect, sources[index], targets[index], geometry.tone_peak_j(tone))
         if control == "exposure":
             return x + .2 * width, y + .8 * height
         if control == "merged_black_level":
@@ -398,7 +388,7 @@ class ScopePointer:
         self.event("LEFTMOUSE", "RELEASE", delta)
         yield .05
 
-    def drag(self, node, delta, *, cancel=None):
+    def drag(self, node, delta, *, cancel=None, check_mixed_trace=None):
         before = self.settings(node)
         start = self.peak()
         assert start is not None
@@ -411,10 +401,14 @@ class ScopePointer:
         deadline = self.clock.now() + 20.0
         while True:
             peak = self.peak()
-            if (peak is not None and all(
-                    d == 0 or (end - initial) * d > 0
-                    for initial, end, d in zip(start, peak, delta))):
-                break
+            if peak is not None:
+                if check_mixed_trace is None:
+                    if all(d == 0 or (end - initial) * d > 0
+                           for initial, end, d in zip(start, peak, delta)):
+                        break
+                elif self.settings(node) != before:
+                    check_mixed_trace(before, self.settings(node), drag.white.model._target, delta)
+                    break
             assert self.clock.now() < deadline, (node.name, "trace direction", start, peak,
                                                   delta, before.linear,
                                                   self.settings(node).linear)

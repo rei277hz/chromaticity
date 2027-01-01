@@ -220,6 +220,29 @@ class CompositorReceiptTests(unittest.TestCase):
         self.assertTrue(receipts.awaiting(17, (7,)))
         self.assertFalse(receipts.awaiting(18, (7,)))
 
+    def test_one_pending_snapshot_per_scene_until_collection(self):
+        receipts = self.module.CompositorReceipts()
+        receipts.bind({7: (17,), 8: (17,)})
+        first = receipts.snapshot(7)
+        for epoch in range(1000):
+            receipts.completed(self.receipt(7, epoch, first))
+        receipts.completed(self.receipt(8, 10, receipts.snapshot(8)))
+        receipts.completed(self.receipt(7, 999, {}))
+        receipts.completed(self.receipt(7, 1001, {}, successful=False))
+        self.assertEqual(set(receipts._pending), {7, 8})
+        self.assertTrue(receipts.awaiting(17, (7,)))
+        self.assertTrue(receipts.awaiting(17, (8,)))
+        receipts.collect()
+        self.assertFalse(receipts.awaiting(17, (7, 8)))
+        receipts.completed(self.receipt(7, 998, {}))
+        receipts.completed(self.receipt(7, 999, {}))
+        self.assertFalse(receipts._pending)
+        receipts.completed(self.receipt(7, 1000, {}))
+        self.assertFalse(receipts.awaiting(17, (7, 8)))
+        receipts.collect()
+        self.assertTrue(receipts.awaiting(17, (7,)))
+        self.assertFalse(receipts.awaiting(17, (8,)))
+
     def test_baked_evaluation_cannot_acknowledge_restored_live_output(self):
         receipts = self.module.CompositorReceipts()
         receipts.bind({7: (17,)})

@@ -7,6 +7,11 @@ analytic reference and product adapters are maintained in the
 
 ## Color appearance
 
+PG 0.1.3 uses the Academy's [ACES 2 JMh conversion](https://github.com/aces-aswf/aces-core/blob/069b0bc3e1f6c62820f19fdae2fecec3f4fc0f80/lib/Lib.Academy.OutputTransform.ctl)
+as its starting point. Perceptual Grade extends the conversion to signed
+lightness and an unbounded response for scene-linear grading. The works
+below give background on related appearance models.
+
 Hellwig and Fairchild, [Brightness, lightness, colorfulness, and chroma in
 CIECAM02 and CAM16](https://doi.org/10.1002/col.22792), 2022.
 
@@ -17,7 +22,7 @@ Hellwig and Fairchild, [Revising CAM16-UCS](https://doi.org/10.2352/CIC.2022.30.
 2022.
 
 [Colour's Hellwig2022 implementation](https://colour.readthedocs.io/en/develop/_modules/colour/appearance/hellwig2022.html)
-is a primary implementation reference for the appearance model.
+illustrates the earlier appearance model.
 [Colour's von Kries adaptation implementation](https://colour.readthedocs.io/en/develop/_modules/colour/adaptation/vonkries.html)
 is a reference for CAT16 chromatic adaptation.
 
@@ -46,9 +51,9 @@ The reading theme adapts typography, navigation, and layout from
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The adaptation
 changes layout, contrast, and mdBook integration.
 
-The appearance introduction reproduces Figures 2 and 3 from Agahian and
+The book's illustration assets retain Figures 2 and 3 as historical
+references to the earlier appearance model. They come from Agahian and
 Stolitzka, [Modeling Perceived Brightness in HDR Displays](https://doi.org/10.2352/CIC.2025.33.1.7),
 33rd Color and Imaging Conference, 2025, pages 31–34. The figures retain their
-original authorship and publication copyright. They illustrate the published
-model and are not measurements of Perceptual Grade. Their source details and
+original authorship and publication copyright. Their source details and
 hashes are recorded in `docs/data/appearance-references.json`.

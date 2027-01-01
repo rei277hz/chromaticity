@@ -7,8 +7,9 @@ entry can appear anywhere, including alone or next to another Inverse. It
 undoes the open Grade in reverse order and requires an invertible Linear
 transform. Each stage uses a direct inverse, including the Tone spline.
 Output compression and clipping stay outside every entry.
-Blender checks every candidate with the open Forward Grade and warns if
-the residual exceeds tolerance.
+Blender checks each stored inverse vertex with the open Forward Grade
+and warns if the residual exceeds tolerance. This check includes float32
+storage error. Interpolation between vertices can add further error.
 
 Each entry passes its result to the next in linear ACEScg RGB, in both
 directions. The LUT samples inputs from 0 to 1024 per component and

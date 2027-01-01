@@ -2,12 +2,20 @@
 
 ## Runtime Ownership
 
-The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/pg01_reference.py)
-defines PG 0.1. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/pg01_spec.py)
-as `kernel/pg01_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
+The [LUT-fit reference](../../libraries/perceptual-grade-lut-fit/src/pg014_reference.py)
+defines PG 0.1.4. Buck packages the matching [slider specification](../../libraries/perceptual-grade-lut-fit/src/pg014_spec.py)
+as `kernel/pg014_spec.py`. The [kernel](docs/kernel/README.md) derives parameters
 from a snapshot of authored Grade settings. The node owns Output and applies
 it after the open Grade or Stack. The extension can run independently of
 the fitter and its training data.
+
+The native Shader and Compositor templates, NumPy kernel and Stack
+shader use the same signed JMh coordinates. [Grade parameters](docs/kernel/COLOR_TABLES.md)
+encode the automatic Toe tangent and moving Black Level endpoint. The
+scene image supplies the JMh gamut capacity and matrix coefficients for
+[Output](docs/kernel/OUTPUT.md). Model-dependent receipts invalidate old
+graphs, Stack LUTs and bakes. The [kernel guide](docs/kernel/README.md)
+lists the schema versions and numerical verification boundaries.
 
 | Area | Owner | Responsibility |
 |---|---|---|
@@ -61,10 +69,14 @@ of the operation decides whether the attempt may still change the result.
 | Operation | Facts checked together | Where to look |
 |---|---|---|
 | Deliver a prepared Grade | Source, recipient, lifecycle, signature, eligible preview and pending receipt | `policy/preparation.py`, `features/grade/host.py` |
+| Release an evaluated frame | Scene evaluation depth, latest post, Grade refresh and Bake reader reconciliation | `policy/preparation.py`, `features/bake/policy/bake.py` |
+| Finish startup or install a fallback | Current generation, complete readers, outstanding producers and verified native graph | `policy/lifecycle.py`, `features/grade/host.py` |
 | Restore a missed shared edit | Complete ownership scan, edit revision and a fresh scan after delivery | `features/grade/policy/reconciliation.py` |
+| Transfer Output inspection | Current editor, active reader, previous reader release and selection readback | `features/grade/policy/node.py`, `features/vectorscope/ui.py` |
 | Publish Output, inspection or a Stack | Current owner, admission, native readback and compositor notification | `features/grade/policy/delivery.py`, `features/grade/delivery.py` |
 | Start a Bake or plot capture | Upstream state before and after snapshot, request identity and physical worker ownership | `features/bake/policy/bake.py`, `features/vectorscope/policy/scope.py`, `policy/capture_ownership.py` |
-| Finish an edit | Drag identity, original frame and authored values, release or cancellation | `features/interaction/policy/gesture.py` |
+| Persist a Bake warning or roll back a rebake | Reader binding, request identity, source revisions and edits during publication | `features/bake/policy/bake.py`, `features/bake/controller.py` |
+| Finish a drag, reset or Auto Key batch | Owner, original frame, restoration baseline, authored values and animation binding | `features/interaction/policy/gesture.py` |
 | Restore a probe or stop the add-on | Outstanding work, owner identity and successful release of native resources | `policy/compositor_probe.py`, `policy/application.py` |
 
 Keep a joint decision in one production policy. For synchronous writes, hold
@@ -76,8 +88,9 @@ those that bypass the ordinary scheduler during startup, rendering or undo.
 
 The CI target `tests:policy_coverage` compares the shipped source against the
 [reviewed boundaries](tests/packaging/test_policy_boundaries.py). It checks
-scheduler and timer callbacks, selected worker operations and live graph
-writes against a proof claim and a test file. New or retired sites require
+scheduler and timer callbacks, selected worker operations, live graph
+writes, Bake source updates, resets and key insertion against a proof claim
+and a test file. New or retired sites require
 review. This syntax check detects changes to the listed operations. It cannot
 prove dynamic call paths, completeness of Blender observations or the accuracy
 of a native readback. The proofs cover policy transitions over those facts.

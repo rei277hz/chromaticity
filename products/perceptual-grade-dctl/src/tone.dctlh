@@ -2,20 +2,20 @@
 __DEVICE__ float pg_source_j(float ev, float destination, float nits) {
     if (ev == 0.0f) return destination;
     float r = pg_response((nits / PG_REFERENCE) * _exp2f(ev));
-    return 100.0f * _powf(3.05f * r / PG_AW, PG_GAMMA);
+    return 100.0f * _powf(r / PG_WHITE_RESPONSE, PG_GAMMA);
 }
 
 __DEVICE__ float3 pg_tone_sources(PGSettings s) {
-    float a = pg_source_j(s.sourceEV.x, PG_SHADOW_J, PG_SHADOW_NITS);
+    // Positive Toe Lift moves the input down in nits and raises the curve.
+    float a = pg_source_j(-s.sourceEV.x, PG_SHADOW_J, PG_SHADOW_NITS);
     float b = pg_source_j(s.sourceEV.y, PG_MID_J, PG_MID_NITS);
     float c = pg_source_j(s.sourceEV.z, PG_HIGH_J, PG_HIGH_NITS);
     return make_float3(a, b, c);
 }
 
 __DEVICE__ int pg_tone_inputs_valid(PGSettings s) {
-    // Low Midtones and Midtones must be separated by 0.1 in raw J_A.
     float3 sources = pg_tone_sources(s);
-    return sources.y >= sources.x + .1f;
+    return sources.y >= sources.x + PG_MIN_TONE_GAP;
 }
 
 // PCHIP derivative at an interior knot, weighted by the input widths.
@@ -23,7 +23,15 @@ __DEVICE__ float pg_tone_derivative(float a, float b, float left, float right) {
     return 3.0f*(a+b) / ((a+2.0f*b)/left + (2.0f*a+b)/right);
 }
 
-// Tone maps H-K magnitude along the original signed ray.
+// Automatic low tangent. At reset u=u0 and the derivative is the chord.
+__DEVICE__ float pg_toe_tangent(float u, float u0, float mid) {
+    float t = _fmaxf(0.0f, (u0-u)/(u0+u));
+    float neutral = 1.0f/(1.0f-u0) - .875f*u0;
+    float f = neutral * ((.125f+u0)/(.125f+u)) * (1.0f+t*t);
+    return ((PG_MID_J-PG_SHADOW_J)/mid) * (f+.875f*u);
+}
+
+// Tone maps |J| along the original signed ray.
 __DEVICE__ float pg_tone_curve(float h, float3 sources, PGSettings s, int inverse) {
     float a = sources.x, b = sources.y, c = sources.z;
     float src[5] = {0.0f, a, b, 100.0f, c};
@@ -35,9 +43,10 @@ __DEVICE__ float pg_tone_curve(float h, float3 sources, PGSettings s, int invers
     }
     if (h >= (inverse ? PG_HIGH_J : c))
         return inverse ? c + (h-PG_HIGH_J)/d[3] : PG_HIGH_J + (h-c)*d[3];
-    float m[5] = {d[0],
-                  pg_tone_derivative(width[0], width[1], d[0], d[1])*_exp2f(s.contrastShadow),
-                  pg_tone_derivative(width[1], width[2], d[1], d[2])*_exp2f(s.contrastMid),
+    float u0 = PG_SHADOW_J/PG_MID_J;
+    // Pin the Midtones tangent independently of the moving Toe input.
+    float mid = pg_tone_derivative((1.0f-u0)*b, width[2], PG_MID_J/b, d[2]);
+    float m[5] = {d[0], pg_toe_tangent(a/b, u0, b), mid*_exp2f(s.contrastMid),
                   _sqrtf(d[2]*d[3]), d[3]};
     m[3] *= _exp2f(s.contrastWhite);
     int i = (h >= (inverse ? PG_SHADOW_J : a)) + (h >= (inverse ? PG_MID_J : b)) + (h >= 100.0f);
@@ -49,18 +58,21 @@ __DEVICE__ float pg_tone_curve(float h, float3 sources, PGSettings s, int invers
 
 __DEVICE__ int pg_tone_edited(PGSettings s) {
     if (s.contrastWhite != 0.0f) return 1;
-    return pg_maximum(s.sourceEV) != 0.0f || s.contrastShadow != 0.0f || s.contrastMid != 0.0f;
+    return pg_maximum(s.sourceEV) != 0.0f || s.contrastMid != 0.0f;
 }
 
 __DEVICE__ float3 pg_tone(float3 q, PGSettings s, int inverse) {
     if (!pg_tone_edited(s)) return q;
-    float h = pg_brightness(q);
-    if (h == 0.0f) return q;
-    return pg_ray(q, pg_tone_curve(h, pg_tone_sources(s), s, inverse));
+    float h = _fabs(q.x);
+    float3 sources = pg_tone_sources(s);
+    // At J=0 preserve the limiting gain, including colors with M>0.
+    float slope = PG_SHADOW_J/sources.x;
+    float gain = h == 0.0f ? (inverse ? 1.0f/slope : slope) : pg_tone_curve(h, sources, s, inverse)/h;
+    return q * gain;
 }
 
 // Below the lifted black, invert delta = c*x + d*x^2 - a*x^3 with
-// x = -J_A/PG_BLACK_ENDPOINT. The central root of the depressed cubic is increasing.
+// x = -J/endpoint. The central root of the depressed cubic is increasing.
 // Computing x from delta in the last step avoids cancellation near zero.
 __DEVICE__ float pg_undo_negative(float delta, float b, float k) {
     float a = b*(2.0f+k), d = b*(3.0f+2.0f*k), c = 1.0f-b*k;
@@ -74,13 +86,14 @@ __DEVICE__ float pg_undo_negative(float delta, float b, float k) {
 }
 
 __DEVICE__ float pg_black(float j, float lift, int inverse) {
-    if (lift == 0.0f || _fabs(j) >= PG_BLACK_ENDPOINT) return j;
-    float t = j / PG_BLACK_ENDPOINT, b = lift / PG_BLACK_ENDPOINT, k = 2.0f-b;
+    float endpoint = PG_BLACK_START + (PG_BLACK_ENDPOINT-PG_BLACK_START)*(lift/PG_MAX_BLACK);
+    if (lift == 0.0f || _fabs(j) >= endpoint) return j;
+    float t = j / endpoint, b = lift / endpoint, k = 2.0f-b;
     if (!inverse) {
         if (t < 0.0f) return j + lift*(1.0f+t)*(1.0f+t)*(1.0f-(2.0f+k)*t);
         return j + lift*(1.0f-t)*(1.0f-t)/(1.0f-b*t);
     }
-    float distance = (j-lift)/PG_BLACK_ENDPOINT;
-    if (distance < 0.0f) return -PG_BLACK_ENDPOINT*pg_undo_negative(-distance, b, k);
+    float distance = (j-lift)/endpoint;
+    if (distance < 0.0f) return -endpoint*pg_undo_negative(-distance, b, k);
     return (j-lift) / ((1.0f-b)*(1.0f-b) + b*distance);
 }

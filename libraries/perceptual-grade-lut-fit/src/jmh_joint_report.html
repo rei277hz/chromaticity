@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JMh · Joint shadow controls</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;--ink:#89e2c0;--line:#374046;--soft:#aab5bd;background:#13171a;color:#f1f4f4}
+*{box-sizing:border-box}body{max-width:1340px;margin:auto;padding:30px clamp(12px,3vw,48px) 72px}
+h1,h2,h3,p{margin:0}h1{font-weight:560;font-size:clamp(30px,4vw,54px);letter-spacing:-.05em}
+h2{font-weight:550;font-size:23px;letter-spacing:-.035em}p{margin:8px 0 14px;color:var(--soft);max-width:90ch}
+h3,small{letter-spacing:.11em;text-transform:uppercase;color:var(--ink);font:600 12px/1.6 system-ui}
+section{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+button,select{max-width:100%;color:inherit;font:inherit;font-size:14px;cursor:pointer;padding:6px 10px;border:1px solid #465057;border-radius:6px;background:#23292e}
+button:hover,select:hover{border-color:var(--ink)}:focus-visible{outline:2px solid #90ccff}
+#plots{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+article{background:#1c2226;border-top:2px solid var(--ink);border-radius:5px;padding:16px;min-width:0}
+article+article{--ink:#f3b883}article select{width:100%;margin:7px 0}article label,.limits{display:flex;justify-content:space-between}
+canvas{display:block;cursor:crosshair;width:100%;touch-action:pan-y}
+label output{color:var(--ink)}input{width:100%;accent-color:var(--ink);margin:4px 0;cursor:pointer}
+.limits,.note{font-size:13px;color:var(--soft);margin-bottom:12px}.limits{font-size:11px}
+.warn{min-height:1.5em;font-size:13px;color:#ffbf92}.wrap{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:7px 10px}
+th{color:var(--soft);font-weight:550;position:sticky;top:0;background:#1a2024}
+tr>:first-child{text-align:left;padding-left:0;position:sticky;left:0;background:#13171a}
+th:first-child{z-index:1}#screen{max-height:480px}
+tr.active>td{background:#213832}td button{font-size:12px;padding:2px 7px;margin-right:4px}
+@media(max-width:850px){#plots{grid-template-columns:1fr}article{padding:11px}tr>:first-child{position:static}}
+</style>
+</head>
+<body>
+<header>
+<small>PG 0.1 JMh &nbsp; / &nbsp; LUT-fit · Study 002</small>
+<h1>Shadow Brightness &amp; Toe</h1>
+<p>Explore two ways to move the same Tone curve. Raising Brightness lifts the shadows. Raising Toe deepens the darkest tones. The shaded region above the Midtones knot reveals spill into brighter tones.</p>
+</header>
+<section>
+<div class="row"><label for="look">Starting look</label><select id="look"></select>
+<label for="mode">Plot</label><select id="mode"><option value="diff">Change · EV</option><option value="tone">Tone · output EV</option><option value="slope">Slope · dJ out / dJ in</option></select>
+<button id="restore">Restore look</button><button id="zero">Zero shadow controls</button></div>
+<div class="row"><label for="control">Compare</label>
+<select id="control"><option value="toe">Toe</option><option value="brightness">Shadow Brightness</option></select>
+<span id="steps" class="row"></span></div>
+<div id="status" class="note"></div>
+<div id="plots"></div>
+<div id="cursor" class="note"></div>
+<p>Each step starts from the original look. Toe changes the log₂ slope at black by the opposite amount. Brightness moves the low input knot in log₂ J, with positive steps moving it left. The sliders below each plot work independently. Dark sections of the range strip indicate unavailable settings.</p>
+<p>Both plots show neutral tones before Black Level. The dashed curve gives the original response. “Pinned” preserves the tangent at Midtones through the fitted region and eases compensation near the ±3 limits. “Free” keeps the original Midtone Contrast setting as the low knot moves.</p>
+</section>
+<section>
+<h2>Elimination</h2>
+<p>Each new design attempts 88 edits over nine frozen grades, reset and a mixed look. The Midtones column shows the largest RMS change from Midtones to white. Uniqueness measures how much of the weaker response remains after accounting for the other controls. Use L or R to load a mapping into the corresponding plot.</p>
+<p>“Front” marks a passing design with no other design at least as good on every criterion and better on one. Travel gives the range of slider movement per stop. The reference Brightness paths keep the low input fixed, so those rows use 5% and 10% of their slider range instead of matched displacement.</p>
+<div id="screen" class="wrap"></div>
+<h2 style="margin-top:24px">Starting look diagnostics</h2>
+<p>Check both selected designs for each starting look. The last column on each side lists unavailable, weak or reversed edits, and steps that fail to progress from Small to Large.</p>
+<div id="details" class="wrap"></div>
+</section>
+<section>
+<h2>Frozen Grade replay</h2>
+<p>Balanced errors use the original photographic weights. The inverse checks round-trip the open AP1 image.</p>
+<div id="checked" class="wrap"></div>
+</section>
+<section>
+<h2>Reserve photographs</h2>
+<p>The first table counts individual edits at both strengths on full-resolution sRGB JPEGs. Rounding near black can make an edit look stronger or even reverse its apparent direction.</p>
+<div id="photos" class="wrap"></div>
+<h2 style="margin-top:24px">Blind comparison pairs</h2>
+<p>Both sides must move visibly against Original at each strength and differ from each other at Large. Each pair must pass on the delivered JPEGs and again before 8-bit rounding. Up to nine pairs qualify for review per control and direction.</p>
+<div id="pairs" class="wrap"></div>
+</section>
+<script id="data" type="application/json">__REPORT__</script>
+<script>
+'use strict';
+__MATH__
+const $=id=>document.getElementById(id), D=JSON.parse($('data').textContent);
+const names=Object.keys(D.models), looks=Object.keys(D.settings), states=[];
+const controls=['Shadow Brightness','Toe','Midtone Contrast'];
+const num=x=>x.toFixed(3), signed=x=>(x>0?'+':'')+x;
+const byLabel=new Map(names.map(k=>[D.models[k].label,k]));
+let cursor=-8;
+function table(id, rows){
+  const table=document.createElement('table');
+  for(const [i,values] of rows.entries()){
+    const tr=table.insertRow();
+    for(const [j,value] of values.entries()){
+      const td=document.createElement(i?'td':'th');tr.append(td);
+      if(id==='screen'&&j===0&&byLabel.has(value)){
+        const key=byLabel.get(value);
+        tr.className=Object.values(D.finalists).some(pair=>pair.includes(key))?'active':'';
+        for(const n of [0,1]){
+          const b=document.createElement('button');b.textContent=n?'R':'L';
+          b.onclick=()=>{select(n,key);render();$('control').scrollIntoView()};td.append(b);
+        }
+      }
+      td.append(String(value));
+    }
+  }
+  $(id).replaceChildren(rows.length>1?table:'No qualifying comparison.');
+}
+for(const [id,rows] of Object.entries(D.tables))table(id,rows);
+for(const look of looks)$('look').add(new Option(look==='reset'?'Reset':look==='mixed'?'Mixed grade':look,look));
+$('look').value=looks[2];
+function select(i,key){
+  const grade=$('look').value,v=D.settings[grade],tools=jointTools(D,grade,key);
+  const row=D.models[key].looks[grade];
+  states[i]={tools,key,row,coords:row.start.slice(),original:tools.curve(v.input_low_midtones_ev,v.shadow_contrast,v.midtone_contrast)};
+  $('pick'+i).value=key;$('warn'+i).textContent='';
+}
+function move(i,p){
+  const s=states[i];
+  const ok=p&&s.tools.decode(...p);
+  $('warn'+i).textContent=ok?'':'Unavailable at this setting. The requested change was rejected.';
+  if(ok)s.coords=p;
+}
+function restore(){for(const i of [0,1])select(i,states[i].key);render()}
+function compare(){
+  const pair=D.finalists[$('control').value];
+  for(const i of [0,1])select(i,pair[i]||names[i]);
+  render();
+}
+for(const i of [0,1]){
+  const article=document.createElement('article');
+  article.innerHTML='<h3>'+(i?'Right':'Left')+'</h3><select id="pick'+i+'" aria-label="Design '+(i?'right':'left')+'"></select>'+
+    '<canvas width="900" height="480" aria-label="Tone response" id="plot'+i+'"></canvas><div class="note" id="read'+i+'"></div>'+
+    controls.map((name,n)=>'<label for="s'+i+n+'">'+name+'<output id="v'+i+n+'"></output></label>'+
+      '<input type="range" step="any" id="s'+i+n+'"><div class="limits" id="lim'+i+n+'"></div>').join('')+
+    '<div class="note" id="phys'+i+'"></div><div id="warn'+i+'" class="warn" role="status"></div>';
+  $('plots').append(article);
+  for(const k of names)$('pick'+i).add(new Option(D.models[k].label,k));
+  $('pick'+i).onchange=e=>{select(i,e.target.value);render()};
+  for(const n of [0,1,2])$('s'+i+n).oninput=e=>{
+    const s=states[i],p=s.coords.slice();p[n]=+e.target.value;
+    move(i,s.tools.allowed(s.coords,p,n)?p:null);render();
+  };
+  $('plot'+i).onpointermove=e=>{
+    const r=e.target.getBoundingClientRect();
+    cursor=Math.max(-16,Math.min(0,16*((e.clientX-r.left)/r.width*900-98)/780-16));draw();
+  };
+}
+for(const step of [-.5,-.25,.25,.5]){
+  const button=document.createElement('button');button.textContent=signed(step)+' stop';
+  button.onclick=()=>{
+    for(const i of [0,1]){
+      select(i,states[i].key);
+      const s=states[i];
+      move(i,s.tools.matched(s.row.start,$('control').value,step));
+    }
+    render();
+  };
+  $('steps').append(button);
+}
+function render(){
+  const pair=D.finalists[$('control').value];
+  $('status').textContent=pair.length<2?'No qualifying pair for this control. Diagnostic plots only.':
+    pair.every((key,i)=>states[i].key===key)?'Showing the two shortlisted designs.':'Custom comparison · select a control to reload its shortlist.';
+  for(const [i,s] of states.entries()){
+    const bounds=s.tools.bounds(...s.coords);
+    for(const [n,[a,b]] of bounds.entries()){
+      const id=''+i+n,slider=$('s'+id),limit=$('lim'+id);
+      slider.min=a;slider.max=b;slider.value=s.coords[n];$('v'+id).textContent=num(s.coords[n]);
+      limit.innerHTML='<span>'+num(a)+'</span><span>'+num(b)+'</span>';
+      if(n===2)continue;
+      const colors=Array.from({length:101},(_,j)=>{
+        const p=s.coords.slice();p[n]=a+(b-a)*j/100;
+        return s.tools.allowed(s.coords,p,n)?'#89949a':'#30363a';
+      });
+      limit.style.borderTop='3px solid';limit.style.borderImage='linear-gradient(to right,'+colors.join(',')+') 1';
+    }
+    const [E,c,M]=s.tools.decode(...s.coords);
+    $('phys'+i).textContent='Low input '+num(E+s.tools.lowEV)+' EV · Shadow Contrast '+num(c)+' · Midtone Contrast '+num(M);
+    s.edited=s.tools.curve(E,c,M);
+  }
+  const rows=[['Look',...['Left','Right'].flatMap(side=>[side+' · Unique','Overlap','Spill (EV)','Failed steps'])]];
+  for(const grade of looks)rows.push([grade,...states.flatMap(s=>{
+    const row=D.models[s.key].looks[grade];
+    const errors=['blocked','weak','wrong','progression'].flatMap(type=>
+      row[type].map(([control,step])=>type+' '+control+' '+signed(step)));
+    return [(row.unique*100).toFixed(2)+'%',num(Math.abs(row.cosine)),row.spill.toFixed(5),errors.join(', ')||'—'];
+  })]);
+  table('details',rows);draw();
+}
+function draw(){
+  const mode=$('mode').value;
+  let lo=0,hi=0;
+  const series=states.map(({original,edited},i)=>{
+    const pick=ev=>{
+      const [v,s]=original(ev),[w,t]=edited(ev);
+      return mode==='tone'?[v,w]:mode==='slope'?[s,t]:[0,w-v];
+    };
+    const values=Array.from({length:601},(_,j)=>pick(-16+16*j/600));
+    for(const [a,b] of values){lo=Math.min(lo,a,b);hi=Math.max(hi,a,b)}
+    const [a,b]=pick(cursor);
+    $('read'+i).textContent='At '+num(cursor)+' EV · '+num(a)+' → '+num(b);
+    return values;
+  });
+  $('cursor').textContent='Input EV relative to 203 nits · '+$('mode').selectedOptions[0].text+' · Move across either plot to compare.';
+  if(mode==='diff'){hi=Math.max(.05,hi,-lo)*1.06;lo=-hi}else{lo=Math.floor(lo);hi=Math.max(.1,hi)*1.06}
+  for(const [i,values] of series.entries()){
+    const ctx=$('plot'+i).getContext('2d'),x=e=>98+(16+e)*780/16,y=v=>22+(hi-v)*396/(hi-lo);
+    const split=x(states[i].tools.midEV);
+    ctx.clearRect(0,0,900,480);ctx.font='22px system-ui';
+    ctx.fillStyle='#293239';ctx.fillRect(split,22,878-split,396);
+    const line=(a,b,c,d,color)=>{ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke()};
+    ctx.fillStyle='#bfc9d1';ctx.textAlign='right';ctx.lineWidth=1;
+    for(let n=0;n<5;n++){
+      const v=lo+(hi-lo)*n/4;
+      line(98,y(v),878,y(v),'#465059');ctx.fillText(v.toFixed(2),88,y(v)+7);
+    }
+    ctx.textAlign='center';
+    for(let ev=-16;ev<=0;ev+=4){line(x(ev),22,x(ev),418,'#465059');ctx.fillText(ev,x(ev),457)}
+    for(const n of [0,1]){
+      ctx.strokeStyle=n?(i?'#f3b883':'#89e2c0'):'#ddd';ctx.lineWidth=n?4:2;ctx.setLineDash(n?[]:[10,8]);
+      ctx.beginPath();for(const [j,p] of values.entries())ctx.lineTo(x(-16+16*j/600),y(p[n]));ctx.stroke();
+    }
+    ctx.setLineDash([]);ctx.lineWidth=1.4;line(x(cursor),22,x(cursor),418,'#eee');
+  }
+}
+$('control').onchange=compare;$('look').onchange=$('restore').onclick=restore;
+$('mode').onchange=draw;$('zero').onclick=()=>{states.forEach((s,i)=>move(i,[0,0,s.coords[2]]));render()};
+compare();
+</script>
+</body>
+</html>

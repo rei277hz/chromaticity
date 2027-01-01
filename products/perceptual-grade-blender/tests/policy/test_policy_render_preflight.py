@@ -28,7 +28,8 @@ class RenderPreflightPolicyTests(unittest.TestCase):
             signature="grade-17", published_signature="grade-17", inventory_complete=True,
         ))
         self.assertEqual(state.phase, "failed")
-        self.assertIn("bindings", effects.error)
+        self.assertEqual(effects, Effects("fail"))
+        self.assertIn("bindings", state.error)
 
     def test_matching_partial_inventories_are_insufficient(self):
         state, effects = step(self.waiting, Event(
@@ -37,7 +38,7 @@ class RenderPreflightPolicyTests(unittest.TestCase):
         ))
         self.assertEqual(state.phase, "failed")
         self.assertEqual(effects.action, "fail")
-        self.assertIn("inventory", effects.error)
+        self.assertIn("inventory", state.error)
 
     def test_observed_scene_frame_or_subframe_mismatch_fails_closed(self):
         for event in (
@@ -73,6 +74,20 @@ class RenderPreflightPolicyTests(unittest.TestCase):
         self.assertEqual(step(released, Event(
             "failed", error="late failure",
         )), (released, Effects()))
+
+    def test_diagnostic_priority_and_first_terminal_failure(self):
+        invalid = Event("published", error="late publication")
+        failed, effect = step(self.waiting, invalid)
+        self.assertEqual(effect, Effects("fail"))
+        self.assertIn("inventory", failed.error)
+        self.assertEqual(step(failed, Event("failed", error="later")), (failed, Effects()))
+        changed, _ = step(self.waiting, Event(
+            "published", inventory_complete=True, error="late publication"))
+        self.assertIn("observation changed", changed.error)
+        explicit, _ = step(self.waiting, Event(
+            "published", self.scene_identity, self.frame, self.subframe,
+            error="explicit failure", inventory_complete=True))
+        self.assertEqual(explicit.error, "explicit failure")
 
     def test_admission_and_deferral_are_exclusive(self):
         def action(kind, **kwargs):

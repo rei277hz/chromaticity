@@ -8,6 +8,7 @@ from src.features.grade.policy.compositor import (
     new,
     step,
     accept_completion,
+    stage_completion,
     awaiting,
 )
 
@@ -76,6 +77,19 @@ def receipt_requires_newer_success(previous: Optional[int], epoch: int, success:
 
 
 @claim
+def staging_preserves_ordered_collection(
+    collected: Optional[int], pending: Optional[int], epoch: int, successful: bool
+) -> None:
+    assume(pending is None or collected is None or pending > collected)
+    previous = collected if pending is None else pending
+    replace = stage_completion(collected, pending, epoch, successful)
+    retained = epoch if replace else pending
+    assert replace == accept_completion(previous, epoch, successful)
+    assert retained is None or collected is None or retained > collected
+    assert not replace or (successful and (pending is None or pending < epoch))
+
+
+@claim
 def incomplete_discovery_stays_pending(
     generation: Optional[int], sampled: Optional[int], pending: bool, visible: bool
 ) -> None:
@@ -125,6 +139,11 @@ def restore_over_replacement(event: Event, owner: int) -> None:
 @mutation(accept_completion, detects=(receipt_requires_newer_success,))
 def accept_older_completion(previous: Optional[int], epoch: int) -> None:
     change(epoch > previous, to=True)
+
+
+@mutation(stage_completion, detects=(staging_preserves_ordered_collection,))
+def replace_equal_pending_snapshot(pending: Optional[int], epoch: int) -> None:
+    change(epoch > pending, to=epoch >= pending)
 
 
 @mutation(awaiting, detects=(incomplete_discovery_stays_pending,))

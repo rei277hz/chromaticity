@@ -287,6 +287,96 @@ class PreparationRuntimeTests(unittest.TestCase):
             resources=("gpu",),
         )
 
+    def test_slow_orphan_retirement_preserves_cached_drag_and_grade_preview_turns(self):
+        class Job:
+            polls = 0
+            closed = False
+
+            def advance(self):
+                self.polls += 1
+                return None if self.polls < 73 else ("full", "obsolete")
+
+            def close(self):
+                self.closed = True
+
+        job = Job()
+        runtime = self.runtime()
+        runtime.register_polled_lane(
+            "lut", SimpleNamespace(create_job=lambda *_args: job, close=lambda: None),
+        )
+        source = object()
+        runtime.request(source, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread((source,))
+        runtime.forget(source)
+        now = 0.
+        scheduler = self.scheduler_module.WorkScheduler(clock=lambda: now)
+        actions = []
+        scheduler.submit("grade", "consistency", lambda: actions.append("grade") or .01,
+                         image_preview=True, pause_group="stack-preparation")
+        scheduler.submit("scope", "plot", lambda: actions.append("plot") or .01,
+                         pause_group="capture", collect_plot=lambda: actions.append("check"))
+        scheduler.prioritize_plot("scope")
+        scheduler.submit("capture", "plot", lambda: actions.append("capture"),
+                         resources=("gpu",), playback_capture=True)
+        for _ in range(71):
+            now += .1
+            self.polling_module.observe_orphaned_work(runtime, scheduler)
+            scheduler.advance()
+        self.assertEqual(job.polls, 72)
+        self.assertFalse(job.closed)
+        self.assertNotIn("capture", actions)
+        self.assertEqual(actions, ["plot", "grade", "check"] * 35 + ["plot"])
+        now += .1
+        scheduler.advance()
+        self.assertTrue(job.closed)
+        self.assertEqual(actions, ["plot", "grade", "check"] * 36)
+        self.assertFalse(runtime.has_orphaned_host_work())
+        self.assertEqual(runtime.collect((source,)), ())
+        scheduler.withdraw("scope")
+        scheduler.withdraw("grade")
+        now += .1
+        scheduler.advance()
+        self.assertEqual(actions[-1], "capture")
+
+    def test_failed_orphan_close_switches_to_exclusive_recovery_before_sharing(self):
+        class Job:
+            polls = 0
+            closes = 0
+
+            def advance(self):
+                self.polls += 1
+                return None if self.polls == 1 else ("full", "discarded")
+
+            def close(self):
+                self.closes += 1
+                if self.closes == 1:
+                    raise RuntimeError("writer still active")
+
+        job = Job()
+        runtime = self.runtime()
+        self.register_lut_lane(runtime, lambda *_args: job)
+        runtime.request(1, "A", "A", lane="lut")
+        self.wait_host_work(runtime)
+        runtime.pump_main_thread()
+        runtime.forget(1)
+        scheduler = self.scheduler_module.WorkScheduler(clock=lambda: 0.)
+        actions = []
+        scheduler.submit("scope", "plot", lambda: actions.append("plot"), collect_plot=lambda: None)
+        self.polling_module.observe_orphaned_work(runtime, scheduler)
+        self.assertTrue(scheduler.has_kind("retirement"))
+        scheduler.advance()
+        self.assertTrue(runtime.lane_busy("lut"))
+        self.assertTrue(scheduler.has_kind("lifecycle"))
+        self.assertFalse(scheduler.has_kind("retirement"))
+        self.assertEqual(actions, [])
+        scheduler.advance()
+        self.assertEqual(job.closes, 2)
+        self.assertFalse(runtime.has_orphaned_host_work())
+        self.assertEqual(actions, [])
+        scheduler.advance()
+        self.assertEqual(actions, ["plot"])
+
     def test_forgotten_active_lut_job_gets_scheduler_owned_retirement_poll(self):
         class Job:
             def __init__(self):

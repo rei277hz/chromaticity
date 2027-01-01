@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from color_tools.perceptual_grade_lut_fit import pg01_spec
+from color_tools.perceptual_grade_lut_fit import pg014_spec
 from tests.support import oracle, reference as ref
 from tests.support.reference import ui
 
@@ -27,7 +27,7 @@ class ToneTests(unittest.TestCase):
         return actual
 
     def test_signed_hdr_and_output(self):
-        for mode in (0, 1, *ref.GAMUTS):
+        for mode in (0, 1):
             reset = oracle.run(PIXELS, ui(mode=mode))
             np.testing.assert_array_equal(reset.view("u4"), PIXELS.view("u4"))
         forward = self.compare(PIXELS, GRADE)
@@ -35,24 +35,59 @@ class ToneTests(unittest.TestCase):
         self.assert_xyz_close(recovered, PIXELS)
         for mode in ref.GAMUTS:
             with self.subTest(mode=mode):
+                compressed = self.compare(PIXELS, ui(mode=mode))
+                self.assertGreater(np.max(abs(compressed - PIXELS)), .001)
+                explicit = ui(mode=mode, protection=.85, compression_reach=1., compression_density=0.)
+                np.testing.assert_array_equal(compressed, oracle.run(PIXELS, explicit))
                 self.compare(PIXELS, GRADE | ref.OUTPUT | ui(mode=mode))
 
     def test_overlay_matches_edited_tone_in_both_directions(self):
-        # With only Tone active, the neutral axis isolates the same J_A transfer as the overlay.
-        edit = ui(white_contrast=1.5)
-        nits = np.array([12., 57., 105., 173., 203., 245., 280., 355.])
+        # Neutral pixels isolate the Tone + Black Level transfer plotted in J.
+        edit = ui(white_contrast=1.5, toe_lift_ev=1.5, merged_black_level=6.)
+        nits = np.array([1., 2., 12., 57., 105., 173., 203., 245., 280., 355.])
         white = (nits[:, None] / 203.) * ref.WHITE
         black = np.zeros_like(white)
-        scale = 1000. / pg01_spec.neutral(1000.)
-        x = np.rint(scale * pg01_spec.neutral(nits)).astype(int)
+        scale = 1000. / pg014_spec.neutral(1000.)
+        x = np.rint(scale * np.array(list(map(pg014_spec.neutral, nits)))).astype(int)
         for mode in (0, 1):
             settings = edit | ui(mode=mode)
             output = ref.apply(white, settings)[:, 1] * 203.
-            y = 1000 - np.rint(scale * pg01_spec.neutral(output)).astype(int)
+            y = 1000 - np.rint(scale * np.array(list(map(pg014_spec.neutral, output)))).astype(int)
             frame = dict(x=x, y=y, width=1001, height=1001)
-            np.testing.assert_array_equal(oracle.run(black, settings, **frame), black)
+            self.assert_xyz_close(oracle.run(black, settings, **frame), ref.apply(black, settings))
             stroke = oracle.run(black, settings | ui(tone_curve_overlay=1), **frame)
             self.assertGreater(stroke[:, 1].min(), .7)
+
+    def test_toe_lift_preserves_black_and_midtones(self):
+        nits = np.array([0., .003, .02, .1, 1., 6., 18., 36.54, 55., 100., 203., 500.])
+        pixels = ((nits[:, None] / 203.) * ref.WHITE).astype("f4")
+        for ev in (-2., 2.):
+            edit = ui(toe_lift_ev=ev)
+            result = self.compare(pixels, edit)
+            self.assertTrue(np.all(ev * (result[1:7, 1] - pixels[1:7, 1]) > 0.))
+            self.assert_xyz_close(result[7:], pixels[7:])
+            np.testing.assert_array_equal(result[0], pixels[0])
+            self.assert_xyz_close(self.compare(result, edit | ui(mode=1)), pixels)
+            # Raising Toe Lift by an EV halves the input nits at the low knot.
+            target = pg014_spec.TONE_NITS[0] / pg014_spec.REFERENCE * ref.WHITE[None, :]
+            self.assert_xyz_close(oracle.run(target * np.exp2(-ev), edit), target)
+        lo, hi = pg014_spec.LIMITS["toe_lift_ev"]
+        self.compare(pixels, ui(toe_lift_ev=lo, input_midtones_ev=1.))
+        self.compare(pixels, ui(toe_lift_ev=hi))
+        for ev in (lo, hi + .1, np.nan):
+            # At minimum Toe Lift, its 50-nit input would exceed reset Midtones.
+            np.testing.assert_allclose(oracle.run(pixels[:1], ui(toe_lift_ev=ev))[0],
+                                       ref.REC709 @ [1., 0., 1.], rtol=1.e-6)
+
+    def test_signed_zero_lightness_with_nonzero_colorfulness(self):
+        points = np.array([[j, 5., -3.] for j in (-1.e-8, -0., 0., 1.e-8)] + [[0., 0., 0.]])
+        for ev in (-2., 0., 2.):
+            gain = pg014_spec.TONE_J[0] / pg014_spec.neutral(pg014_spec.TONE_NITS[0] * 2.**-ev)
+            settings = ui(toe_lift_ev=ev, shadow_saturation=.75)
+            moved = oracle.run(points, settings, shadow_only=True)
+            np.testing.assert_allclose(moved, points * gain * [1., 2.**.75, 2.**.75], rtol=3.e-6)
+            restored = oracle.run(moved, settings | ui(mode=1), shadow_only=True)
+            np.testing.assert_allclose(restored, points, rtol=3.e-6)
 
     def test_white_contrast(self):
         fields = {item["name"]: item for item in oracle.ui()}

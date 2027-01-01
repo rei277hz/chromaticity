@@ -12,10 +12,10 @@ from color_tools.kernel.tone_ui import TONE_LIMITS, clamp_tone_anchor
 
 class ToneControlTests(unittest.TestCase):
     def test_input_landmark_limits_are_positive_and_strictly_ordered_at_their_minima(self):
-        minimum_values = tuple(low for low, _ in TONE_LIMITS)
+        minimum_values = (TONE_LIMITS[0][1], TONE_LIMITS[1][0], TONE_LIMITS[2][0])
         np.testing.assert_allclose(ToneSettings(input_ev=minimum_values).input_nits,
                                    (.00125, .1, 203.6))
-        np.testing.assert_allclose(ToneSettings().input_nits, (203. * 2.**-8.5, 50.75, 1000.))
+        np.testing.assert_allclose(ToneSettings().input_nits, (203. * 2.**-12.5, 36.54, 1000.))
         for index, (low, _) in enumerate(TONE_LIMITS):
             values = list(minimum_values)
             values[index] = low - .001
@@ -24,14 +24,14 @@ class ToneControlTests(unittest.TestCase):
                     ToneSettings(input_ev=values)
 
     def test_crossing_next_landmark_projects_inside_the_ordered_range(self):
-        ev = tuple(low for low, _ in TONE_LIMITS)
-        projected = clamp_tone_anchor(ev, 0, 100.)
-        self.assertGreater(projected, ev[0])
+        ev = (TONE_LIMITS[0][1], TONE_LIMITS[1][0], TONE_LIMITS[2][0])
+        projected = clamp_tone_anchor(ev, 0, -100.)
+        self.assertLess(projected, ev[0])
         adjusted = (float(np.float32(projected)), *ev[1:])
         curve = prepare_tone(ToneSettings(input_ev=adjusted))
         self.assertGreaterEqual(curve.source[2] - curve.source[1], .001)
         with self.assertRaises(ValueError):
-            ToneSettings(input_ev=(projected + .01, *ev[1:]))
+            ToneSettings(input_ev=(projected - .01, *ev[1:]))
         self.assertEqual(ToneSettings(input_ev=adjusted).input_ev, adjusted)
 
     def test_each_edited_anchor_keeps_a_lightness_gap_without_moving_neighbors(self):

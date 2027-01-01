@@ -2,8 +2,8 @@
 
 在 Blender 中，可以让着色器与合成器节点共享一个
 Grade，为节点自有 Grade 制作动画，或用调色栈组合多个 Grade。在 DaVinci Resolve 中，
-一个 Perceptual Grade DCTL 节点即可执行 PG 0.1 调色。[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
-介绍共享的调色模型及其在宿主软件中的实现。PG 0.1 是调色模型的代号，两个产品的版本号仍为 0.2.0。
+一个 Perceptual Grade DCTL 节点即可执行 PG 0.1.3 调色。[技术报告](https://rei277hz.github.io/perceptual-grade/technical/en/index.html)
+介绍共享的调色模型及其在宿主软件中的实现。PG 0.1.3 是调色模型的代号，两个产品的版本号仍为 0.2.0。
 
 <div class="download-grid">
 <a class="download primary" href="downloads/perceptual_grade-v0.1.0-alpha.zip"><strong>Blender 扩展</strong><span>最新已发布快照 · ZIP</span></a>

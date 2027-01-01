@@ -133,7 +133,7 @@ class CompositorValidityTests(unittest.TestCase):
         try:
             instance = next(node for node in fixture.comp.nodes
                             if getattr(node, "node_tree", None) == fixture.built.tree)
-            instance.inputs[OUTPUT_INPUTS["compression_strength"]].default_value = 0.
+            instance.inputs[OUTPUT_INPUTS["compression_coefficient"]].default_value = 0.
             actual = fixture.render()
         finally:
             fixture.close()
@@ -178,6 +178,9 @@ class CompositorValidityTests(unittest.TestCase):
                             fixture.scene.objects["Evaluation Plane"].active_material.node_tree)
                     instance = next(node for node in tree.nodes
                                     if getattr(node, "node_tree", None) == fixture.built.tree)
+                    coefficient = instance.inputs[OUTPUT_INPUTS["compression_coefficient"]]
+                    self.assertEqual(coefficient.default_value, 1.)
+                    coefficient.default_value = 0.
                     control = instance.inputs[OUTPUT_INPUTS["clip_negative"]]
                     self.assertEqual(control.default_value, 0.)
                     control.default_value = 1.

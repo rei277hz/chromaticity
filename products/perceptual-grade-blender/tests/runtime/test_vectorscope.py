@@ -85,7 +85,6 @@ class VectorscopeTests(unittest.TestCase):
         cls.warp_scope = importlib.import_module(scope + "warp_scope")
         cls.white_drag = importlib.import_module(scope + "white_drag")
         cls.kernel = importlib.import_module(package_name + ".kernel")
-        cls.modcam16 = importlib.import_module(package_name + ".color_core.modcam16")
         cls.peaks = (1000.,)
 
     def setUp(self):
@@ -140,6 +139,69 @@ class VectorscopeTests(unittest.TestCase):
         )
         self.assertIs(repeated, actual)
         self.assertLessEqual(cache.bytes, cache.byte_limit)
+
+    def test_chart_compression_preserves_rgb_and_all_three_live_plots(self):
+        rng = np.random.default_rng(37)
+        pixels = rng.uniform(-.2, 1.5, (12, 13, 4))
+        pixels[..., 3] = rng.uniform(.1, 1., pixels.shape[:2])
+        pixels[0, :3] = ((-.2, -.5, -.8, .4), (0., 0., 0., 1.), (.18, .18, .18, 1.))
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(
+                space=space, linear=self.kernel.LinearSettings(exposure=.25),
+                tone=self.kernel.ToneSettings(midtone_contrast=.35),
+                warp=self.kernel.Warp6Settings(radial_density=(20., 0., 0., 0., 0., 0.)),
+                toning=self.kernel.ToningSettings(targets=((.6, -.3),) * 5),
+                appearance=self.kernel.AppearanceSettings(saturation_stops=.25),
+            )
+            grade = self.kernel.prepare(settings)
+            cache = self.runtime._AnalysisCache()
+            cache.use_source(1)
+            chart = self.runtime._prepared_grade_chart(settings, pixels, cache, 1, grade, None)
+            original = chart.copy()
+            self.assertFalse(chart.flags.writeable)
+            for output in (self.kernel.OutputSettings(), self.kernel.OutputSettings(compression_reach=0.),
+                           self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(protection=0., compression_density=-.6),
+                           self.kernel.OutputSettings(protection=.4, compression_reach=.65, compression_density=1.),
+                           self.kernel.OutputSettings(clip_negative=True)):
+                with self.subTest(space=space, output=output):
+                    rgb = self.kernel.output_rgb(grade.forward_rgb(pixels), output, space)
+                    if not output.clip_negative:
+                        mapped = self.runtime._mapped_chart(chart, output, space)
+                        np.testing.assert_allclose(grade._decode(mapped), rgb[..., :3],
+                                                   rtol=1.e-10, atol=1.e-11)
+                        np.testing.assert_allclose(mapped, grade.appearance_from_rgb(rgb)[..., :3],
+                                                   rtol=1.e-9, atol=1.e-8)
+                    for stage in ("TONE", "WARP", "LINEAR"):
+                        actual = self.runtime._analyze_pixels(
+                            settings, pixels, output_settings=output, stage=stage,
+                            cache=cache, source_identity=1,
+                        ).value
+                        reference = self.runtime._analyze_pixels(
+                            settings, rgb, stage=stage, final_pixels=True,
+                        ).value
+                        if stage == "TONE":
+                            np.testing.assert_array_equal(actual.tone_histogram, reference.tone_histogram)
+                            np.testing.assert_allclose(actual.appearance.rgba, reference.appearance.rgba,
+                                                       atol=1.e-6)
+                        elif stage == "WARP":
+                            np.testing.assert_allclose(actual.warp, reference.warp, atol=1.e-6)
+                        else:
+                            np.testing.assert_allclose(actual.vectorscope, reference.vectorscope, atol=1.e-6)
+                    np.testing.assert_array_equal(chart, original)
+                    self.assertLessEqual(cache.bytes, cache.byte_limit)
+
+    def test_tone_avoids_decode_and_warp_only_decodes_the_tint(self):
+        settings = self.kernel.Settings(tone=self.kernel.ToneSettings(midtone_contrast=.3))
+        pixels = np.array([[[.9, .2, -.1, 1.], [.2, .1, .4, .5]]])
+        typ = type(self.kernel.prepare(settings))
+        decode = typ._decode
+        with (patch.object(typ, "_decode", autospec=True, side_effect=decode) as calls,
+              patch.object(typ, "appearance_from_rgb", side_effect=AssertionError("extra encode"))):
+            self.runtime._analyze_pixels(settings, pixels, stage="TONE")
+            calls.assert_not_called()
+            self.runtime._analyze_pixels(settings, pixels, stage="WARP")
+            calls.assert_called_once()
 
     def test_shared_tone_features_preserve_both_plot_reductions(self):
         appearance = np.array([[[32., 4., -2., 1.], [51., -1., 3., .5]],
@@ -233,7 +295,7 @@ class VectorscopeTests(unittest.TestCase):
             analysis_signature="analysis", revision=4,
         ))
         self.assertTrue(request.effects.enqueue)
-        generation = request.state.scope.desired_generation
+        generation = request.state.scope.generation
         scheduled = self.policy.step(request.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -253,103 +315,103 @@ class VectorscopeTests(unittest.TestCase):
         )
 
     def test_derived_grade_evaluation_is_current_without_capture_queue(self):
-        state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        state = self.policy.new_appearance()
+        requested, effects = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
         ))
-        self.assertTrue(requested.effects.evaluate_derived)
-        generation = requested.state.scope.desired_generation
-        self.assertIsNone(requested.state.scope.queued_generation)
-        completed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1, success=True,
+        self.assertEqual(effects.action, "evaluate")
+        generation = requested.generation
+        completed, effects = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1,
+            analysis_generation=1, revision=1, success=True,
         ))
-        self.assertTrue(completed.effects.publish)
+        self.assertEqual(effects.action, "publish")
         self.assertEqual(
-            self.policy.status(completed.state.scope, 1, True).status, "current",
+            self.policy.appearance_status(completed, 1).status, "current",
         )
 
     def test_stale_derived_result_publishes_as_retained_until_latest_result(self):
-        state = self.policy.initial_state()
-        first = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
+        state = self.policy.new_appearance()
+        first, _ = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=1,
         ))
-        second = self.policy.step(first.state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
+        second, _ = self.policy.appearance_step(first, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=2,
         ))
-        stale = self.policy.step(second.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        stale, effects = self.policy.appearance_step(second, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=2, success=True,
         ))
-        self.assertTrue(stale.effects.publish)
-        self.assertEqual(stale.state.scope.published_analysis_generation, 1)
-        self.assertIsNone(stale.state.scope.published_current_generation)
+        self.assertEqual(effects.action, "publish")
+        self.assertEqual(stale.published_analysis_generation, 1)
+        self.assertEqual(stale.display, "retained")
         input_state = self.policy.ScopeState(
-            generation=1, desired_generation=1,
+            generation=1,
             capture_signature="input", source_signature="source",
-            source_generation=11, revision=1, published_capture_generation=1,
-            published_current_generation=1, published_source_generation=11,
+            source_generation=1, revision=1, published_capture_generation=1,
+            published_for_demand=True,
         )
         readout = self.policy.project(
-            input_state, stale.state.scope, True, True, True, True, 1, 2,
+            input_state, stale, True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
-        latest = self.policy.step(stale.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        latest, effects = self.policy.appearance_step(stale, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=2, success=True,
         ))
-        self.assertTrue(latest.effects.publish)
-        self.assertEqual(
-            latest.state.scope.published_current_generation,
-            second.state.scope.desired_generation,
-        )
+        self.assertEqual(effects.action, "publish")
+        self.assertEqual(latest.display, "current")
+        self.assertEqual(latest.generation, second.generation)
 
-        older = self.policy.step(latest.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        _, effects = self.policy.appearance_step(latest, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=2, success=True,
         ))
-        self.assertFalse(older.effects.publish)
+        self.assertIsNone(effects.action)
 
-        changed_source = self.policy.step(latest.state, self.policy.Event(
-            "derived_request", capture_signature="new input", source_signature="new input",
+        changed_source, _ = self.policy.appearance_step(latest, self.policy.AppearanceEvent(
+            "request", capture_signature="new input",
             analysis_signature="grade three", source_generation=8,
             analysis_generation=3, revision=3,
         ))
-        old_source = self.policy.step(changed_source.state, self.policy.Event(
-            "derived_result", ticket_generation=changed_source.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        _, effects = self.policy.appearance_step(changed_source, self.policy.AppearanceEvent(
+            "result", ticket_generation=changed_source.generation,
+            capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=3, success=True,
         ))
-        self.assertFalse(old_source.effects.publish)
+        self.assertIsNone(effects.action)
 
     def test_derived_failure_is_visible_and_not_current(self):
-        state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        state = self.policy.new_appearance()
+        requested, effects = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
         ))
-        failed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=requested.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        self.assertEqual(effects.action, "evaluate")
+        failed, effects = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=requested.generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
             error="GPU unavailable", success=False,
         ))
-        readout = self.policy.status(failed.state.scope, 1, True)
+        self.assertIsNone(effects.action)
+        readout = self.policy.appearance_status(failed, 1)
         self.assertEqual((readout.status, readout.error, readout.show_plot),
                          ("error", "GPU unavailable", False))
 
@@ -359,7 +421,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis one", revision=1,
         ))
-        generation = first.state.scope.desired_generation
+        generation = first.state.scope.generation
         active = self.policy.step(first.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -373,7 +435,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         self.assertTrue(result.effects.publish)
         self.assertTrue(result.effects.retain_samples)
-        self.assertIsNone(result.state.scope.published_current_generation)
+        self.assertFalse(result.state.scope.published_for_demand)
         self.assertEqual(
             self.policy.status(result.state.scope, 2, True).status, "updating",
         )
@@ -384,7 +446,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="appearance one", source_signature="source",
             analysis_signature="grade one", revision=1,
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         started = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -394,58 +456,113 @@ class VectorscopeTests(unittest.TestCase):
         complete = self.policy.step(started.state, self.policy.Event(
             "capture_result", ticket_generation=generation, success=True, revision=1,
         ))
-        replacement = self.policy.step(complete.state, self.policy.Event(
-            "request", capture_signature="appearance two", source_signature="source",
-            analysis_signature="grade two", revision=2,
+        appearance = self.policy.AppearanceState(
+            generation=1, source_generation=1, desired_analysis_generation=1,
+            capture_signature="appearance one", analysis_signature="grade one",
+            revision=1, published_analysis_generation=1, display="current",
+        )
+        replacement, _ = self.policy.appearance_step(appearance, self.policy.AppearanceEvent(
+            "request", "appearance two", "grade two", 1, 2, revision=2,
         ))
         readout = self.policy.project(
-            complete.state.scope, replacement.state.scope,
-            True, True, True, True, 1, 2,
+            complete.state.scope, replacement, True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
-        replacement_source = self.policy.step(replacement.state, self.policy.Event(
-            "request", capture_signature="appearance three", source_signature="source two",
-            analysis_signature="grade two", revision=3,
+        replacement_source, _ = self.policy.appearance_step(replacement, self.policy.AppearanceEvent(
+            "request", "appearance three", "grade two", 3, 3, revision=3,
         ))
         changed_input = self.policy.step(complete.state, self.policy.Event(
             "request", capture_signature="frame two", source_signature="source two",
             analysis_signature="analysis two", revision=3,
         ))
         readout = self.policy.project(
-            changed_input.state.scope, replacement_source.state.scope,
+            changed_input.state.scope, replacement_source,
             True, True, True, True, 1, 3,
         )
         self.assertEqual(readout.appearance_status, "updating")
         self.assertTrue(readout.appearance_show_plot)
 
     def test_derived_refresh_retains_old_trace_while_new_grade_is_pending(self):
-        requested = self.policy.step(self.policy.initial_state(), self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=3,
+        requested, _ = self.policy.appearance_step(self.policy.new_appearance(), self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=3,
         ))
-        completed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=requested.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=3, success=True,
+        completed, _ = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=requested.generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1,
+            analysis_generation=1, revision=3, success=True,
         ))
-        replacement = self.policy.step(completed.state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade two", revision=4,
+        replacement, _ = self.policy.appearance_step(completed, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade two", source_generation=1, analysis_generation=2, revision=4,
         ))
         input_state = replace(
-            self.policy.ScopeState(), generation=1, desired_generation=1,
+            self.policy.ScopeState(), generation=1,
             capture_signature="input", source_signature="source",
             source_generation=1, revision=3, published_capture_generation=1,
-            published_current_generation=1, published_source_generation=1,
+            published_for_demand=True,
         )
         readout = self.policy.project(
-            input_state, replacement.state.scope,
+            input_state, replacement,
             True, True, True, True, 3, 4,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
+
+    def test_redraw_between_tone_publications_cannot_promote_the_previous_plot(self):
+        p = self.policy
+        source = p.step(p.initial_state(), p.Event(
+            "request", capture_signature="pixels", source_signature="input",
+            analysis_signature="warm", cache_available=True, revision=1,
+        )).state
+        request = p.AppearanceEvent("request", "pixels", "warm", 1, 1, revision=1)
+        pending, evaluate = p.appearance_step(p.new_appearance(), request)
+        self.assertEqual(evaluate.action, "evaluate")
+        warm, published = p.appearance_step(
+            pending, replace(request, kind="result", ticket_generation=1, success=True),
+        )
+        self.assertEqual(published.action, "publish")
+        before = p.project(source.scope, warm, True, True, True, True, 1, 1)
+        self.assertEqual(before.appearance_status, "current")
+        replacement = p.step(source, p.Event(
+            "request", capture_signature="pixels", source_signature="input",
+            analysis_signature="cool", cache_available=True, revision=1,
+        )).state
+        between = p.project(replacement.scope, warm, True, True, True, True, 1, 1)
+        self.assertEqual((between.input_status, between.appearance_status), ("current", "retained"))
+        self.assertTrue(between.appearance_show_plot)
+        newer = replace(request, analysis_signature="cool", analysis_generation=2)
+        pending, _ = p.appearance_step(warm, newer)
+        cool, _ = p.appearance_step(
+            pending, replace(newer, kind="result", ticket_generation=2, success=True),
+        )
+        after = p.project(replacement.scope, cool, True, True, True, True, 1, 1)
+        self.assertEqual(after.appearance_status, "current")
+
+    def test_appearance_requires_complete_receipts_and_cannot_reopen_an_old_ticket(self):
+        p = self.policy
+        request = p.AppearanceEvent("request", "pixels", "grade", 4, 6, revision=5, ready=False)
+        pending, effects = p.appearance_step(p.new_appearance(), request)
+        self.assertIsNone(effects.action)
+        ready = replace(request, ready=True)
+        active, effects = p.appearance_step(pending, ready)
+        self.assertEqual(effects.action, "evaluate")
+        self.assertEqual(p.appearance_step(active, ready), (active, p.AppearanceEffects()))
+        result = replace(ready, kind="result", ticket_generation=active.generation, success=True)
+        for invalid in (replace(result, analysis_generation=None), replace(result, revision=4),
+                        replace(result, source_generation=None), replace(result, analysis_generation=7)):
+            self.assertEqual(p.appearance_step(active, invalid), (active, p.AppearanceEffects()))
+        shown, _ = p.appearance_step(active, result)
+        for kind in ("release", "reset", "playback_end", "unavailable"):
+            with self.subTest(kind=kind):
+                cleared, effects = p.appearance_step(shown, p.AppearanceEvent(kind))
+                self.assertEqual(effects.action, None if kind == "playback_end" else "clear")
+                self.assertEqual(cleared.display, "retained" if kind == "playback_end" else None)
+                reopened, _ = p.appearance_step(cleared, ready)
+                self.assertEqual(p.appearance_step(reopened, result), (reopened, p.AppearanceEffects()))
 
     def test_stale_receipts_and_waiting_scopes_cannot_start(self):
         state = self.policy.initial_state()
@@ -453,7 +570,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="waiting", source_signature="source",
             analysis_signature="analysis", ready=False,
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         waiting = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -469,7 +586,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="active", source_signature="source",
             analysis_signature="analysis",
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         scheduled = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -477,6 +594,10 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(reset.effects.cancel)
         self.assertEqual(reset.state.scope.active_generation, generation)
         self.assertTrue(reset.state.scheduler.busy)
+
+    def assert_no_demands(self, runtime):
+        for key in runtime.scope_states:
+            self.assertIsNone(runtime.demand(key))
 
     def test_runtime_queue_is_fifo_and_coalesces_queued_editor_demand(self):
         runtime = self.make_runtime(
@@ -506,7 +627,31 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(start.call_count, 1)
         self.assertEqual(start.call_args.args[0].key, 1)
         self.assertEqual(start.call_args.args[0].capture_signature, "first latest")
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
+        self.assertEqual(tuple(runtime.queued), (2,))
+
+    def test_reentrant_queue_replacement_and_reopening_have_distinct_turns(self):
+        runtime = self.make_runtime(Mock(), Mock(), create_job=Mock())
+        request = self.policy.Event(
+            "request", capture_signature="same", source_signature="source", ready=False,
+        )
+        for key in (1, 2, 3):
+            runtime._dispatch(key, request)
+        visited = []
+
+        def schedule(ticket):
+            visited.append((ticket.key, ticket.generation))
+            if ticket.key == 1:
+                runtime._dispatch(2, self.policy.Event("release"))
+                runtime._dispatch(2, request)
+                runtime._dispatch(3, replace(request, revision=1))
+            return self.policy.Effects()
+
+        with patch.object(runtime, "_schedule_ticket", side_effect=schedule):
+            runtime._schedule_next()
+        self.assertEqual(visited, [(1, 1), (3, 2)])
+        self.assertEqual(tuple(runtime.queued), (1, 3, 2))
+        self.assertEqual(runtime.queued[2].ticket, runtime.demand(2))
+        self.assertEqual(runtime.queued[2].ticket.generation, 2)
 
     def test_runtime_queue_removes_released_editor_and_keeps_other_entry(self):
         runtime = self.make_runtime(
@@ -524,7 +669,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         runtime._dispatch(1, self.policy.Event("release"))
         self.assertNotIn(1, runtime.queued)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
+        self.assertEqual(tuple(runtime.queued), (2,))
 
     def test_stale_start_receipt_cannot_remove_reopened_queue_entry(self):
         runtime = self.make_runtime(
@@ -536,17 +681,17 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="first", source_signature="s1",
             analysis_signature="a1",
         ))
-        old_ticket = runtime.queued[1][1]
+        old_ticket = runtime.queued[1].ticket
         runtime._dispatch(1, self.policy.Event("release"))
         runtime._dispatch(1, self.policy.Event(
             "request", capture_signature="reopened", source_signature="s2",
             analysis_signature="a2",
         ))
-        current_ticket = runtime.queued[1][1]
+        current_ticket = runtime.queued[1].ticket
         effects = runtime._dispatch_ticket(old_ticket, "started")
         self.assertEqual(effects, self.policy.Effects())
-        self.assertEqual(runtime.queued[1][1], current_ticket)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
+        self.assertEqual(runtime.queued[1].ticket, current_ticket)
+        self.assertEqual(tuple(runtime.queued), (1,))
 
     def test_reset_removes_all_runtime_queue_entries(self):
         runtime = self.make_runtime(
@@ -560,9 +705,8 @@ class VectorscopeTests(unittest.TestCase):
                 analysis_signature="analysis",
             ))
         runtime.reset()
-        self.assertEqual(tuple(runtime.queue), ())
         self.assertEqual(runtime.queued, {})
-        self.assertTrue(all(state.desired_generation is None
+        self.assertTrue(all(state.source_generation is None
                             for state in runtime.scope_states.values()))
 
     def test_coordinator_admission_blocks_plots_during_recovery(self):
@@ -577,7 +721,7 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
 
         self.assertIsNone(self.observe(runtime, node))
-        self.assertEqual(runtime.demands, {})
+        self.assert_no_demands(runtime)
         self.assertEqual(runtime.queued, {})
         self.assertFalse(scheduler.has_work())
 
@@ -624,7 +768,7 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "source"}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe(runtime, node)
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             runtime._remember_samples(ticket.capture_signature, pixels)
 
             self.assertEqual(self.input_result(self.observe(runtime, node))[1], "updating")
@@ -641,7 +785,7 @@ class VectorscopeTests(unittest.TestCase):
             scheduler=scheduler, consistency_keys=lambda _grades: ("stack",),
         )
         self.observe_appearance(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._remember_samples(ticket.capture_signature, capture.return_value)
         self.observe_appearance(runtime, node, dragging=True)
         task = runtime._task_key(1)
@@ -666,14 +810,15 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         scheduler.wake(task)
         scheduler.advance()
-        self.assertEqual(runtime._scope_state(1).published_current_generation, ticket.generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertEqual(runtime.demand(1).generation, ticket.generation)
         self.assertFalse(scheduler.has_work())
 
     def test_eviction_respects_policy_denial_and_preserves_playback_pins(self):
         scheduler = self.scheduler()
         runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
         self.observe(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._remember_samples(ticket.capture_signature, capture.return_value)
         self.observe(runtime, node)
         task = runtime._task_key(1)
@@ -707,7 +852,7 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "source"}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe_appearance(runtime, node)
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             runtime._remember_samples(ticket.capture_signature, pixels)
             scheduler.advance()
             self.assertEqual(self.observe_appearance(runtime, node)[1], "current")
@@ -718,6 +863,530 @@ class VectorscopeTests(unittest.TestCase):
         task = scheduler._tasks[runtime._task_key(1)]
         self.assertTrue(task.interactive_plot)
 
+    def queued_cached_tone(self):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, observe_work=Mock(),
+        )
+        self.observe_appearance(runtime, node)
+        runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+        self.observe_appearance(runtime, node, dragging=True)
+        return scheduler, runtime, node, executor, capture
+
+    def pending_cached_tone(self, preview):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        scheduler.submit("grade", "consistency", preview, image_preview=True)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.source, "cached")
+        self.now += .02
+        return scheduler, runtime, node, executor, capture
+
+    def draw_drag(self, runtime, node, stage="TONE", *, frame=None, key=1):
+        return runtime.display_state(key, node, frame=frame or self.FRAME, stage=stage, draw_drag=True)
+
+    def test_draw_borrows_complete_tone_pair_without_collecting_or_publishing(self):
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(lambda: None)
+        old = executor.complete()
+        scheduler.advance()
+        self.now += .02
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        active = runtime.analysis_active
+        with patch.object(active.future, "result", side_effect=AssertionError("blocking read")):
+            waiting = self.draw_drag(runtime, node)
+        self.assertIs(waiting.appearance, old.appearance)
+        self.assertIsNone(waiting.preview_ticket)
+        result = executor.complete()
+        states = runtime.scope_states.copy()
+        reservation = runtime.scheduler
+        task = scheduler._tasks[runtime._task_key(1)]
+        runtime.on_display = Mock()
+        with (patch.object(runtime, "_poll_analysis_once") as collect,
+              patch.object(runtime, "_dispatch") as dispatch,
+              patch.object(runtime, "_dispatch_ticket") as deliver,
+              patch.object(self.runtime.routes, "describe_vectorscope") as route,
+              patch.object(active.future, "result", wraps=active.future.result) as read):
+            for _ in range(2):
+                state = self.draw_drag(runtime, node)
+                self.assertEqual((state.status, state.appearance_status), ("preview", "preview"))
+                self.assertIs(state.preview_ticket, active.ticket)
+                self.assertIs(state.tone_histogram, result.tone_histogram)
+                self.assertIs(state.appearance, result.appearance)
+                read.assert_called_with(timeout=0)
+            published = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+            self.assertIs(published.tone_histogram, old.tone_histogram)
+            self.assertIs(published.appearance, old.appearance)
+            self.assertIsNone(published.preview_ticket)
+            with patch.object(self.policy, "preview_allowed", return_value=False):
+                self.assertIs(self.draw_drag(runtime, node).appearance, old.appearance)
+            for action in (collect, dispatch, deliver, route, runtime.on_display):
+                action.assert_not_called()
+        self.assertEqual(runtime.scope_states, states)
+        self.assertIs(runtime.analysis_active, active)
+        self.assertIs(runtime.scheduler, reservation)
+        self.assertIs(scheduler._tasks[runtime._task_key(1)], task)
+        self.assertFalse(active.cancel_event.is_set())
+        self.assertEqual(len(executor.futures), 2)
+        self.observe_appearance(runtime, node, dragging=False)
+        self.assertIs(self.draw_drag(runtime, node).appearance, old.appearance)
+        self.now += .02
+        scheduler.advance()
+        current = self.draw_drag(runtime, node)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+        self.assertIsNone(current.preview_ticket)
+        self.assertIs(current.tone_histogram, result.tone_histogram)
+        self.assertIs(current.appearance, result.appearance)
+        self.assertIsNone(runtime.analysis_active)
+        capture.assert_not_called()
+
+    def test_draw_requires_matching_editor_settings_source_and_appearance(self):
+        scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+        executor.complete()
+        self.assertIsNotNone(self.draw_drag(runtime, node).preview_ticket)
+        self.assertIsNone(self.draw_drag(runtime, node, key=2))
+        self.assertIsNone(self.draw_drag(runtime, self.changed_id(2, "Grade")))
+        self.assertIsNone(self.draw_drag(runtime, node, stage="LINEAR"))
+        self.assertIsNone(self.draw_drag(runtime, node, frame=(91, 2, 0.)).preview_ticket)
+        appearance = self.runtime._AppearanceKey(1)
+        derived = runtime._scope_state(appearance)
+        for change in (dict(capture_signature="other"), dict(analysis_signature="other"),
+                       dict(source_generation=10), dict(desired_analysis_generation=10),
+                       dict(published_analysis_generation=10), dict(failure_error="failed")):
+            with self.subTest(change=change), patch.dict(runtime.scope_states, {
+                    appearance: replace(derived, **change)}):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        active = runtime.analysis_active
+        for change in (dict(source="direct"), dict(source_epoch=active.source_epoch + 1),
+                       dict(ticket=replace(active.ticket, analysis_signature="other")),
+                       dict(ticket=replace(active.ticket, source_signature="other")),
+                       dict(ticket=replace(active.ticket, source_generation=42))):
+            with self.subTest(change=change), patch.object(runtime, "analysis_active", replace(active, **change)):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        for key in (1, appearance):
+            with patch.dict(runtime.revisions, {key: runtime._revision(key) + 1}):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.dict(runtime.source_epochs, {1: active.source_epoch + 1}):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "working_space", return_value="ACEScg"):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "output_settings", return_value=object()):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "grade_settings", side_effect=ReferenceError("gone")):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(scheduler, "has", return_value=False):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        self.assertIsNotNone(self.draw_drag(runtime, node).preview_ticket)
+        self._grade_settings = replace(self._grade_settings, tone=replace(
+            self._grade_settings.tone, white_contrast=.2))
+        self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True)
+        self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        scheduler.advance()
+        self.assertEqual(self.draw_drag(runtime, node).appearance_status, "retained")
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+
+    def test_draw_rejects_playback_recovery_retirement_and_cancellation(self):
+        for change in ("playback", "recovery", "release", "cancel", "shutdown"):
+            with self.subTest(change=change):
+                scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+                executor.complete()
+                active = runtime.analysis_active
+                {
+                    "playback": lambda: runtime.playback_begin(self.FRAME[0]),
+                    "recovery": lambda: scheduler.set_phase("recovering"),
+                    "release": lambda: runtime.release(1),
+                    "cancel": active.cancel_event.set,
+                    "shutdown": runtime.begin_shutdown,
+                }[change]()
+                state = self.draw_drag(runtime, node)
+                self.assertTrue(state is None or state.preview_ticket is None)
+                self.assertFalse(runtime._input_analyses)
+
+    def test_draw_leaves_failed_and_cancelled_jobs_to_scheduler(self):
+        for failure in ("cancelled", "failed"):
+            with self.subTest(failure=failure):
+                scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+                future = executor.futures[-1]
+                if failure == "cancelled":
+                    future.cancel()
+                else:
+                    future.set_exception(ValueError("broken analysis"))
+                with patch.object(future, "result", side_effect=AssertionError("read failed job")):
+                    self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+                self.assertIs(runtime.analysis_active.future, future)
+                self.assertIsNone(runtime._scope_state(1).failure_error)
+                scheduler.advance()
+                self.assertIsNone(runtime.analysis_active)
+                self.assertEqual(self.draw_drag(runtime, node).status, "error")
+
+    def test_draw_requires_complete_active_stage_and_preserves_white_target_authority(self):
+        for stage, field in (("LINEAR", "rgba"), ("WARP", "warp"), ("OUTPUT", "output"),
+                             ("TONE", "tone_histogram")):
+            with self.subTest(stage=stage):
+                self.now = 0.
+                scheduler = self.scheduler(clock=lambda: self.now)
+                runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+                runtime.observe_editor(1, None, node, frame=self.FRAME, stage=stage, dragging=True)
+                runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+                scheduler.advance()
+                value = executor.complete()
+                active = runtime.analysis_active
+                preview = self.draw_drag(runtime, node, stage)
+                self.assertIs(preview.preview_ticket, active.ticket)
+                self.assertEqual(preview.status, "preview")
+                self.assertIsNotNone(getattr(preview, field))
+                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+                if stage == "WARP":
+                    self.assertEqual(len(preview.warp), 6)
+                    incomplete = replace(value, warp=value.warp[:-1])
+                else:
+                    missing = {"LINEAR": "vectorscope", "OUTPUT": "output", "TONE": "appearance"}
+                    incomplete = replace(value, **{missing[stage]: None})
+                future = Future()
+                future.set_result(replace(active.future.result(), value=incomplete))
+                with patch.object(runtime, "analysis_active", replace(active, future=future)):
+                    self.assertIsNone(self.draw_drag(runtime, node, stage).preview_ticket)
+                self.now += .02
+                scheduler.advance()
+                current = self.draw_drag(runtime, node, stage)
+                self.assertEqual(current.status, "current")
+                self.assertIs(getattr(current, field), getattr(preview, field))
+                capture.assert_not_called()
+
+    def test_drag_refresh_restarts_after_preview_with_latest_observed_edit_only(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        preview = Mock(return_value=0.)
+        scheduler.submit("grade", "consistency", preview, image_preview=True)
+        first = runtime.demand(1)
+        self.assertTrue(runtime.dispatch_cached_drag([first], lambda key: key == 1))
+        self.assertIs(runtime.analysis_active.samples, capture.return_value)
+        self.assertEqual(runtime.analysis_active.source, "cached")
+        self.assertFalse(runtime.dispatch_cached_drag([first], lambda key: True))
+        runtime.observe_work.assert_called_once()
+        preview.assert_not_called()
+        self.assertEqual(len(executor.futures), 1)
+
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        retained = executor.complete()
+        self.now += .02
+        scheduler.advance()
+        preview.assert_called_once()
+        self.assertIsNone(runtime.analysis_active)
+        runtime.tone_changed(node)
+        trace, status, _ = self.observe_appearance(
+            runtime, node, dragging=True, tone=replace(self._grade_settings.tone, white_contrast=.3),
+        )
+        self.assertEqual(status, "retained")
+        self.assertIs(trace, retained.appearance)
+        latest = runtime.demand(1)
+        self.assertTrue(runtime.dispatch_cached_drag([latest], lambda key: True))
+        self.assertEqual(runtime.analysis_active.ticket, latest)
+        self.assertEqual(len(executor.futures), 2)
+        current = executor.complete()
+        self.observe_appearance(runtime, node, dragging=False)
+        self.now += .02
+        scheduler.advance()
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(preview.call_count, 2)
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.appearance, current.appearance)
+        self.assertIs(state.tone_histogram, current.tone_histogram)
+        self.assertFalse(scheduler.has(runtime._task_key(1)))
+        capture.assert_not_called()
+
+    def test_drag_refresh_rejects_replaced_demand_without_losing_queue_position(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        original = runtime.demand(1)
+        entry = runtime.queued[1]
+
+        def edit():
+            runtime.tone_changed(node)
+            self.observe_appearance(runtime, node, dragging=True,
+                                    tone=replace(self._grade_settings.tone, white_contrast=.5))
+
+        runtime.observe_work.side_effect = edit
+        self.assertFalse(runtime.dispatch_cached_drag([original], lambda key: True))
+        self.assertFalse(executor.futures)
+        self.assertIs(runtime.queued[1], entry)
+        self.assertNotEqual(entry.ticket, original)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        capture.assert_not_called()
+
+    def test_drag_refresh_cannot_capture_on_eviction_during_observation(self):
+        scheduler, runtime, _node, executor, capture = self.queued_cached_tone()
+        ticket = runtime.demand(1)
+
+        def evict():
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), capture.return_value)
+
+        runtime.observe_work.side_effect = evict
+        self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        runtime.observe_work.assert_called_once()
+        self.assertFalse(executor.futures)
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertEqual(scheduler.resources(runtime._task_key(1)), ("gpu",))
+        scheduler.advance()
+        capture.assert_called_once()
+        self.assertEqual(runtime.analysis_active.source, "direct")
+
+    def test_drag_refresh_rechecks_observation_and_live_drag_before_submission(self):
+        for change in ("release", "stop", "playback", "revision", "frame", "close"):
+            with self.subTest(change=change):
+                _scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+                ticket = runtime.demand(1)
+                runtime.observe_work.side_effect = {
+                    "release": lambda: self.observe_appearance(runtime, node, dragging=False),
+                    "stop": lambda: None,
+                    "playback": lambda: runtime.playback_begin(self.FRAME[0]),
+                    "revision": lambda: runtime.tone_changed(node),
+                    "frame": lambda: runtime.frame_changed(self.FRAME[0]),
+                    "close": lambda: runtime.release(1),
+                }[change]
+                self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: change != "stop"))
+                self.assertFalse(executor.futures)
+                self.assertFalse(runtime.scheduler.busy)
+                capture.assert_not_called()
+
+    def test_drag_refresh_requires_scope_authority_and_supports_immediate_completion(self):
+        scheduler, runtime, _node, executor, capture = self.queued_cached_tone()
+        ticket = runtime.demand(1)
+        decide = self.policy.step
+
+        def withhold(state, event):
+            if event.kind == "schedule_cached":
+                return self.policy.Transition(state, self.policy.Effects())
+            return decide(state, event)
+
+        with patch.object(self.policy, "step", side_effect=withhold):
+            self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertFalse(executor.futures)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
+        runtime.analysis_executor = ImmediateExecutor()
+        self.assertTrue(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertFalse(scheduler.has_work())
+        self.assertFalse(runtime.scheduler.busy)
+        capture.assert_not_called()
+
+    def test_failed_drag_submission_releases_worker_and_next_edit_recovers(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        with patch.object(executor, "submit", side_effect=RuntimeError("submission failed")):
+            self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime._scope_state(1).failure_error, "submission failed")
+        self.assertFalse(scheduler.has_work())
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        executor.complete()
+        self.now += .02
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        capture.assert_not_called()
+
+    def test_output_retries_collect_the_drawn_plot_before_each_new_drag_request(self):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        output = self.kernel.OutputSettings(protection=.45)
+        runtime, node, executor, _, capture = self.pending_scope(
+            scheduler=scheduler, observe_work=Mock(), output_settings=lambda node: output,
+        )
+        self.observe_output(runtime, node)
+        runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+        scheduler.advance()
+        previous = executor.complete().output
+        self.now += .03
+        scheduler.advance()
+        retry = Mock(side_effect=[.02, .02, .02, None])
+        for i in range(5):
+            output = replace(output, compression_reach=.05 * (i + 1))
+            runtime.appearance_changed(node)
+            if i == 1:
+                scheduler.submit(("grade", "output"), "output_retry", retry)
+            self.now += .03
+            scheduler.advance()
+            runtime.observe_editor(1, None, node, frame=self.FRAME, stage="OUTPUT", dragging=True)
+            self.assertIsNone(runtime.analysis_active)
+            self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+            retained = self.draw_drag(runtime, node, "OUTPUT")
+            self.assertIs(retained.output, previous)
+            self.assertEqual(retained.status, "updating")
+            previous = executor.complete().output
+            preview = self.draw_drag(runtime, node, "OUTPUT")
+            self.assertIs(preview.output, previous)
+            self.assertEqual(preview.status, "preview")
+        self.now += .03
+        scheduler.advance()
+        self.assertEqual(retry.call_count, 4)
+        self.assertEqual(self.observe_output(runtime, node).status, "current")
+        self.assertFalse(scheduler.has_work())
+        capture.assert_not_called()
+
+    def test_preview_publishes_retained_tone_plots_then_dispatches_only_latest_edit(self):
+        preview = Mock(return_value=0.)
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(preview)
+        for contrast in (.1, .2):
+            runtime.tone_changed(node)
+            self.observe_appearance(runtime, node, dragging=True,
+                                    tone=replace(self._grade_settings.tone, white_contrast=contrast))
+        self.assertFalse(runtime.queued)
+        first = executor.complete()
+        scheduler.advance()
+        preview.assert_called_once()
+        self.assertIsNone(runtime.analysis_active)
+        retained = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual((retained.status, retained.appearance_status), ("updating", "retained"))
+        self.assertIs(retained.appearance, first.appearance)
+        self.assertIs(retained.tone_histogram, first.tone_histogram)
+        self.assertEqual(len(executor.futures), 1)
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+
+        scheduler.advance()
+        self.assertEqual(len(executor.futures), 2)
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        latest = executor.complete()
+        self.now += .02
+        self.observe_appearance(runtime, node, dragging=False)
+        scheduler.advance()
+        current = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(preview.call_count, 2)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+        self.assertIs(current.appearance, latest.appearance)
+        self.assertIs(current.tone_histogram, latest.tone_histogram)
+        self.assertFalse(scheduler.has(runtime._task_key(1)))
+        capture.assert_not_called()
+
+    def test_analysis_finishing_inside_preview_is_collected_for_its_editor(self):
+        def preview():
+            executor.complete()
+            runtime.focus(2)
+
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(preview)
+        self.observe_appearance(runtime, node, key=2)
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertFalse(runtime._scope_state(2).published_for_demand)
+        self.assertIsNone(runtime.analysis_active)
+        capture.assert_not_called()
+        # The new editor has its own source epoch and needs its first read.
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket.key, 2)
+        capture.assert_called_once()
+
+    def test_playback_beginning_in_preview_keeps_the_original_poll_turn(self):
+        def start_playback():
+            runtime.playback_begin(self.FRAME[0])
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(start_playback)
+        executor.complete()
+        scheduler.advance()
+        self.assertIn(1, runtime.playback_inputs)
+        self.assertIsNotNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertIsNone(runtime.analysis_active)
+        self.assertIn(1, runtime._input_analyses)
+        capture.assert_not_called()
+
+    def test_preview_never_polls_unfinished_analysis(self):
+        scheduler, runtime, _node, executor, _capture = self.pending_cached_tone(lambda: None)
+        with patch.object(runtime, "_poll_analysis_once", wraps=runtime._poll_analysis_once) as poll:
+            scheduler.advance()
+            poll.assert_not_called()
+            self.assertIsNotNone(runtime.analysis_active)
+            executor.complete()
+            scheduler.advance()
+            poll.assert_called_once()
+
+    def test_preview_collection_requires_scope_policy_authority(self):
+        scheduler, runtime, _node, executor, _capture = self.pending_cached_tone(lambda: None)
+        executor.complete()
+        decide = self.policy.scheduler_decision
+        denied = []
+
+        def withhold(scope, event):
+            if event.kind == "collect_cached":
+                denied.append(event)
+                return self.policy.SchedulerDecision()
+            return decide(scope, event)
+
+        with patch.object(self.policy, "scheduler_decision", side_effect=withhold):
+            scheduler.advance()
+        self.assertEqual(len(denied), 1)
+        self.assertIsNotNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+
+    def test_invalidation_inside_preview_rejects_pixels_and_keeps_retry(self):
+        def invalidate():
+            runtime.frame_changed(self.FRAME[0])
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(invalidate)
+        executor.complete()
+        scheduler.advance()
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertIsNone(runtime.analysis_active)
+        self.assertIn(1, runtime.queued)
+        capture.assert_not_called()
+
+    def test_obsolete_worker_failure_in_preview_preserves_latest_demand(self):
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(lambda: None)
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        executor.futures[0].set_exception(ValueError("obsolete analysis failed"))
+        scheduler.advance()
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+        self.assertFalse(runtime._input_analyses)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        capture.assert_not_called()
+
+    def test_release_inside_preview_cancels_and_leaves_retirement_to_normal_poll(self):
+        def close():
+            runtime.release(1)
+
+        scheduler, runtime, _node, executor, capture = self.pending_cached_tone(close)
+        scheduler.advance()
+        self.assertTrue(executor.futures[0].cancelled())
+        self.assertIsNotNone(runtime.analysis_active)
+        scheduler.advance()
+        self.assertIsNone(runtime.analysis_active)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertFalse(scheduler.has_work())
+        capture.assert_not_called()
+
+    def test_direct_readback_analysis_keeps_ordinary_turn(self):
+        now = [0.]
+        scheduler = self.scheduler(clock=lambda: now[0])
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_appearance(runtime, node)
+        scheduler.advance()
+        executor.complete()
+        now[0] += .02
+        scheduler.submit("grade", "consistency", lambda: None, image_preview=True)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.source, "direct")
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        capture.assert_called_once()
+
     def test_white_drag_begins_only_with_the_current_linear_analysis(self):
         runtime, node, executor, _route, _capture = self.pending_scope()
         self.observe(runtime, node)
@@ -726,10 +1395,11 @@ class VectorscopeTests(unittest.TestCase):
         result = executor.complete()
         self.assertFalse(runtime.poll())
         self.assertEqual(self.observe(runtime, node).status, "current")
-        receipt, target, settings = runtime.begin_white_drag(1, node, frame=self.FRAME)
+        receipt, target, settings, output = runtime.begin_white_drag(1, node, frame=self.FRAME)
         self.assertIs(target, result.white_target)
         self.assertEqual(settings, self._grade_settings)
-        drag = self.white_drag.WhiteDrag.from_target(target, settings)
+        self.assertEqual(output, self.kernel.OutputSettings())
+        drag = self.white_drag.WhiteDrag.from_target(target, settings, output)
         self.assertIsNotNone(drag)
         moved = drag.move(settings.linear.source_xy, 10., 0., 300.)
         self.assertNotEqual(moved, settings.linear.source_xy)
@@ -744,7 +1414,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(current())
         self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
         self._grade_settings = settings
-        for output in (self.kernel.OutputSettings(compression_strength=.5),
+        for output in (self.kernel.OutputSettings(compression_reach=.5, protection=.3),
                        self.kernel.OutputSettings(clip_negative=True)):
             with patch.object(runtime, "output_settings", return_value=output):
                 self.assertFalse(current())
@@ -812,11 +1482,11 @@ class VectorscopeTests(unittest.TestCase):
         self.observe(runtime, node)
         self.assertTrue(runtime.poll())
         self.observe_appearance(runtime, node)
-        latest = runtime.demands[1]
+        latest = runtime.demand(1)
         self.assertNotIn(1, runtime.queued)
         executor.futures[0].set_exception(ValueError("Linear analysis failed"))
         self.assertTrue(runtime.poll())
-        self.assertEqual(runtime.queued[1][1], latest)
+        self.assertEqual(runtime.queued[1].ticket, latest)
         self.assertTrue(runtime.poll())
         self.assertEqual(runtime.analysis_active.ticket, latest)
         result = executor.complete()
@@ -826,7 +1496,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIs(state.appearance, result.appearance)
         capture.assert_called_once()
 
-        self.observe_appearance(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=1))
+        self.observe_appearance(runtime, node, tone=self.kernel.ToneSettings(midtone_contrast=1))
         executor.futures[-1].set_exception(ValueError("Tone analysis failed"))
         self.assertFalse(runtime.poll())
         state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
@@ -855,7 +1525,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(runtime.poll())
         original = executor.complete()
         self.assertFalse(runtime.poll())
-        self.observe(runtime, node, tone=replace(tone, shadow_contrast=1))
+        self.observe(runtime, node, tone=replace(tone, midtone_contrast=1))
         restored = self.observe(runtime, node, tone=tone)
         self.assertEqual(restored.appearance_status, "current")
         self.assertIs(restored.appearance, original.appearance)
@@ -952,8 +1622,8 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertEqual(resource_ready.call_count, 1)
         self.assertIsNone(runtime.analysis_active)
-        self.assertEqual(runtime._scope_state(1).published_current_generation,
-                         runtime.demands[1].generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNotNone(runtime.demand(1))
 
     def test_helper_handoff_keeps_polling_analysis_after_releasing_gpu(self):
         now = [0.]
@@ -1006,8 +1676,8 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIn(scene, runtime.playing_scenes)
         self.assertEqual(set(runtime.playback_inputs), {1, 3})
         self.assertEqual(capture.call_count, 2)
-        self.assertNotIn(2, runtime.demands)
-        self.assertNotIn(appearance(2), runtime.demands)
+        self.assertIsNone(runtime.demand(2))
+        self.assertIsNone(runtime.demand(appearance(2)))
         failed = runtime.display_state(2, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
         self.assertEqual(failed.error, "unreadable upstream Grade")
@@ -1024,12 +1694,14 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(capture.call_count, 2)
         self.assertEqual(runtime.playback_end(scene), (1, 2, 3, 4))
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.observe_appearance(runtime, node, key=2)
-        ticket = runtime.demands[2]
+        ticket = runtime.demand(2)
+        original = runtime._scope_state(2)
         self.assertEqual(runtime.playback_end(scene), ())
-        self.assertIs(runtime.demands[2], ticket)
-        self.assertIn(appearance(2), runtime.demands)
+        self.assertIs(runtime._scope_state(2), original)
+        self.assertEqual(runtime.demand(2), ticket)
+        self.assertIsNotNone(runtime.demand(appearance(2)))
         now[0] += .1
         scheduler.advance()
         self.assertEqual(capture.call_count, 3)
@@ -1047,7 +1719,7 @@ class VectorscopeTests(unittest.TestCase):
         now[0] += .1
         scheduler.advance()
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
         self.assertEqual(failed.appearance_error, "capture failed")
@@ -1066,7 +1738,7 @@ class VectorscopeTests(unittest.TestCase):
         now[0] += .1
         scheduler.advance()
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
         self.assertIsNone(display.error)
@@ -1082,17 +1754,17 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         now[0] += .1
         scheduler.advance()
-        previous = runtime.demands[1].capture_signature
+        previous = runtime.demand(1).capture_signature
         route["capture_signature"] = "queued frame"
         self.observe_appearance(runtime, node)
         self.assertIn(1, runtime.queued)
         runtime.playback_begin(scene)
         self.assertFalse(runtime.queued)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         scheduler.advance()
         self.assertEqual(runtime.playback_inputs[1].signature, previous)
         self.observe_appearance(runtime, node)
-        self.assertEqual(runtime.demands[1].capture_signature, previous)
+        self.assertEqual(runtime.demand(1).capture_signature, previous)
         scheduler.advance()
         executor.complete()
         now[0] += .1
@@ -1103,7 +1775,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(capture.call_count, 1)
         route["source_signature"] = "incompatible"
         self.observe_appearance(runtime, node)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.playback_inputs)
 
     def test_playback_dispatch_exception_releases_editor_and_ends_the_offer(self):
@@ -1116,7 +1788,7 @@ class VectorscopeTests(unittest.TestCase):
             runtime.playback_begin(scene)
         self.assertIn(scene, runtime.playing_scenes)
         self.assertIsNone(runtime._playback_offer)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.playback_inputs)
         self.assertFalse(scheduler.has_work())
         failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
@@ -1137,11 +1809,12 @@ class VectorscopeTests(unittest.TestCase):
         self.observe_appearance(runtime, node)
         runtime.playback_begin(scene)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         executor.futures[0].set_result(result)
         now[0] += .1
         scheduler.advance()
-        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
         self.assertFalse(runtime.samples)
         self.assertFalse(runtime.playback_inputs)
         self.assertFalse(runtime.scheduler.busy)
@@ -1159,11 +1832,11 @@ class VectorscopeTests(unittest.TestCase):
                           return_value=self.policy.PlaybackDecision()):
             runtime.playback_begin(scene)
         self.assertFalse(runtime.playback_inputs)
-        self.assertIn(1, runtime.demands)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(1))
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
         scheduler.advance()
         capture.assert_not_called()
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(scheduler.has_work())
 
     def test_playback_reanalyzes_frozen_pixels_and_recaptures_the_stopped_frame(self):
@@ -1250,14 +1923,14 @@ class VectorscopeTests(unittest.TestCase):
         self.observe_appearance(runtime, node)
         runtime.playback_begin(self.FRAME[0])
         self.assertIsNone(runtime.playback_inputs[1].samples)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
         scheduler.submit("render", "render", lambda: None)
         scheduler.advance()
         job.cancel.assert_called_once_with()
         scheduler.advance()
         self.assertFalse(runtime.scheduler.busy)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.queued)
         self.assertFalse(scheduler.has_work())
         self.observe_appearance(runtime, node)
@@ -1281,7 +1954,7 @@ class VectorscopeTests(unittest.TestCase):
         scheduler.submit("render", "render", lambda: None)
         scheduler.advance()
         scheduler.advance()
-        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
         scheduler.advance()
         self.assertEqual(runtime.active.ticket, ticket)
         self.assertEqual(runtime.create_job.call_count, 2)
@@ -1344,7 +2017,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIs(runtime.active, first)
             self.assertTrue(runtime.scheduler.busy)
             self.assertTrue(root.is_dir())
-            self.assertFalse(runtime.displays)
+            self.assertFalse(runtime._input_analyses)
+            self.assertFalse(runtime.appearance_plots)
         self.assertFalse(runtime.poll())
         self.assertFalse(runtime.scheduler.busy)
         self.assertIsNone(runtime.active)
@@ -1374,7 +2048,7 @@ class VectorscopeTests(unittest.TestCase):
         scheduler.advance()
         self.assertIsNone(runtime.active)
         self.assertFalse(runtime.scheduler.busy)
-        self.assertEqual(runtime.queued[1][1], first.ticket)
+        self.assertEqual(runtime.queued[1].ticket, first.ticket)
         first.job.advance.assert_not_called()
 
     def test_retirement_registration_retried_after_editor_closes(self):
@@ -1415,7 +2089,7 @@ class VectorscopeTests(unittest.TestCase):
 
         def deny_release(state, event):
             after, effects = step(state, event)
-            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+            return (after, self.ownership.Effects()) if effects.action == "release" else (after, effects)
 
         with patch.object(self.ownership, "step", side_effect=deny_release):
             self.assertTrue(runtime.poll())
@@ -1423,7 +2097,8 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(runtime.scheduler.busy)
         self.assertTrue(root.is_dir())
         self.assertFalse(executor.calls)
-        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
 
     def test_playback_release_requires_policy_effect(self):
         scheduler = self.scheduler()
@@ -1449,8 +2124,8 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
         self.assertEqual(denied, ["deferred"])
         self.assertIn(1, runtime.playback_inputs)
-        self.assertIn(1, runtime.demands)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(1))
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
 
     def test_queued_shader_capture_can_finish_in_playback_and_is_pinned(self):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "ShaderNodeTree"))
@@ -1520,9 +2195,9 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=tree)
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        first_tone = self.kernel.ToneSettings(shadow_contrast=0)
-        intermediate_tone = self.kernel.ToneSettings(shadow_contrast=1)
-        latest_tone = self.kernel.ToneSettings(shadow_contrast=2)
+        first_tone = self.kernel.ToneSettings(midtone_contrast=0)
+        intermediate_tone = self.kernel.ToneSettings(midtone_contrast=1)
+        latest_tone = self.kernel.ToneSettings(midtone_contrast=2)
         key = runtime._task_key(1)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
@@ -1553,17 +2228,17 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(runtime.tone_changed(node), (1,))
             self.observe(runtime, node, tone=latest_tone)
             self.assertEqual(tuple(runtime.queued), (1,))
-            queued_ticket = runtime.queued[1][1]
-            self.assertEqual(queued_ticket.generation, runtime.demands[1].generation)
+            queued_ticket = runtime.queued[1].ticket
+            self.assertEqual(queued_ticket.generation, runtime.demand(1).generation)
             self.assertEqual(queued_ticket.analysis_signature,
-                             runtime.demands[1].analysis_signature)
+                             runtime.demand(1).analysis_signature)
 
             scheduler.advance()
 
         self.assertEqual(len(executor.futures), 2)
         self.assertIsNotNone(runtime.analysis_active)
         self.assertEqual(runtime.analysis_active.ticket.analysis_signature,
-                         runtime.demands[1].analysis_signature)
+                         runtime.demand(1).analysis_signature)
         self.assertTrue(scheduler.has(key))
 
         latest_payload = runtime.payloads[1]
@@ -1611,8 +2286,8 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
 
         self.assertIsNone(runtime.analysis_active)
-        self.assertEqual(runtime._scope_state(1).published_current_generation,
-                         runtime.demands[1].generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNotNone(runtime.demand(1))
         runtime.finish_shutdown()
 
     def test_lifecycle_recovery_retires_stale_analysis_without_publication(self):
@@ -1656,8 +2331,8 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertIsNone(runtime.analysis_active)
         self.assertFalse(scheduler.has(key))
-        self.assertNotIn(1, runtime.displays)
-        self.assertIsNone(runtime._scope_state(1).desired_generation)
+        self.assertNotIn(1, runtime._input_analyses)
+        self.assertIsNone(runtime.demand(1))
         runtime.finish_shutdown()
 
     def test_pixel_analysis_runs_off_main_thread_and_publishes_on_main(self):
@@ -1761,7 +2436,7 @@ class VectorscopeTests(unittest.TestCase):
                 with self.assertRaises(CancelledError):
                     runtime.analysis_active.future.result(timeout=5)
                 self.assertFalse(runtime.poll())
-                self.assertNotIn(1, runtime.displays)
+                self.assertNotIn(1, runtime._input_analyses)
                 self.assertNotIn(1, runtime.analysis_caches)
                 self.assertFalse(runtime.scheduler.busy)
         finally:
@@ -1783,7 +2458,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="scope", source_signature="source",
             analysis_signature="analysis",
         ))
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._dispatch_ticket(ticket, "schedule")
         runtime._dispatch_ticket(ticket, "started")
         scope_key = runtime._task_key(ticket.key)
@@ -1793,7 +2468,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime._dispatch_ticket(ticket, "deferred", resume=True)
 
         self.assertEqual(scheduler._tasks[scope_key].serial, original_serial)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
+        self.assertEqual(tuple(runtime.queued), (1,))
 
     def test_uncached_plot_waits_for_gpu_resource_and_cached_plot_runs_independently(self):
         scheduler = self.scheduler()
@@ -1886,7 +2561,8 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertTrue(runtime.poll())
                 self.assertFalse(roots[0].exists())
                 self.assertEqual(backend.create_job.call_count, 1)
-                self.assertEqual(runtime.displays, {})
+                self.assertEqual(runtime._input_analyses, {})
+                self.assertEqual(runtime.appearance_plots, {})
                 self.assertEqual(len(runtime.samples), 0)
                 self.assertTrue(runtime.poll())
                 self.assertEqual(backend.create_job.call_count, 2)
@@ -2006,7 +2682,7 @@ class VectorscopeTests(unittest.TestCase):
             prerequisites[0] = (grade_key, stack_key)
             scheduler.submit(grade_key, "consistency", grade_consistency)
             scheduler.submit(stack_key, "consistency", stack_consistency)
-            changed_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            changed_tone = self.kernel.ToneSettings(midtone_contrast=1)
             upstream_ready.reset_mock()
             self.observe(runtime, node, tone=changed_tone)
             task = scheduler._tasks[runtime._task_key(1)]
@@ -2022,9 +2698,9 @@ class VectorscopeTests(unittest.TestCase):
             stack_consistency.assert_not_called()
             upstream_ready.assert_not_called()
 
-            intermediate_tone = self.kernel.ToneSettings(shadow_contrast=-2)
+            intermediate_tone = self.kernel.ToneSettings(midtone_contrast=-2)
             self.observe(runtime, node, tone=intermediate_tone)
-            intermediate_ticket = runtime.demands[1]
+            intermediate_ticket = runtime.demand(1)
             intermediate_result = runtime.payloads[1].evaluate(pixels).value
             plot_key = runtime._task_key(1)
             plot_serial = scheduler._tasks[plot_key].serial
@@ -2035,8 +2711,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((restored.status, restored.appearance_status), ("current", "current"))
             self.assertIs(restored.appearance, updated[0])
             self.assertFalse(scheduler.has(plot_key))
-            self.observe(runtime, node, tone=self.kernel.ToneSettings(shadow_contrast=2))
-            latest_tone = self.kernel.ToneSettings(shadow_contrast=-1)
+            self.observe(runtime, node, tone=self.kernel.ToneSettings(midtone_contrast=2))
+            latest_tone = self.kernel.ToneSettings(midtone_contrast=-1)
             plot_serial = scheduler._tasks[plot_key].serial
             self.observe(runtime, node, tone=latest_tone)
             self.assertEqual(scheduler._tasks[plot_key].serial, plot_serial)
@@ -2100,7 +2776,7 @@ class VectorscopeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "withdrawal"):
                 runtime.begin_shutdown()
         runtime.begin_shutdown()
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertTrue(executor.futures[0].cancelled())
         runtime.finish_shutdown()
         self.assertFalse(runtime.scheduler.busy)
@@ -2156,14 +2832,14 @@ class VectorscopeTests(unittest.TestCase):
             )
             route = {"owner_kind": "compositor", "capture_signature": "frame",
                      "source_signature": "source"}
-            original_tone = self.kernel.ToneSettings(shadow_contrast=0)
-            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            original_tone = self.kernel.ToneSettings(midtone_contrast=0)
+            edited_tone = self.kernel.ToneSettings(midtone_contrast=1)
             with (patch.object(self.runtime.routes, "describe_vectorscope",
                                return_value=route),
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
                 self.observe(runtime, node, tone=original_tone)
                 self.assertTrue(runtime.poll())
-                original_ticket = runtime.demands[1]
+                original_ticket = runtime.demand(1)
                 original_payload = runtime.payloads[1]
                 self.assertIs(runtime.active.payload, original_payload)
 
@@ -2187,7 +2863,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIs(retained.appearance, cached_result.appearance)
                 self.assertFalse(runtime.poll())
                 self.assertEqual(
-                    runtime._input_analyses[1][0], runtime.demands[1],
+                    runtime._input_analyses[1][0], runtime.demand(1),
                 )
                 self.observe_appearance(runtime, node, tone=edited_tone)
                 latest = runtime.display_state(
@@ -2207,7 +2883,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         route = {"owner_kind": "compositor", "capture_signature": "frame",
                  "source_signature": "source"}
-        tone = self.kernel.ToneSettings(shadow_contrast=0)
+        tone = self.kernel.ToneSettings(midtone_contrast=0)
         with (patch.object(self.runtime.routes, "describe_vectorscope", return_value=route),
               patch.object(self.runtime, "capture_loaded_image", return_value=pixels)):
             self.observe_appearance(runtime, node, tone=tone)
@@ -2215,7 +2891,7 @@ class VectorscopeTests(unittest.TestCase):
             state = self.observe_appearance(runtime, node, tone=tone)
             self.assertEqual(state[1], "current")
             previous = state[0]
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             result = runtime.payloads[1].evaluate(pixels).value
 
             self.assertEqual(runtime.tone_changed(node), (1,))
@@ -2260,7 +2936,7 @@ class VectorscopeTests(unittest.TestCase):
 
             previous_histogram = runtime._input_analyses[1][1].tone_histogram
             previous_trace = trace
-            edited_tone = self.kernel.ToneSettings(shadow_contrast=1)
+            edited_tone = self.kernel.ToneSettings(midtone_contrast=1)
             runtime.tone_changed(node)
             edited_trace, status, error = dragging(edited_tone)
             self.assertEqual((status, error), ("current", None))
@@ -2327,9 +3003,9 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(
                 first[1], "current",
                 (first, runtime.scope_states, runtime._input_analyses,
-                 runtime.demands, runtime.displays),
+                 runtime.appearance_plots),
             )
-            prior_ticket = runtime.demands[1]
+            prior_ticket = runtime.demand(1)
             prior_analysis = runtime._input_analyses[1][1]
             analyze.reset_mock()
             for index in range(self.runtime.CACHE_LIMIT):
@@ -2343,8 +3019,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((repeated.status, repeated.appearance_status), ("current", "current"))
             self.assertIs(repeated.appearance, first[0])
             self.assertIs(repeated.tone_histogram, prior_analysis.tone_histogram)
-            self.assertEqual(runtime.demands[1].capture_signature, prior_ticket.capture_signature)
-            self.assertEqual(runtime.demands[1].source_generation, prior_ticket.source_generation)
+            self.assertEqual(runtime.demand(1).capture_signature, prior_ticket.capture_signature)
+            self.assertEqual(runtime.demand(1).source_generation, prior_ticket.source_generation)
             self.assertIs(runtime._input_analyses[1][1], prior_analysis)
             analyze.assert_not_called()
             capture.assert_called_once()
@@ -2475,12 +3151,12 @@ class VectorscopeTests(unittest.TestCase):
         tone = self._grade_settings.tone
         self.observe(runtime, node, tone=tone)
         runtime.poll()
-        original = runtime.demands[1]
+        original = runtime.demand(1)
         # A completion is waiting to be consumed when the ID is replaced.
         executor.complete()
         image.session_uid += 1
         self.observe(runtime, node, tone=tone)
-        self.assertNotEqual(runtime.demands[1].capture_signature, original.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, original.capture_signature)
         runtime.poll()
         pending = self.observe(runtime, node, tone=tone)
         self.assertEqual((pending.status, pending.appearance_status), ("updating", "updating"))
@@ -2498,7 +3174,7 @@ class VectorscopeTests(unittest.TestCase):
         image.session_uid += 1
         withdrawn = self.observe(runtime, node, tone=tone)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertIsNone(withdrawn.tone_histogram)
         self.assertIsNone(withdrawn.appearance)
         self.assertEqual(capture.call_count, 2)
@@ -2511,13 +3187,13 @@ class VectorscopeTests(unittest.TestCase):
         scheduler = self.scheduler()
         runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
         self.observe_appearance(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         route["capture_signature"] = "rewired"
         scheduler.advance()
         capture.assert_not_called()
         runtime.snapshot_scope.assert_not_called()
         self.assertFalse(runtime.scheduler.busy)
-        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
         self.assertFalse(runtime.samples)
         self.assertFalse(executor.calls)
         # The route can revert before the next editor observation.
@@ -2541,14 +3217,14 @@ class VectorscopeTests(unittest.TestCase):
 
         self.runtime.routes.describe_vectorscope.side_effect = describe
         self.observe(runtime, node)
-        before = runtime.demands[1]
+        before = runtime.demand(1)
         image.session_uid += 1
         runtime.poll()
         capture.assert_not_called()
         self.assertFalse(executor.calls)
         self.assertFalse(runtime.samples)
         self.observe(runtime, node)
-        self.assertNotEqual(runtime.demands[1].capture_signature, before.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, before.capture_signature)
         runtime.poll()
         capture.assert_called_once()
         self.assertIn(("SimpleNamespace", 101), capture.call_args.kwargs["input_identities"])
@@ -2607,7 +3283,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime, node, executor, _route, capture = self.pending_scope()
         capture.return_value = None
         self.observe(runtime, node)
-        original = runtime.demands[1]
+        original = runtime.demand(1)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "withdrawn"
 
@@ -2623,9 +3299,9 @@ class VectorscopeTests(unittest.TestCase):
             runtime.create_job.assert_not_called()
             self.assertFalse(executor.calls)
             self.assertFalse(runtime.scheduler.busy)
-            successor = runtime.demands[1]
+            successor = runtime.demand(1)
             self.assertGreater(successor.generation, original.generation)
-            self.assertEqual(runtime.queued[1][1], successor)
+            self.assertEqual(runtime.queued[1].ticket, successor)
 
     def test_release_during_create_cancels_and_keeps_snapshot_until_retirement(self):
         runtime, node, executor, _route, capture = self.pending_scope()
@@ -2707,9 +3383,9 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         runtime.invalidate(complete=False)
         runtime.poll()
-        self.assertFalse(runtime.displays)
-        self.assertFalse(runtime.samples)
         self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertFalse(runtime.samples)
         self.assertFalse(runtime.scheduler.busy)
         self.observe_appearance(runtime, node)
         runtime.poll()
@@ -2768,7 +3444,7 @@ class VectorscopeTests(unittest.TestCase):
         self.observe(runtime, node, tone=tone)
         runtime.poll()
         first = self.observe(runtime, node, tone=tone)
-        first_ticket = runtime.demands[1]
+        first_ticket = runtime.demand(1)
         self.assertEqual((first.status, first.appearance_status), ("current", "current"))
 
         # Transform-only notifications still recheck the route and can reuse it.
@@ -2786,7 +3462,7 @@ class VectorscopeTests(unittest.TestCase):
         stale = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((stale.status, stale.appearance_status), ("updating", "updating"))
         self.observe(runtime, node, tone=tone)
-        self.assertNotEqual(runtime.demands[1].capture_signature, first_ticket.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, first_ticket.capture_signature)
         runtime.poll()
         refreshed = self.observe(runtime, node, tone=tone)
         self.assertEqual((refreshed.status, refreshed.appearance_status), ("current", "current"))
@@ -2799,10 +3475,10 @@ class VectorscopeTests(unittest.TestCase):
         runtime, node, executor, _route, capture = self.pending_scope()
         self.observe(runtime, node)
         runtime.poll()
-        first = runtime.demands[1]
+        first = runtime.demand(1)
         self.assertEqual(runtime.invalidate(None, (), complete=False), (1,))
         self.observe(runtime, node)
-        self.assertNotEqual(first.capture_signature, runtime.demands[1].capture_signature)
+        self.assertNotEqual(first.capture_signature, runtime.demand(1).capture_signature)
         executor.complete()
         runtime.poll()
         self.assertEqual(self.observe(runtime, node).status, "updating")
@@ -2813,10 +3489,10 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(self.observe(runtime, node).status, "current")
 
         for invalid in (self.changed_id(0, "Image"), SimpleNamespace()):
-            previous = runtime.demands[1]
+            previous = runtime.demand(1)
             self.assertEqual(runtime.invalidate(None, (invalid,)), (1,))
             self.assertEqual(self.observe(runtime, node).status, "updating")
-            self.assertNotEqual(previous.capture_signature, runtime.demands[1].capture_signature)
+            self.assertNotEqual(previous.capture_signature, runtime.demand(1).capture_signature)
 
     def test_analysis_reuse_requires_matching_source_and_generation(self):
         runtime, node, executor, _route, _capture = self.pending_scope()
@@ -2824,7 +3500,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime.poll()
         completed = executor.complete()
         runtime.poll()
-        current = runtime.demands[1]
+        current = runtime.demand(1)
         self.assertIs(runtime._cached_input_analysis(current), completed)
         self.assertIsNone(runtime._cached_input_analysis(replace(current, source_signature="other")))
         self.assertIsNone(runtime._cached_input_analysis(replace(
@@ -2843,11 +3519,12 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_reopened_scope_rejects_prior_receipt_with_equal_signatures(self):
         state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
+        request = self.policy.Event(
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis", revision=1,
-        ))
-        generation = requested.state.scope.desired_generation
+        )
+        requested = self.policy.step(state, request)
+        generation = requested.state.scope.generation
         active = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -2855,13 +3532,39 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(released.effects.clear)
         self.assertTrue(released.effects.cancel)
         self.assertEqual(released.state.scope.active_generation, generation)
-        retired = self.policy.step(released.state, self.policy.Event(
-            "capture_result", ticket_generation=generation, success=True,
-            revision=1,
-        ))
-        self.assertFalse(retired.effects.publish)
-        self.assertFalse(retired.effects.retain_samples)
-        self.assertFalse(retired.state.scheduler.busy)
+        reopened = self.policy.step(released.state, request)
+        self.assertNotEqual(reopened.state.scope.source_generation,
+                            active.state.scope.source_generation)
+        for pending in (released.state, reopened.state):
+            with self.subTest(reopened=pending is reopened.state):
+                retired = self.policy.step(pending, self.policy.Event(
+                    "capture_result", ticket_generation=generation, success=True, revision=1,
+                ))
+                self.assertFalse(retired.effects.publish)
+                self.assertFalse(retired.effects.retain_samples)
+                self.assertFalse(retired.state.scheduler.busy)
+                self.assertEqual(retired.state.scope.queued, pending is reopened.state)
+
+    def test_unavailable_revision_zero_survives_late_worker_and_allows_retry(self):
+        runtime = self.make_runtime(Mock(), Mock(), create_job=Mock())
+        request = self.policy.Event(
+            "request", capture_signature="image", source_signature="source", revision=0,
+        )
+        runtime._dispatch(1, request)
+        ticket = runtime.demand(1)
+        with patch.object(runtime, "_start"):
+            runtime._schedule_next()
+        unavailable = self.policy.Event("unavailable", revision=0, error="unreadable")
+        self.assertTrue(runtime._dispatch(1, unavailable).cancel)
+        self.assertIsNone(runtime.demand(1))
+        runtime._dispatch_ticket(ticket, "capture_result", success=False, error="late")
+        self.assertEqual(runtime._dispatch(1, unavailable), self.policy.Effects())
+        failed = runtime._scope_state(1)
+        self.assertEqual(self.policy.status(failed, 0, True).error, "unreadable")
+        self.assertEqual(self.policy.status(failed, 1, True).status, "updating")
+        self.assertTrue(runtime._dispatch(1, request).enqueue)
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        self.assertGreater(runtime.demand(1).generation, ticket.generation)
 
     def test_superseded_failure_is_inert_and_exact_failure_is_visible(self):
         state = self.policy.initial_state()
@@ -2869,7 +3572,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis one", revision=1,
         ))
-        first_generation = first.state.scope.desired_generation
+        first_generation = first.state.scope.generation
         active = self.policy.step(first.state, self.policy.Event(
             "schedule", ticket_generation=first_generation,
         ))
@@ -2885,7 +3588,7 @@ class VectorscopeTests(unittest.TestCase):
             self.policy.status(stale_failure.state.scope, 2, True).status,
             "updating",
         )
-        latest_generation = latest.state.scope.desired_generation
+        latest_generation = latest.state.scope.generation
         scheduled = self.policy.step(stale_failure.state, self.policy.Event(
             "schedule", ticket_generation=latest_generation,
         ))
@@ -2948,7 +3651,7 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg014_spec.SATURATION_PIVOT
         samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
         positions = np.linspace(0., 1., 5)
         np.testing.assert_allclose(scope.saturation_position(samples), positions)
@@ -2959,7 +3662,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
         scope = self.appearance_scope
-        pivot = self.kernel.pg01_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg014_spec.SATURATION_PIVOT
         raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
         expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
         points = scope.saturation_position(raw)
@@ -2976,7 +3679,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
         grade = self.kernel.prepare(settings)
         params, result = pack(grade).pixels, grade.forward_rgb(pixels)
-        raw = self.kernel.pg01_spec.SATURATION_PIVOT
+        raw = self.kernel.pg014_spec.SATURATION_PIVOT
         before = scope.saturation_position(raw)
         with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
             self.assertNotEqual(scope.saturation_position(raw), before)
@@ -3032,7 +3735,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.pg01_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg014_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -3090,7 +3793,7 @@ class VectorscopeTests(unittest.TestCase):
         for peak in self.peaks:
             with self.subTest(peak=peak):
                 tone = defaults
-                # J_A uses a 100-point scale, while plot coordinates are J_A / 100.
+                # J uses a 100-point scale, while plot coordinates are J / 100.
                 ja = 100. * self.tone_scope.peak_j(tone) * .999
                 samples = np.array(
                     [[[ja, 0., 0., .25], [ja, 0., 0., 0.], [np.inf, 0., 0., 1.]],
@@ -3103,7 +3806,7 @@ class VectorscopeTests(unittest.TestCase):
                 np.testing.assert_array_equal(histogram[[0, white_bin]], [1., 1.25])
                 self.assertFalse(histogram.flags.writeable)
 
-    def test_tone_histogram_uses_final_grade_chroma_and_lightness(self):
+    def test_tone_histogram_tracks_j_independently_of_chroma(self):
         pixels = np.array([[[.07, .03, .015, 1.], [.015, .12, .025, .5]]])
         tone = self.kernel.ToneSettings(input_ev=(1., .5, .25))
         settings = self.kernel.Settings(
@@ -3121,8 +3824,7 @@ class VectorscopeTests(unittest.TestCase):
         )
         _rgb, final_appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
         np.testing.assert_array_equal(final_appearance[..., 3], pixels[..., 3])
-        chroma = np.hypot(final_appearance[..., 1], final_appearance[..., 2])
-        lightness = self.modcam16.signed_hk(final_appearance[..., 0], chroma) / 100.
+        lightness = final_appearance[..., 0] / 100.
         visible = lightness <= self.tone_scope.peak_j(tone)
         expected = np.histogram(
             lightness[visible], bins=128, range=(0., self.tone_scope.peak_j(tone)),
@@ -3133,15 +3835,22 @@ class VectorscopeTests(unittest.TestCase):
         baseline_appearance = self.kernel.prepare(
             self.kernel.Settings(tone=tone),
         ).appearance_rgb(pixels)
+        # Density changes J before Tone. Toning and saturation keep that J.
+        warped = self.kernel.prepare(self.kernel.Settings(warp=settings.warp, tone=tone)).appearance_rgb(pixels)
+        self.assertFalse(np.allclose(final_appearance[..., 0], baseline_appearance[..., 0]))
+        self.assertFalse(np.allclose(final_appearance[..., 1:3], baseline_appearance[..., 1:3]))
+        np.testing.assert_array_equal(actual, self.tone_scope.histogram(warped, tone))
+        exposed = replace(settings, warp=replace(settings.warp, exposure_stops=(1.,) * 6))
+        exposed_appearance = self.kernel.prepare(exposed).appearance_rgb(pixels)
         self.assertFalse(np.array_equal(
-            actual, self.tone_scope.histogram(baseline_appearance, tone),
+            actual, self.tone_scope.histogram(exposed_appearance, tone),
         ))
 
     def test_all_scope_analyses_share_the_final_grade_result(self):
         pixels = np.array([[[.08, .03, .01, 1.], [.2, .1, .04, .25],
                             [.4, .2, .1, 0.]]], dtype=np.float32)
         settings = self.kernel.Settings(
-            tone=self.kernel.ToneSettings(shadow_contrast=1),
+            tone=self.kernel.ToneSettings(midtone_contrast=1),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=1.7),
         )
         final_rgb, appearance = self.kernel.prepare(settings).analyze_rgb(pixels)
@@ -3161,13 +3870,14 @@ class VectorscopeTests(unittest.TestCase):
                             [0., 0., 0., 1.]]], dtype=np.float64)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             settings = self.kernel.Settings(space=space)
-            for output in (self.kernel.OutputSettings(),
-                           self.kernel.OutputSettings(clip_negative=True),
-                           self.kernel.OutputSettings(.8, .5, -.25)):
+            for output in (self.kernel.OutputSettings(), self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(compression_enabled=False, clip_negative=True),
+                           self.kernel.OutputSettings(compression_reach=.8,
+                                                      protection=.5, compression_density=-.25)):
                 with self.subTest(space=space, output=output):
                     opened = self.kernel.prepare(settings).forward_rgb(pixels)
                     _, mapped, affected = self.kernel.inspect_output_rgb(opened, output, space)
-                    self.assertEqual(bool(affected[0, 0]), output != self.kernel.OutputSettings())
+                    self.assertEqual(bool(affected[0, 0]), output.compression_enabled or output.clip_negative)
                     self.assertFalse(affected[0, 1])
                     for inspecting in (False, True):
                         result = self.runtime._analyze_pixels(
@@ -3213,9 +3923,9 @@ class VectorscopeTests(unittest.TestCase):
 
         with patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe):
             self.observe_output(runtime, node, affected_only=False)
-            baked = runtime.demands[1].capture_signature
+            baked = runtime.demand(1).capture_signature
             self.observe_output(runtime, node, affected_only=True)
-            inspected = runtime.demands[1].capture_signature
+            inspected = runtime.demand(1).capture_signature
 
         self.assertEqual(observations, [False, True])
         self.assertNotEqual(baked, inspected)
@@ -3229,9 +3939,9 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "stack", "capture_output": True, "stack": True}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe_output(runtime, node, affected_only=False)
-            complete = runtime.demands[1].capture_signature
+            complete = runtime.demand(1).capture_signature
             self.observe_output(runtime, node, affected_only=True)
-            clipped = runtime.demands[1].capture_signature
+            clipped = runtime.demand(1).capture_signature
         self.assertNotEqual(complete, clipped)
 
     def test_stack_affected_only_does_not_reuse_full_playback_capture(self):
@@ -3257,6 +3967,16 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertNotIn(1, runtime.playback_inputs)
 
+    def test_toning_shadows_drag_uses_the_model_anchors(self):
+        geometry = self.warp_geometry
+        point = (0., float(geometry.saturation_position(1.)))
+        spec = self.kernel.pg014_spec
+        shadow = geometry.center_values(0, point)
+        low = geometry.center_values(1, point)
+        np.testing.assert_allclose(shadow, (spec.neutral(203. * 2.**-9.5), 0.), atol=1.e-12)
+        np.testing.assert_allclose(low, (spec.neutral(203. * 2.**-5.25), 0.), atol=1.e-12)
+        self.assertLess(shadow[0], low[0])
+
     def test_warp_handles_round_trip_at_all_five_toning_destinations(self):
         geometry = self.warp_geometry
         warp = self.kernel.Warp6Settings(radial_density=(30., 20., 0., 0., 0., -40.),
@@ -3267,25 +3987,74 @@ class VectorscopeTests(unittest.TestCase):
         toning = self.kernel.ToningSettings(targets=targets)
         web = geometry.web(warp, toning)
         rect = (0., 0., 800., 800.)
+        radii = geometry.ring_radii(rect[2], 1.)
         for index, point in enumerate(web.centers):
             np.testing.assert_allclose(geometry.center_values(index, point), targets[index], atol=1.e-12)
-            self.assertEqual(geometry.handle_at(rect, warp, index, 400.*(1.+point), 1.,
-                                                toning=toning), ("center", index))
+            outline = 400. * (1. + point) + [radii[index], 0.]
+            self.assertEqual(geometry.handle_at(rect, warp, outline, 1., toning=toning), ("center", index))
         for kind, points in (("radial", web.corners), ("midpoint", web.midpoints)):
             self.assertFalse(points.flags.writeable)
             for index, point in enumerate(points):
-                self.assertEqual(geometry.handle_at(rect, warp, None, 400.*(1.+point), 1.,
+                self.assertEqual(geometry.handle_at(rect, warp, 400.*(1.+point), 1.,
                                                     toning=toning), (kind, index))
                 self.assertIs(geometry.project_handle(warp, index, point, midpoint=kind=="midpoint"), warp)
-        self.assertEqual(web.edges.shape, (12, 2, 2))
-        np.testing.assert_array_equal(web.edges[:,1], np.roll(web.edges[:,0], -1, axis=0))
-        with self.assertRaises(ValueError):
-            geometry.handle_at(rect, warp, 5, (0.,0.), 1., toning=toning)
+        self.assertEqual(web.edges.shape, (6, 2, 2))
+        np.testing.assert_array_equal(web.edges[:, 0], web.corners)
+        np.testing.assert_array_equal(web.edges[:, 1], np.roll(web.corners, -1, axis=0))
+        np.testing.assert_array_equal(web.spokes[:, 0], np.zeros_like(web.midpoints))
+        np.testing.assert_array_equal(web.spokes[:, 1], web.midpoints)
         for bad in ((np.nan,1.), (0.,), (1.,np.inf)):
             with self.assertRaises(ValueError):
                 geometry.project_handle(warp, 0, bad)
 
-    def test_midpoint_density_and_hue_are_relative_to_both_adjacent_anchors(self):
+    def test_toning_outlines_scale_together_and_ties_pick_the_smaller_ring(self):
+        geometry = self.warp_geometry
+        warp, toning = self.kernel.Warp6Settings(), self.kernel.ToningSettings()
+        for side, scale, step in ((96., 1., 2.88), (160., 1., 4.8), (340., 1., 6.),
+                                  (900., 1., 6.), (680., 2., 12.)):
+            rect = (0., 0., side, side)
+            radii = geometry.ring_radii(side, scale)
+            np.testing.assert_allclose(radii, step * np.arange(5, 0, -1))
+            for i, radius in enumerate(radii):
+                point = (side * .5 + radius, side * .5)
+                self.assertEqual(geometry.handle_at(rect, warp, point, scale, toning=toning), ("center", i))
+        rect = (0., 0., 340., 340.)
+        for distance, expected in ((0., None), (9., ("center", 4)), (27., ("center", 1)),
+                                   (33., ("center", 0)), (33.1, None)):
+            hit = geometry.handle_at(rect, warp, (170. + distance, 170.), 1., toning=toning)
+            self.assertEqual(hit, expected)
+
+    def test_warp_markers_are_accessible_when_a_toning_outline_crosses_them(self):
+        geometry = self.warp_geometry
+        warp = self.kernel.Warp6Settings()
+        rect = (0., 0., 800., 800.)
+        for kind, marker in (("radial", geometry.radial_point(warp, 0)),
+                             ("midpoint", geometry.midpoint_point(warp, 0))):
+            target = geometry.center_values(0, marker - [30. / 400., 0.])
+            toning = self.kernel.ToningSettings(targets=(target,) + ((0., 0.),) * 4)
+            point = 400. * (1. + marker)
+            self.assertEqual(geometry.handle_at(rect, warp, point, 1., toning=toning), (kind, 0))
+            self.assertEqual(geometry.handle_at(rect, warp, point - [60., 0.], 1., toning=toning), ("center", 0))
+
+    def test_midpoint_travel_uses_reset_radius_and_leaves_the_hexagon_fixed(self):
+        geometry = self.warp_geometry
+        toning = self.kernel.ToningSettings()
+        default = self.kernel.Warp6Settings()
+        base = replace(default, radial_density=(-95., 150., 40., -70., 35., -12.))
+        radius = np.linalg.norm(geometry.radial_point(default, 0))
+        original = geometry.web(base, toning)
+        np.testing.assert_array_equal(original.midpoints, geometry.web(default, toning).midpoints)
+        for density, fraction in ((-1., .25), (-.5, .375), (0., .5), (1., .75)):
+            edit = replace(base, midpoint_density=(density,) * 6, midpoint_hue=(45.,) * 6)
+            view = geometry.web(edit, toning)
+            np.testing.assert_array_equal(view.edges, original.edges)
+            np.testing.assert_allclose(np.linalg.norm(view.midpoints, axis=1), fraction * radius)
+            for index, point in enumerate(view.midpoints):
+                projected = geometry.project_handle(base, index, point, midpoint=True)
+                self.assertAlmostEqual(projected.midpoint_density[index], density)
+                self.assertAlmostEqual(projected.midpoint_hue[index], 45.)
+
+    def test_midpoint_hue_tracks_both_adjacent_anchors_across_the_seam(self):
         geometry = self.warp_geometry
         base = self.kernel.Warp6Settings(radial_density=(44., -36., 0., 0., 0., 0.),
                                           radial_hue_offset=(10., -10., 0., 0., 0., 0.))
@@ -3293,6 +4062,11 @@ class VectorscopeTests(unittest.TestCase):
             for density, hue in ((1.,90.),(-1.,-90.),(.35,15.)):
                 goal = replace(base, midpoint_density=(density,)*6, midpoint_hue=(hue,)*6)
                 point = geometry.midpoint_point(goal,index)
+                start = 30. + 60. * index + base.radial_hue_offset[index]
+                end = 90. + 60. * index + base.radial_hue_offset[(index + 1) % 6]
+                expected = np.radians(start + (end - start) * (.5 + .005 * hue))
+                np.testing.assert_allclose(point / np.linalg.norm(point),
+                                           (-np.sin(expected), np.cos(expected)), atol=1.e-12)
                 projected = geometry.project_handle(base, index, point, midpoint=True)
                 np.testing.assert_allclose(geometry.midpoint_point(projected, index), point, atol=1.e-7)
                 self.assertEqual(projected.radial_density, base.radial_density)
@@ -3368,6 +4142,173 @@ class VectorscopeTests(unittest.TestCase):
         self.assertFalse(np.any(traces[1:5]))
         np.testing.assert_array_equal(traces[0], traces[5])
 
+    def test_warp_drag_builds_only_requested_rasters_with_identical_pixels(self):
+        anchors = np.asarray(self.warp_scope.TONING_J)
+        mid = (anchors[:-1] + anchors[1:]) / 2.
+        rng = np.random.default_rng(205)
+        rgb = rng.uniform(-.1, 2., (17, 11, 3))
+        cam = rng.uniform(-1., 1., (17, 11, 4))
+        cam[..., 0] *= anchors[-1]
+        cam[0, :4, 0] = mid
+        cam[0, 4:8, 0] = -mid
+        cam[0, :, 3] = .5
+        cam[1, 1, 0] = np.nan
+        rgb[1, 2, 2] = np.inf
+        for pixels in (cam, np.zeros_like(cam)):
+            args = rgb, pixels, "Linear Rec.709"
+            full = self.warp_scope.analyze(*args)
+            for band in (None, 0, 1, 2, 3, 4):
+                with patch.object(self.warp_scope, "_trace", wraps=self.warp_scope._trace) as raster:
+                    drag = self.warp_scope.Drag(band)
+                    preview = self.warp_scope.analyze(*args, drag=drag)
+                self.assertEqual(raster.call_count, (1 + (band is not None)) if pixels is cam else 0)
+                self.assertTrue(preview.covers(drag))
+                self.assertFalse(preview.covers(None))
+                self.assertFalse(preview.disk.flags.writeable)
+                np.testing.assert_array_equal(preview.disk, full[-1])
+                if band is None:
+                    self.assertIsNone(preview.ring)
+                else:
+                    self.assertFalse(preview.ring.flags.writeable)
+                    np.testing.assert_array_equal(preview.ring, full[band])
+
+    def warm_warp(self):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_warp(runtime, node)
+        scheduler.advance()
+        full = executor.complete().warp
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(self.observe_warp(runtime, node).warp, full)
+        self._grade_settings = replace(
+            self._grade_settings, linear=self.kernel.LinearSettings(exposure=1.),
+        )
+        self.now += .1
+        return scheduler, runtime, node, executor, capture, full
+
+    def test_warp_press_preview_release_and_rapid_ring_change(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+
+        def draw(band=None):
+            return runtime.display_state(1, node, frame=self.FRAME, stage="WARP",
+                                         held_ring=band, draw_drag=True)
+
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                               dragging=True, held_ring=2)
+        self.assertIs(draw(2).warp, full)
+        scheduler.advance()
+        value = executor.complete()
+        self.assertIsInstance(value.warp, self.warp_scope.Preview)
+        self.assertFalse(value.complete_for("WARP"))
+        self.assertTrue(value.complete_for("WARP", self.warp_scope.Drag(2)))
+        self.assertEqual(draw(2).status, "preview")
+        self.assertIs(draw(2).warp, value.warp)
+        self.assertIs(draw(0).warp, full)
+        self.assertIs(draw(4).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(draw(2).status, "updating")
+        self.assertIs(draw(2).warp, value.warp)
+        self.assertIs(draw(0).warp, full)
+        self.assertIsNone(runtime._cached_input_analysis(runtime.demand(1)))
+        self.assertFalse(runtime._scope_state(1).published_for_demand)
+
+        released = self.observe_warp(runtime, node)
+        self.assertEqual(released.status, "updating")
+        self.assertIs(released.warp.disk, value.warp.disk)
+        self.assertIs(draw(4).warp, full)
+        scheduler.advance()
+        final = executor.complete()
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(draw().status, "current")
+        self.assertIs(draw().warp, final.warp)
+        self.assertFalse(runtime._warp_previews)
+        np.testing.assert_array_equal(final.warp[-1], value.warp.disk)
+        np.testing.assert_array_equal(final.warp[2], value.warp.ring)
+        capture.assert_called_once()
+
+    def test_warp_release_before_worker_finishes_queues_full_from_same_capture(self):
+        scheduler, runtime, node, executor, capture, _full = self.warm_warp()
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP", dragging=True)
+        scheduler.advance()
+        ticket = runtime.analysis_active.ticket
+        self.observe_warp(runtime, node)
+        latest = runtime.demand(1)
+        self.assertEqual(latest.capture_signature, ticket.capture_signature)
+        self.assertNotEqual(latest.analysis_signature, ticket.analysis_signature)
+        partial = executor.complete()
+        self.assertIsNone(partial.warp.ring)
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(runtime.queued[1].ticket, latest)
+        self.assertIs(self.observe_warp(runtime, node).warp, partial.warp)
+        self.now += .1
+        scheduler.advance()
+        self.assertTrue(executor.complete().complete_for("WARP"))
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(self.observe_warp(runtime, node).status, "current")
+        capture.assert_called_once()
+
+    def test_warp_replaced_ring_and_playback_never_borrow_a_different_slice(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+
+        def edit(band):
+            runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                                   dragging=True, held_ring=band)
+            return runtime.display_state(1, node, frame=self.FRAME, stage="WARP",
+                                         held_ring=band, draw_drag=True)
+
+        edit(2)
+        scheduler.advance()
+        first = runtime.analysis_active.ticket
+        self.assertIs(edit(0).warp, full)
+        self.assertNotEqual(runtime.demand(1).analysis_signature, first.analysis_signature)
+        self.assertEqual(executor.complete().warp.drag.band, 2)
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        second = executor.complete().warp
+        self.assertEqual(second.drag.band, 0)
+        self.assertIs(edit(0).warp, second)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertTrue(executor.complete().complete_for("WARP"))
+        self.now += .1
+        scheduler.advance()
+        self.assertFalse(runtime._warp_previews)
+        self.assertEqual(len(edit(0).warp), 6)
+        capture.assert_called_once()
+
+    def test_cancelled_warp_cannot_replace_restored_settings_or_another_editor(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                               dragging=True, held_ring=0)
+        scheduler.advance()
+        self._grade_settings = self.kernel.Settings()
+        restored = self.observe_warp(runtime, node)
+        self.assertEqual(restored.status, "current")
+        self.assertIs(restored.warp, full)
+        self.observe_warp(runtime, node, key=2)
+        executor.complete()
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(self.observe_warp(runtime, node).status, "current")
+        self.assertIs(self.observe_warp(runtime, node).warp, full)
+        self.assertFalse(runtime._warp_previews)
+        self.assertIsNone(self.observe_warp(runtime, node, key=2).warp)
+        capture.assert_called_once()
+
     def test_warp_scope_reuses_capture_when_switching_stage_and_refreshes_current(self):
         pixels = np.array([[[.18, .04, .02, 1.], [.02, .1, .4, .5]]],
                           dtype=np.float32)
@@ -3424,7 +4365,7 @@ class VectorscopeTests(unittest.TestCase):
         settings = self.kernel.Settings(
             linear=self.kernel.LinearSettings(exposure=2.),
             warp=self.kernel.Warp6Settings(radial_density=(20., 0., 0., 0., 0., 0.)),
-            tone=self.kernel.ToneSettings(shadow_contrast=2, input_ev=(0., 0., 1.)),
+            tone=self.kernel.ToneSettings(midtone_contrast=2, input_ev=(0., 0., 1.)),
             appearance=self.kernel.AppearanceSettings(saturation_contrast=3.),
         )
         linear = self.runtime._analyze_pixels(
@@ -3591,7 +4532,7 @@ class VectorscopeTests(unittest.TestCase):
     def white_drag_model(self, rgba, settings, space="Linear Rec.709"):
         target = self.white_target(rgba, settings, space)
         return self.white_drag.WhiteDrag.from_target(
-            target, self.kernel.Settings(linear=settings, space=space),
+            target, self.kernel.Settings(linear=settings, space=space), self.kernel.OutputSettings(),
         )
 
     def test_white_target_picks_cast_cluster_over_denser_colored_peak(self):
@@ -3672,6 +4613,33 @@ class VectorscopeTests(unittest.TestCase):
                     self.assertGreater(float(np.array((cb[0], cr[0])) @ direction), 0.0)
                     np.testing.assert_allclose(point, self.kernel.project_source_white(point), atol=1e-12)
 
+    def test_white_drag_steers_the_same_output_colors_as_the_plot(self):
+        rgba = np.array([[[.22, -.006, .03, .4], [.01, .025, .19, .6]]])
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(space=space)
+            for output in (self.kernel.OutputSettings(),
+                           self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(compression_enabled=False, clip_negative=True),
+                           self.kernel.OutputSettings(protection=.5, compression_reach=.75,
+                                                      compression_density=.4)):
+                with self.subTest(space=space, output=output):
+                    target = self.runtime._analyze_pixels(
+                        settings, rgba, stage="LINEAR", output_settings=output,
+                    ).value.white_target
+                    drag = self.white_drag.WhiteDrag.from_target(target, settings, output)
+                    self.assertIsNotNone(drag)
+                    pixels = np.column_stack((target.rgb, np.ones(len(target.weights))))
+                    for xy in (settings.linear.source_xy, (.32, .33)):
+                        grade = self.kernel.prepare(replace(settings, linear=replace(
+                            settings.linear, source_xy=xy,
+                        )))
+                        final = self.kernel.output_rgb(grade.forward_rgb(pixels), output, space)
+                        cb, cr = self.analysis._project(
+                            final[:, :3], np.eye(3), self.analysis.linear_to_rec709(space),
+                        )
+                        expected = target.weights @ np.column_stack((cb, cr))
+                        np.testing.assert_allclose(drag._position(xy), expected, atol=1e-12, rtol=0.)
+
     def test_white_drag_freezes_cohort_and_excludes_isolated_outlier(self):
         space = "Linear Rec.709"
         settings = self.kernel.LinearSettings()
@@ -3684,7 +4652,7 @@ class VectorscopeTests(unittest.TestCase):
         np.testing.assert_allclose(target.rgb[:, 0], target.rgb[:, 1])
         np.testing.assert_allclose(target.rgb[:, 1], target.rgb[:, 2])
         drag = self.white_drag.WhiteDrag.from_target(
-            target, self.kernel.Settings(linear=settings, space=space),
+            target, self.kernel.Settings(linear=settings, space=space), self.kernel.OutputSettings(),
         )
         self.assertIsNotNone(drag)
         expected = drag.move(settings.source_xy, 15, 10, 200)

@@ -49,7 +49,7 @@ BANK_EXCLUDED_COMPONENTS = (
 )
 LINEAR_SETTINGS_FIELDS = {"exposure", "source_xy", "balance", "spread", "heading", "matrix"}
 TONE_SETTINGS_FIELDS = {
-    "input_ev", "midtone_contrast", "shadow_contrast", "white_contrast", "merged_black_level",
+    "input_ev", "midtone_contrast", "white_contrast", "merged_black_level",
 }
 WARP_ANCHOR_FIELDS = {
     "exposure_stops", "radial_density", "radial_hue_offset",
@@ -279,7 +279,7 @@ def _complete_grade_snapshot(settings):
             or not all(_finite_number(tone.get(field)) for field in TONE_SETTINGS_FIELDS
                        if field != "input_ev")
             or not all(-3. <= tone[name] <= 3.
-                       for name in ("shadow_contrast", "midtone_contrast", "white_contrast"))):
+                       for name in ("midtone_contrast", "white_contrast"))):
         return False
     if (not isinstance(warp, dict)
             or set(warp) != WARP_ANCHOR_FIELDS | {"neutral_protection"}

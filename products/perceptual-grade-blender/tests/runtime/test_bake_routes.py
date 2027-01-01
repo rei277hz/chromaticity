@@ -103,10 +103,9 @@ def settings():
         pg_linear=SimpleNamespace(exposure=0., source_x=.3127, source_y=.329,
                                   cr_balance=0., yb_balance=0., cr_spread=0.,
                                   yb_spread=0., cr_heading=0., yb_heading=0.),
-        pg_tone=SimpleNamespace(input_low_midtones_ev=0., input_midtones_ev=0.,
+        pg_tone=SimpleNamespace(toe_lift_ev=0., input_midtones_ev=0.,
                                 input_highlights_ev=0., midtone_contrast=0.,
-                                merged_black_level=0., white_contrast=0.,
-                                shadow_contrast=0.))
+                                merged_black_level=0., white_contrast=0.))
 
 
 class BakeRouteTests(unittest.TestCase):
@@ -277,14 +276,20 @@ class BakeRouteTests(unittest.TestCase):
         upstream.pg_grade = self.grade.pg_grade
         link(upstream, "Color", self.grade, "Color")
         original = self.module.describe(self.grade, self.context)
-        self.grade.compression_strength = .5
+        self.grade.compression_enabled = False
         target = self.module.describe(self.grade, self.context)
-        self.grade.compression_strength = 0.
-        upstream.compression_strength = .5
+        self.grade.compression_enabled = True
+        self.grade.compression_reach = .5
+        partial = self.module.describe(self.grade, self.context)
+        self.grade.protection = .25
+        protected = self.module.describe(self.grade, self.context)
+        self.grade.compression_reach = 1.
+        self.grade.protection = .85
+        upstream.compression_enabled = False
         source = self.module.describe(self.grade, self.context)
         for key in ("request_signature", "receipt_signature"):
-            self.assertEqual(len({route[key] for route in (original, target, source)}), 3)
-        upstream.compression_strength = 0.
+            self.assertEqual(len({route[key] for route in (original, target, partial, protected, source)}), 5)
+        upstream.compression_enabled = True
         self.assertEqual(original, self.module.describe(self.grade, self.context))
 
     def test_stack_uses_semantic_entries(self):

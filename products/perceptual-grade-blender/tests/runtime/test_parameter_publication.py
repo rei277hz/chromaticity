@@ -212,6 +212,13 @@ class BankedResourceTests(unittest.TestCase):
         })
         return primary, images
 
+    def test_adoption_and_publication_agree_on_native_bank_slots(self):
+        adoption = self.module.resource_policy
+        for policy in (adoption, self.module):
+            self.assertEqual((policy.BANK_A, policy.BANK_B), (0, 1))
+            self.assertIs(self.shader[self.grade.PARAMETER_BANK_BINDINGS[policy.BANK_A]], self.first)
+            self.assertIs(self.shader[self.grade.PARAMETER_BANK_BINDINGS[policy.BANK_B]], self.second)
+
     def test_load_adopts_same_banks_selector_and_generation_for_both_tree_types(self):
         resource = self.cache.resource(self.node, SPACE)
         self.assertEqual(resource.banks, self.banks)
