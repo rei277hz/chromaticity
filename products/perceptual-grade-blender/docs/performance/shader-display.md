@@ -1,5 +1,9 @@
 # Shader slider display timing
 
+For visible changes **inside the Gizmo plots** during native Shading drags,
+see [Gizmo plot delivery](gizmo-drag.md). That report follows the cached CPU
+analysis through the scheduler, draw callbacks and X11 screen samples.
+
 The benchmark measures the installed Shader Grade in Blender's rendered Eevee
 viewport on the pinned Linux Xvfb/Mesa llvmpipe fixture. Exposure and Input Midtones EV
 exercise the Linear and Tone update paths. llvmpipe executes GPU work on the CPU.

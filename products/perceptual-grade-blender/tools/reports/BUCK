@@ -408,6 +408,71 @@ python_binary(
     deps = [":white_drag_timing_sources"],
 )
 
+python_library(
+    name = "gizmo_drag_report_sources",
+    srcs = ["gizmo_drag_report.py"],
+    base_module = "tools.perceptual_grade.reports",
+    visibility = ["PUBLIC"],
+)
+
+python_library(
+    name = "gizmo_drag_sources",
+    srcs = [
+        "gizmo_drag_probes.py",
+        "gizmo_drag_timing.py",
+    ],
+    base_module = "tools.perceptual_grade.reports",
+    resources = {
+        "appearance_distribution_e2e_timing_runner.py": "appearance_distribution_e2e_timing_runner.py",
+        "gizmo_drag_runner.py": "gizmo_drag_runner.py",
+    },
+    deps = [
+        ":shader_display_timing_sources",
+    ],
+)
+
+python_binary(
+    name = "gizmo_drag_tool",
+    main_module = "tools.perceptual_grade.reports.gizmo_drag_timing",
+    deps = [":gizmo_drag_sources"],
+)
+
+_GIZMO_SESSIONS = [node + "_" + view for node in ("grade", "stack") for view in ("material", "solid")]
+
+[
+    generate(
+        name = "gizmo_drag_" + session,
+        args = [
+            "--session",
+            session,
+            "--profile",
+            read_root_config("gizmo_drag_timing", "profile", "full"),
+            "--run-id",
+            read_root_config("gizmo_drag_timing", "run_id", "default"),
+        ],
+        outputs = {"json": "session.json"},
+        tool = ":gizmo_drag_tool",
+    )
+    for session in _GIZMO_SESSIONS
+]
+
+python_binary(
+    name = "gizmo_drag_summary",
+    main_module = "tools.perceptual_grade.reports.gizmo_drag_report",
+    deps = [":gizmo_drag_report_sources"],
+)
+
+generate(
+    name = "gizmo_drag_timing",
+    args = ["$(location :gizmo_drag_" + session + "[json])" for session in _GIZMO_SESSIONS],
+    outputs = {
+        "json": "report.json",
+        "markdown": "report.md",
+    },
+    tool = ":gizmo_drag_summary",
+    visibility = ["PUBLIC"],
+)
+
 generate(
     name = "white_drag_timing",
     args = [

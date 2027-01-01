@@ -575,6 +575,13 @@ python_test(
 )
 
 python_test(
+    name = "gizmo_drag_report",
+    srcs = ["tools/test_gizmo_drag_report.py"],
+    base_module = "tests.perceptual_grade_blender",
+    deps = ["//products/perceptual-grade-blender/tools/reports:gizmo_drag_report_sources"],
+)
+
+python_test(
     name = "appearance_distribution_e2e_timing_report",
     srcs = ["tools/test_appearance_distribution_e2e_timing_report.py"],
     base_module = "tests.perceptual_grade_blender",

@@ -1,0 +1,178 @@
+"""Exercise the timing contract without loading Blender or sleeping."""
+
+import unittest
+
+from tools.perceptual_grade.reports.gizmo_drag_report import (
+    _partition, cadence, observations, pipeline, screen_updates, stats, summarize, summarize_paths,
+)
+
+
+MS = 1_000_000
+
+
+def draw(t, data, producer, *, held=None, status="current", demand=7):
+    return dict(start=(t-3)*MS, trace_start=(t-2)*MS, trace_end=(t-1)*MS, end=t*MS, held=held, demand=demand,
+                appearance=data, histogram=data, warp=data, producer=producer,
+                appearance_producer=producer, status=status, appearance_status=status)
+
+
+def drag():
+    return dict(
+        start=10*MS, deadline=90*MS, release=110*MS,
+        initial=dict(generation=1, source=1, capture="abc", analysis="old"),
+        final=dict(generation=7, source=1, capture="abc", analysis="final"), timings=[],
+        accepted=[{"start": 11*MS}, {"start": 33*MS}], moves=[[], []],
+        plots=["appearance", "histogram"],
+        draws=[draw(5, "a", 1), draw(30, "b", 4, status="retained"),
+               draw(45, "b", 5), draw(70, "a", 6), draw(125, "c", 7)],
+        captures=[[start*MS, (start+1)*MS, a, h] for start, a, h in (
+            (6, "a", "a"), (16, "overlay", "a"), (32, "b", "a"),
+            (52, "b", "a"), (75, "a", "a"), (130, "c", "c"))],
+    )
+
+
+def turn(t, selected):
+    return dict(start=t*MS, end=(t+3)*MS, selected=selected, plot="eligible", owed=selected,
+                task_start=(t+1)*MS, task_end=(t+2)*MS, delay=.008)
+
+
+def workload():
+    ticket = dict(generation=4, source=1, capture="abc", analysis="def")
+    return dict(
+        accepted=[dict(start=1*MS), dict(start=21*MS)],
+        refresh=[], events=[], host=[], regions=[],
+        timings=[
+            dict(stage="request", edit=0, start=4*MS, **ticket),
+            dict(stage="route_signature", start=2*MS, generation=4),
+            dict(stage="request", edit=1, start=23*MS, generation=7),
+            dict(stage="publish", start=41*MS, end=42*MS, generation=4, producer=4,
+                 current=False, derived=False),
+            dict(stage="publish", start=42*MS, end=43*MS, generation=88, producer=4,
+                 current=False, derived=True),
+        ],
+        turns=[turn(7, "plot"), turn(25, "preview"), turn(39, "plot")],
+        tasks=[dict(start=9*MS, **ticket)],
+        jobs=[dict(submit=10*MS, entry=11*MS, exit=20*MS, generation=4)],
+        polls=[dict(generation=4, start=40*MS, ready=True)],
+        draws=[draw(30, "a", 1), draw(50, "b", 4, status="retained")], release=55*MS,
+    )
+
+
+class GizmoDragReportTests(unittest.TestCase):
+    def test_screen_needs_new_data_and_paired_pixels(self):
+        t = drag()
+        a = cadence(t, "appearance")
+        self.assertEqual(a["fps"], 20)
+        self.assertEqual(a["fixed_window_fps"], 25)
+        self.assertEqual(a["status"], {"retained": 1, "current": 1})
+        self.assertEqual(a["unmatched"], 1)
+        self.assertEqual(a["first_ms"], 23)
+        self.assertEqual(a["gaps_ms"]["p50"], 43)
+        self.assertEqual(a["longest_stall_ms"], 43)
+        self.assertEqual(a["settle_draw_ms"], 15)
+        h = cadence(t, "histogram")
+        self.assertEqual(h["distinct_draws"], 2)
+        self.assertEqual(h["confirmed"], 0)
+        self.assertIsNone(h["gaps_ms"])
+        self.assertEqual(h["longest_stall_ms"], 100)
+
+    def test_slice_switch_and_duplicate_do_not_count(self):
+        t = drag()
+        t["plots"] = ["warp"]
+        t["draws"][0]["held"] = 2
+        self.assertEqual(cadence(t, "warp")["confirmed"], 1)
+
+    def test_no_guess_when_multiple_changes_or_overlapping_capture(self):
+        t = drag()
+        t["captures"].pop(2)
+        t["captures"].pop(2)
+        updates, unmatched, ambiguous = screen_updates(t, "appearance")
+        self.assertEqual((updates, unmatched, ambiguous), ([], 1, 1))
+        t = drag()
+        t["captures"][2][0] = 29*MS
+        self.assertEqual(cadence(t, "appearance")["ambiguous"], 1)
+        self.assertEqual(cadence(t, "appearance")["confirmed"], 1)
+
+    def test_reject_unsettled_or_invalid_windows(self):
+        for key, value in (("final", dict(drag()["final"], generation=8)), ("release", 0), ("captures", []),
+                           ("captures", list(reversed(drag()["captures"])))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                cadence(dict(drag(), **{key: value}), "appearance")
+
+    def test_equivalent_demand_after_current_draw(self):
+        t = drag()
+        t["timings"].append(dict(t["final"], stage="request"))
+        t["final"]["generation"] += 1
+        self.assertEqual(cadence(t, "appearance")["settle_demand"], 7)
+        for key in ("analysis", "source", "capture"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "never converged"):
+                cadence(dict(t, final={**t["final"], key: "changed"}), "appearance")
+
+    def test_join_uses_earlier_producer_and_additive_intervals(self):
+        t = workload()
+        p, = pipeline(t, "appearance", [dict(draw=50*MS, ns=54*MS)])["paths"]
+        self.assertEqual((p["edit"], p["producer"], p["demand"]), (0, 4, 7))
+        self.assertEqual(p["status"], "retained")
+        self.assertEqual(sum(p["phases_ms"].values()), 49)
+        self.assertEqual(p["edit_to_trace_ms"], 48)
+        self.assertEqual(p["edit_to_screen_ms"], 53)
+        self.assertEqual(p["phases_ms"]["publication"], 3)
+        self.assertEqual(pipeline(t, "histogram")["paths"][0]["phases_ms"]["publication"], 2)
+        self.assertEqual(p["phases_ms"]["poll_wait"], 20)
+        self.assertEqual(p["poll"]["until_turn"], 5)
+        self.assertEqual(p["poll"]["deferred"], 14)
+        self.assertEqual(p["poll"]["task_ms"], 1)
+        self.assertEqual(p["poll"]["dispatch"], 1)
+        self.assertEqual(summarize_paths([p])["poll"]["skipped"], {"eligible/preview/preview": 1})
+
+    def test_incomplete_or_superseded_jobs_are_accounted_for(self):
+        t = workload()
+        t["draws"][-1]["appearance_producer"] = 9
+        self.assertEqual(pipeline(t, "appearance")["skipped"], {"never_drawn": 1})
+        t["timings"].pop()
+        self.assertEqual(pipeline(t, "appearance")["skipped"], {"unpublished": 1})
+        t["polls"][0]["ready"] = False
+        self.assertEqual(pipeline(t, "histogram")["skipped"], {"uncertain_poll": 1})
+        t["tasks"][0]["analysis"] = "other"
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            pipeline(t, "histogram")
+
+    def test_coalesced_input_has_no_invented_move_latency(self):
+        t = workload()
+        t["accepted"][0]["event"] = 0
+        t["events"] = [dict(kind="MOUSEMOVE", start=MS//2, end=2*MS, consumed=True)]
+        t["moves"] = [[0, 0]]
+        evidence = [dict(draw=50*MS, ns=54*MS)]
+        path, = pipeline(t, "appearance", evidence)["paths"]
+        self.assertEqual(path["move_to_screen_ms"], 54.)
+        self.assertEqual(path["event_to_edit_ms"], .5)
+        t["moves"].append([MS, 2*MS])
+        path, = pipeline(t, "appearance", evidence)["paths"]
+        self.assertNotIn("move_to_screen_ms", path)
+        self.assertEqual(path["edit_to_screen_ms"], 53.)
+
+    def test_timers_and_multiple_slices(self):
+        t = dict(workload(), start=0, detailed=True, accepted=[], refresh=[], events=[],
+                 timings=[], host=[], regions=[("editor", "PRE_VIEW", MS),
+                                              ("editor", "POST_PIXEL", 5*MS)])
+        t["jobs"][0]["components"] = [("trace", 12*MS, 13*MS), ("trace", 14*MS, 17*MS)]
+        result = observations([t])
+        self.assertEqual(result["turns_requested"]["mean"], 8)
+        self.assertEqual(result["turns_interval"]["mean"], 16)
+        self.assertEqual(result["turns_overrun"]["mean"], 5)
+        self.assertEqual(result["editor"]["mean"], 4)
+        self.assertEqual(result["trace"]["mean"], 4)
+        self.assertEqual(stats(range(1, 101))["p95"], 95)
+
+    def test_wall_partition_clips_edges_without_charging_nested_spans_twice(self):
+        spans = [("editor", 2*MS, 6*MS), ("nested", 4*MS, 5*MS), ("turns", 7*MS, 12*MS)]
+        self.assertEqual(_partition(spans, 3*MS, 10*MS),
+                         {"editor": 3., "turns": 3., "unobserved": 1.})
+
+    def test_reject_partial_or_mixed_sessions(self):
+        with self.assertRaisesRegex(ValueError, "four"):
+            summarize([])
+        with self.assertRaisesRegex(ValueError, "extension_sha256"):
+            summarize([dict(session=node+"_"+view, extension_sha256=node)
+                       for node in ("grade", "stack") for view in ("material", "solid")])
+
