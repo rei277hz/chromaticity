@@ -47,6 +47,14 @@ reader's native callbacks. A changed state may require a fresh decision.
 A replaced receipt, a lost owner or an obsolete failure cannot override the
 current reader, even when a newer receipt has the same signature.
 
+Each scene holds the publication fence through evaluation. A frame post
+queues a distinct observation before leaving evaluation, even at the same
+frame number. The observation remains outstanding through Grade refresh
+and Bake reconciliation. A new post supersedes the earlier observation.
+An incomplete scan, a deferred writer or a reader requeued during the pass
+keeps the fence closed. After inventory succeeds, a hard failure also
+requests protection for the observed readers.
+
 If the coordinator itself fails, ordinary preparation stops. Both the scheduler
 and the legacy timer use the same admitted delivery pass. It withdraws queued
 preparation, clears deferred publications and installs error outputs for
@@ -127,8 +135,11 @@ error protection within the same lifecycle generation.
 
 Inspection temporarily selects the live branch without changing Use Bake.
 The host rechecks the current reader under the graph writer before changing
-or restoring inspection. Verification checks the actual inspection control,
-bound Image, Color selector and independent Shader Alpha selector.
+or restoring inspection. It observes the editor, Output page, selected node
+and binding again at delivery. A displaced editor requests restoration.
+The next reader for that editor waits until the old reader has released
+inspection. Verification checks the actual inspection control, bound Image,
+Color selector and independent Shader Alpha selector.
 
 Native template instantiation is part of those existing graph-installation and
 bank-staging effects. The consumer appends a schema-checked bundled tree, binds
@@ -201,6 +212,12 @@ can still receive error output. Render admission requires complete scene
 inventories both before and after publication, even when the two signatures
 agree.
 
+Startup checks for a live producer for each unfinished Grade. It waits for
+scheduled work and requests repair when a reader has lost its producer.
+After Bake reconciliation it scans again. Only current Grades with verified
+ordinary output selections and no outstanding frame or Bake work release
+the startup fence.
+
 Render preflight policy correlates a ticket with the exact native render
 lease, scene, frame, subframe and published Grade signature. The adapter
 observes ticket identity, queue membership and native activity under the
@@ -223,7 +240,11 @@ inspection defers the write. Only the exact parked render ticket can allow
 its own render lease during preflight. Releasing lifecycle resources after a
 reset requires an unchanged epoch and no outstanding ticket.
 Ordinary fallback writes blocked by native readers are retried only while
-the same record and node state still own the original output effect.
+the same record and node state still own the original output effect. Both
+the pending and error graphs require native readback. A rejected pending
+graph enters the error path. While error installation is unverified the
+node reports that protection is unconfirmed. The magenta message requires
+verification of the actual error graph.
 
 Viewer freshness is tracked per scene and live Compositor node. A successful
 evaluation acknowledges only the generations in its start snapshot. Every
@@ -289,6 +310,18 @@ rebake or explicit Image binding establishes a new baseline. Rebaking a shared
 managed Image updates the pixels for all its readers. Each reader compares
 its own live inputs against its own receipt.
 
+The active receipt and the pending request can depend on different sources.
+An edit exclusive to a pending route triggers a request check and leaves
+the existing receipt alone. Rebaking also keeps a temporary watch on each
+reader's previous sources. Rollback restores each binding and its own
+outstanding warning, including edits seen during activation. Retirement
+releases the temporary watches. Save, explicit invalidation and scheduled
+reconciliation share one consumer. A rejected warning write retains its
+obligation, and a nested edit cannot be acknowledged by an earlier write.
+Explicit Image selection withdraws the old destination before observing
+the new route. The Image, receipt and source binding must still belong to
+that selection before the observation can establish a new baseline.
+
 Gesture policy decides observer admission, handoff, participation, deferred
 completion, and undo permission. Its runtime coordinator stores the per-window
 registries and supplies observations to those decisions. A pending observer replaces
@@ -309,15 +342,24 @@ confirms restoration, its owner disappears or a frame change supersedes the
 edit. Failed restoration retries from the gesture timer. Only confirmed
 changes to live targets may insert keyframes or request adapter-owned undo.
 
+Section and Gizmo resets use the same gesture ownership. A reset captures
+every affected group before writing, then verifies defaults before and after
+notifying readers. Failure restores all captured groups. Until restoration
+is confirmed, a conflicting edit cannot replace the baseline.
+
 Auto Key captures authored fields and their actual values, including Warp
 compensation. The press records its frame, arming state and animation binding.
 Evaluation cannot replace an authored value or add unrelated channels.
 A confirmed edit may finish on a later frame using its original value and
 frame. If live RNA has changed, direct insertion requires one unambiguous,
 editable F-Curve on the same bound Action and slot. Uncertain insertion
-reports an animation error on the node. The adapter verifies keys by reading
-back the frame and value. Gizmo cancellation may restore the original fields
-before evaluation, but loses that permission once the frame epoch advances.
+reports an animation error on the node. The adapter checks the entire batch
+before inserting, rechecks each channel, and verifies the frame, value and
+binding before continuing. Only verified native creation can establish a
+new Action and slot. Unexpected mid-batch failure stops later inserts.
+Blender may already have accepted earlier keys. Gizmo cancellation may
+restore the original fields before evaluation, but loses that permission
+once the frame epoch advances.
 
 Collection bookkeeping is trusted runtime code, covered by ordinary tests.
 Gesture proofs check scalar decisions using observations from that code: current

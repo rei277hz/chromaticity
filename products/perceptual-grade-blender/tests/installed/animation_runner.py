@@ -242,6 +242,26 @@ with patch.object(nodes, "_grade_settings_changed",
 assert nodes._gesture_token(window_key) is None
 assert shader_node.toning_a_0 == .75 and not shader_node.is_property_set("toning_b_0")
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.75)
+# An error after the second group's write and a rejected rollback must keep
+# both original groups and the exclusive edit until the next verified retry.
+shader_node.midtone_contrast = .125
+shader_node.saturation_stops = .25
+reset_baseline = nodes._property_values(shader_node, (*nodes._TONE_FIELDS, *nodes._APPEARANCE_FIELDS))
+with patch.object(nodes, "_grade_settings_changed", side_effect=(RuntimeError("reset failed"), None)), \
+        patch.object(nodes, "_restore_gesture_fields", return_value=False):
+    try:
+        nodes._reset_controls(window_key, shader_node, "TONE", page=True)
+        raise AssertionError("Expected reset failure")
+    except RuntimeError as error:
+        assert str(error) == "reset failed"
+    assert nodes.gesture_policy.cancellation(nodes._gesture_state, window_key) == "retry"
+    assert not nodes._reset_controls(window_key + 1, shader_node, "TONE")
+    assert nodes._begin_pair_gesture(window_key + 1, shader_node, shader_node, shader_node, fields) is None
+assert nodes._settle_gesture_cancellation(window_key)
+assert nodes._property_values(shader_node, (*nodes._TONE_FIELDS, *nodes._APPEARANCE_FIELDS)) == reset_baseline
+assert nodes._gesture_token(window_key) is None
+shader_node.property_unset("midtone_contrast")
+shader_node.property_unset("saturation_stops")
 assert nodes._reset_controls(window_key, shader_node, "TONING")
 assert shader_node.toning_a_0 == 0.0
 assert tuple(pair_curves[0].keyframe_points[0].co) == (keyframe_frame, 0.0)
@@ -355,6 +375,34 @@ finally:
     gate._bpy = original_host
 pump_frame_reconciliation(scene_identity)
 
+# Observation failure, reentrant evaluation, and a deferred Bake each retain
+# the obligation. Even a re-post at the same time is a distinct evaluation.
+with patch.object(nodes, "_frame_reconcile_scenes", {}):
+    nodes._observe_evaluated_frame(scene)
+    with patch.object(nodes.timing_recording, "measure", side_effect=RuntimeError("timing failed")):
+        nodes._frame_reconcile_tick()
+    assert scene_identity in nodes._frame_reconcile_scenes
+
+    def repost(*args, **kwargs):
+        nodes._observe_evaluated_frame(scene)
+        return ()
+
+    with patch.object(nodes, "_refresh_nodes", side_effect=repost), \
+            patch.object(nodes._bake, "reconcile_in_scope") as reconcile:
+        nodes._frame_reconcile_tick()
+        reconcile.assert_not_called()
+    assert scene_identity in nodes._frame_reconcile_scenes
+    with patch.object(nodes._bake, "reconcile_in_scope", side_effect=nodes.PublicationDeferred("busy")):
+        nodes._frame_reconcile_tick()
+    assert scene_identity in nodes._frame_reconcile_scenes
+    with patch.object(nodes._bake, "reconcile_in_scope", side_effect=RuntimeError("Bake failed")), \
+            patch.object(nodes, "_block_nodes") as protect:
+        nodes._frame_reconcile_tick()
+        protect.assert_called_once()
+    assert scene_identity in nodes._frame_reconcile_scenes
+    nodes._frame_reconcile_tick()
+    assert scene_identity not in nodes._frame_reconcile_scenes
+
 scene.tool_settings.use_keyframe_insert_auto = old_auto_key
 failures = nodes._refresh_nodes((shader_node, compositor_node))
 assert not failures, failures
@@ -388,6 +436,20 @@ def action_curve(owner, data_path):
     return next(item for item in strip.channelbag(animation_data.action_slot).fcurves
                 if item.data_path == data_path)
 
+
+# A known locked second channel must stop the batch before the first insertion.
+tone_curve = action_curve(material.node_tree, tone_path)
+tone_curve.lock = True
+try:
+    edits = (("exposure", shader_node.exposure), ("toe_lift_ev", shader_node.toe_lift_ev))
+    try:
+        nodes._insert_node_keyframes(shader_node, edits, 12., nodes._animation_binding(shader_node))
+        raise AssertionError("Locked channel did not block the batch")
+    except RuntimeError as error:
+        assert "channel" in str(error)
+    assert all(key.co.x != 12. for key in action_curve(material.node_tree, exposure_path).keyframe_points)
+finally:
+    tone_curve.lock = False
 
 # Evaluating the destination changes both channels. Only the authored exposure
 # value belongs to the original frame, even when Blender overwrites it first.
@@ -996,16 +1058,32 @@ def check_reader_drift_during_render():
 
 def check_deferred_fallback():
     pointer = shader_node.as_pointer()
+    # A silently rejected identity placeholder must enter the error path.
+    install = nodes._apply_output_kernel
+
+    def reject_preview(node, mode):
+        if mode != "pending":
+            install(node, mode)
+
+    with patch.object(nodes, "_apply_output_kernel", side_effect=reject_preview):
+        assert nodes._dispatch(shader_node, nodes.node_policy.Event("request"))
+    assert nodes._error_output_installed(shader_node)
+    assert pointer not in nodes._deferred_fallbacks
+    assert not nodes._refresh_nodes((shader_node,))
+    assert not nodes._drain_preparations()
+
     with patch.object(nodes, "_apply_output_kernel", return_value=None):
         assert nodes._block_nodes((shader_node,), RuntimeError("Injected silent failure"))
         assert pointer in nodes._deferred_fallbacks
         assert not nodes._error_output_installed(shader_node)
+        assert nodes._kernel_error_text(shader_node) == nodes.localization.tr("error.output_unverified")
     deadline = time.monotonic() + 10
     while pointer in nodes._deferred_fallbacks and time.monotonic() < deadline:
         runtime._scheduler_tick()
         time.sleep(.01)
     assert pointer not in nodes._deferred_fallbacks
     assert nodes._error_output_installed(shader_node)
+    assert nodes._kernel_error_text(shader_node) == nodes.localization.tr("error.output_magenta")
     assert not nodes._refresh_nodes((shader_node,))
     assert not nodes._drain_preparations()
 
@@ -1017,6 +1095,7 @@ def check_deferred_fallback():
             assert pointer in nodes._deferred_fallbacks
             assert nodes._advance_fallbacks() is not None
             assert shader_node.node_tree == kernel and not shader_node.get(nodes._NODE_ERROR)
+            assert nodes._kernel_error_text(shader_node) == nodes.localization.tr("error.output_unverified")
         finally:
             nodes._compositor_post(scene)
         if supersede:
@@ -1026,6 +1105,7 @@ def check_deferred_fallback():
         assert pointer not in nodes._deferred_fallbacks
         if supersede:
             assert nodes._node_kernel_current(shader_node) and not shader_node.get(nodes._NODE_ERROR)
+            assert not nodes._kernel_error_text(shader_node)
         else:
             assert nodes._error_output_installed(shader_node)
             assert not nodes._refresh_nodes((shader_node,))
@@ -1153,7 +1233,7 @@ def check_incomplete_inventories():
     try:
         assert nodes._rebuild_output_registry() is None
         assert nodes._output_registry is old_registry and old_registry.entries == old_entries
-        assert not nodes._startup_grades_current()
+        assert not nodes._output_registry_ready
     finally:
         nodes._grade_inventory = original_global
     assert nodes._rebuild_output_registry() is not None
@@ -1162,7 +1242,6 @@ def check_incomplete_inventories():
     # A later scan can fail after startup has already seeded its indexes.
     with patch.object(nodes, "_startup_inventory_ready", True), \
             patch.object(nodes._scheduler, "has", return_value=True), \
-            patch.object(nodes, "_startup_grades_current", return_value=True), \
             patch.object(nodes, "_frame_reconcile_scenes", {}), \
             patch.object(nodes, "_finish_startup_reconciliation") as finish:
         with patch.object(nodes, "_grade_inventory",
@@ -1174,6 +1253,13 @@ def check_incomplete_inventories():
             assert nodes._startup_reconcile_tick() == 0.02
         assert scene.as_pointer() in nodes._frame_reconcile_scenes
         finish.assert_not_called()
+        with patch.object(nodes, "_frame_reconcile_scenes", {}), \
+                patch.object(nodes, "_node_kernel_current", side_effect=lambda n: n != shader_node), \
+                patch.object(nodes, "_startup_producer", return_value=False), \
+                patch.object(nodes, "_ensure_all_kernels") as repair:
+            assert nodes._startup_reconcile_tick() == 0.2
+            repair.assert_called_once_with(nodes=(shader_node,))
+            finish.assert_not_called()
 
     def partial(*args, **kwargs):
         observed = original_scene(*args, **kwargs)

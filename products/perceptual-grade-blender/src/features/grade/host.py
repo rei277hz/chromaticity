@@ -183,7 +183,7 @@ _before_evaluation_scene = None
 _color_gestures = {}
 _sidebar_warp_gestures = {}
 _compositor_receipts = CompositorReceipts()
-_frame_change_active = False
+_frame_evaluations = {}
 _frame_reconcile_scenes = {}
 _compositor_probe_wrapper_leases = {}
 _playback_sessions = {}
@@ -496,7 +496,7 @@ def _prepare_bake_kernels(node, upstream_grades):
 
 def _verify_bake_kernels(node, upstream_grades):
     """Inspect the actual scene at freeze time, including every private binding."""
-    if _lifecycle.changing or _lifecycle.reset_pending or _frame_change_active:
+    if _lifecycle.changing or _lifecycle.reset_pending or _frame_evaluations:
         return False
     candidates = {item.as_pointer(): item for item in (node, *upstream_grades)}
     signatures = {key: _settings_signature_for(item) for key, item in candidates.items()}
@@ -700,7 +700,7 @@ def _warp_authoring_transform(field, anchor):
     name = f"warp_{field}_{anchor}"
 
     def transform(settings, value, prior, is_set):
-        if settings.as_pointer() in _syncing or _frame_change_active:
+        if settings.as_pointer() in _syncing or _frame_evaluations:
             return value
         gesture = _sidebar_warp_for(settings, name)
         # RNA's set transform runs before Blender stores the requested scalar.
@@ -719,7 +719,7 @@ def _warp_authoring_transform(field, anchor):
         return 0. if active is None else active
 
     def update(settings, context):
-        if settings.as_pointer() in _syncing or _frame_change_active:
+        if settings.as_pointer() in _syncing or _frame_evaluations:
             return
         gesture = _sidebar_warp_for(settings, name)
         if gesture is not None:
@@ -830,43 +830,49 @@ def _keyframe_curves(binding, path):
                  for curve in channels.fcurves if curve.data_path == path)
 
 
+def _keyframe_channel(node, binding, field, value):
+    current = _animation_binding(node)
+    path = node.path_from_id(field)
+    curves = _keyframe_curves(current, path)
+    animation = node.id_data.animation_data
+    action = gesture_decisions.insert_channel(
+        binding == current, float(getattr(node, field)) == value, len(curves),
+        locked=any(curve.lock for curve in curves),
+        driven=animation is not None and any(driver.data_path == path for driver in animation.drivers),
+        has_nla=animation is not None and bool(animation.nla_tracks),
+        tweaking=animation is not None and animation.use_tweak_mode,
+    )
+    if action == "error":
+        raise RuntimeError(f"Cannot key the original Grade animation channel {field}")
+    return action, path, curves
+
+
 def _insert_node_keyframes(node, edits, frame, binding):
-    """Insert a recorded value without moving the scene or overwriting evaluated RNA."""
-    failures = []
+    """Check the whole edit first, then reobserve after every native insertion."""
     for field, value in edits:
-        try:
-            current = _animation_binding(node)
-            path = node.path_from_id(field)
-            curves = _keyframe_curves(current, path)
-            animation = node.id_data.animation_data
-            action = gesture_decisions.insert_channel(
-                binding == current, float(getattr(node, field)) == value, len(curves),
-                locked=any(curve.lock for curve in curves),
-                driven=animation is not None and any(driver.data_path == path for driver in animation.drivers),
-                has_nla=animation is not None and bool(animation.nla_tracks),
-                tweaking=animation is not None and animation.use_tweak_mode,
-            )
-            if action == "native":
-                if not node.keyframe_insert(data_path=field, frame=frame):
-                    raise RuntimeError("Blender rejected a Per-Node Grade keyframe")
-            elif action == "recorded":
-                curve, = curves
-                curve.keyframe_points.insert(frame, value)
-                curve.update()
-            else:
-                raise RuntimeError("Cannot identify the original Grade animation channel")
-            after = _animation_binding(node)
-            if binding[1] is None:
-                binding = after  # The first native insertion can create the Action and slot.
-            channels = _keyframe_curves(after, path)
-            if (after != binding or len(channels) != 1
-                    or not any(point.co.x == float(np.float32(frame)) and point.co.y == value
-                               for point in channels[0].keyframe_points)):
-                raise RuntimeError("Grade keyframe readback failed")
-        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-            failures.append(error)
-    if failures:
-        raise ExceptionGroup("Could not insert Auto Key Per-Node Grade values", failures)
+        _keyframe_channel(node, binding, field, value)
+    for field, value in edits:
+        action, path, curves = _keyframe_channel(node, binding, field, value)
+        if action == "native":
+            if not node.keyframe_insert(data_path=field, frame=frame):
+                raise RuntimeError("Blender rejected a Per-Node Grade keyframe")
+        elif action == "recorded":
+            curve, = curves
+            curve.keyframe_points.insert(frame, value)
+            curve.update()
+        after = _animation_binding(node)
+        channels = _keyframe_curves(after, path)
+        verified = len(channels) == 1 and any(
+            point.co.x == float(np.float32(frame)) and point.co.y == value
+            for point in channels[0].keyframe_points)
+        receipt = gesture_decisions.keyframe_receipt(
+            binding[0] == after[0], after == binding,
+            binding[1] is None and after[1] is not None and after[2] is not None,
+            action == "native", verified)
+        if receipt is None:
+            raise RuntimeError("Grade keyframe readback failed")
+        if receipt == "adopt":
+            binding = after
 
 
 def _working_space():
@@ -950,26 +956,45 @@ def _schedule_inspections():
         _register_host_timer(_retry_inspections, first_interval=0.02)
 
 
+@dataclass(frozen=True)
+class _Inspection:
+    editor: tuple
+    identity: tuple
+
+
+def _inspection_matches(request, node):
+    return request is not None and vectorscope_ui.inspection_matches(
+        request.editor, node, request.identity)
+
+
 def _advance_inspection(pointer, record):
     """Keep the last admitted output until the current editor request can run."""
-    key = record["inspection_request"]
+    request = record["inspection_request"]
     node = record["node"]
 
     def decide(admitted):
+        matches = admitted and _inspection_matches(request, node)
+        previous = matches and any(
+            other is not record and (active := other.get("inspection_editor")) is not None
+            and active.editor == request.editor for other in _node_stores.values())
         current = (not _lifecycle.reset_pending and _node_stores.get(pointer) is record
-                   and "inspection_request" in record and record["inspection_request"] == key)
+                   and "inspection_request" in record and record["inspection_request"] is request)
         return node_policy.inspection_action(
-            current, admitted, key is not None,
-            current and record["state"].applied_signature is not None and not node.mute)
+            current, admitted, request is not None,
+            current and record["state"].applied_signature is not None and not node.mute,
+            matches, previous)
 
     try:
         with _grade_resources.gate.graph_commit():
             action = decide(True)
             if action is None:
                 return
+            if action == "defer":
+                _schedule_inspections()
+                return
             del record["inspection_request"]
             if action == "inspect":
-                record["inspection_editor"] = key
+                record["inspection_editor"] = request
             failures = _dispatch(node, node_policy.Event(
                 "inspection", affected_only=action == "inspect"))
             if failures:
@@ -984,10 +1009,12 @@ def _retry_inspections():
         return None
     for pointer, record in tuple(_node_stores.items()):
         if "inspection_request" in record:
+            request = record["inspection_request"]
             try:
                 _advance_inspection(pointer, record)
             except ReferenceError:
-                record.pop("inspection_request", None)
+                if record.get("inspection_request") is request:
+                    record.pop("inspection_request", None)
             except Exception as error:
                 # A failed reader has its own error output. Continue restoring
                 # the other readers even if this timer will now retire.
@@ -1000,7 +1027,8 @@ def _set_inspection(node, key=None):
     record = _node_stores.get(pointer)
     if record is None or _lifecycle.reset_pending:
         return
-    record["inspection_request"] = key
+    record["inspection_request"] = (
+        None if key is None else _Inspection(key, scope_editor.inspection_identity(node)))
     _advance_inspection(pointer, record)
 
 
@@ -1012,7 +1040,8 @@ def _inspection_requested(node):
 
 def _end_inspection(key):
     for record in tuple(_node_stores.values()):
-        if record.get("inspection_request", record.get("inspection_editor")) == key:
+        request = record.get("inspection_request", record.get("inspection_editor"))
+        if request is not None and request.editor == key:
             _set_inspection(record["node"])
 
 
@@ -1385,7 +1414,16 @@ def _stack_kernel_matches(node, kernel, signature, quality, *, validate_graph=Tr
 
 
 def _kernel_error_text(node):
-    return localization.tr("error.output_magenta") if node.get(_NODE_ERROR) else ""
+    record = _node_stores.get(node.as_pointer())
+    failed = record is not None and record["state"].error is not None
+    marked = bool(node.get(_NODE_ERROR))
+    notice = lifecycle_policy.failure_notice(
+        failed, marked, (failed or marked) and _error_graph_verified(node))
+    if notice == "magenta":
+        return localization.tr("error.output_magenta")
+    if notice == "unprotected":
+        return localization.tr("error.output_unverified")
+    return ""
 
 
 def _animation_error_text(node):
@@ -1402,6 +1440,12 @@ _LEGACY_PENDING_MESSAGES = {
 def _pending_message(node):
     pending = node.get(_NODE_PENDING)
     if not pending:
+        attempt = _deferred_fallbacks.get(node.as_pointer())
+        if (attempt is not None and attempt[0] is _node_stores.get(node.as_pointer())
+                and attempt[0]["state"] is attempt[1] and attempt[2].output_mode == "pending"):
+            return localization.tr("status.updating")
+        if node.as_pointer() in _bake.pending_reconciliations and not _effective_output_bound(node):
+            return localization.tr("status.showing_last_good")
         # A native reader can delay reconciliation past the frame's first draw.
         if (_frame_reconcile_scenes and _is_per_node_grade_node(node)
                 and not node.get(_NODE_ERROR)
@@ -1420,8 +1464,9 @@ def _pending_message(node):
 
 
 def _draw_node_status(node, layout):
-    if node.get(_NODE_ERROR):
-        layout.label(text=_kernel_error_text(node), icon="ERROR")
+    error = _kernel_error_text(node)
+    if error:
+        layout.label(text=error, icon="ERROR")
     if node.get(_NODE_ANIMATION_ERROR):
         layout.label(text=_animation_error_text(node), icon="ERROR")
 
@@ -2004,23 +2049,27 @@ def _apply_inspection_effect(node, effects):
         return
     pointer = node.as_pointer()
     record = _node_stores.get(pointer)
-    if record is not None and not enabled:
-        record.pop("inspection_editor", None)
-        if effects.error is not None:
-            record.pop("inspection_request", None)
+    editor = None if record is None else record.get("inspection_editor")
+    if record is not None and effects.error is not None:
+        record.pop("inspection_request", None)
     socket = node.inputs.get("Affected Only")
     if socket is None:
         if enabled or effects.output_mode in ("preview", "current"):
             raise RuntimeError("Grade kernel has no inspection input")
+        if record is not None:
+            record.pop("inspection_editor", None)
         return
     if socket.is_linked:
         raise RuntimeError("The private Grade inspection input cannot be linked")
     generation = _lifecycle.generation
     state = record["state"] if record is not None else None
 
-    def owned():
+    def current():
         return (generation == _lifecycle.generation and record is _node_stores.get(pointer)
                 and (record is None or record["state"] is state))
+
+    def owned():
+        return current() and (not enabled or _inspection_matches(editor, node))
 
     def verify():
         return _observed_inspection(node) == enabled and (
@@ -2036,13 +2085,18 @@ def _apply_inspection_effect(node, effects):
 
     live = state is not None and state.applied_signature is not None
     outcome = _deliver_reader(record if live else None, owned, write, verify, changed=not verify())
-    if outcome == "retry" and not _lifecycle.reset_pending:
+    verified = outcome != "retry" and current() and verify()
+    matches = not enabled or (current() and _inspection_matches(editor, node))
+    receipt = node_policy.inspection_receipt(current(), enabled, matches, verified)
+    if receipt == "release" and record is not None:
+        record.pop("inspection_editor", None)
+    if receipt in ("retry", "restore") and not _lifecycle.reset_pending:
         if record is None:
             record = _record_for(node)
         if record is _node_stores.get(pointer):
-            record.setdefault("inspection_request", record.get("inspection_editor"))
+            record.setdefault("inspection_request", editor if enabled and receipt == "retry" else None)
             _schedule_inspections()
-    elif outcome == "commit":
+    elif current() and outcome == "commit":
         vectorscope_ui.appearance_changed(node)
 
 
@@ -2074,6 +2128,13 @@ def _apply_output_effect(node, effects, *, retire=True):
                 (record is None or (_node_stores.get(pointer) is record
                                     and record["state"] is state)))
 
+    def receipt(deferred, asynchronous):
+        failed = effects.output_mode == "error"
+        installed = current() and not deferred and (
+            _error_output_installed(node, during_reset=not retire) if failed
+            else _pending_graph_verified(node))
+        return lifecycle_policy.fallback_receipt(current(), deferred, failed, installed, asynchronous)
+
     gate = _grade_publication_gate()
     if gate is None:
         raise PublicationDeferred("Grade fallback has no publication gate")
@@ -2082,25 +2143,25 @@ def _apply_output_effect(node, effects, *, retire=True):
             if lifecycle_policy.fallback(current(), True).action != "apply":
                 raise PublicationDeferred("Grade fallback was superseded")
             _apply_output_in_scope(node, effects, retire=retire)
-            if effects.output_mode == "error" and not _error_output_installed(
-                    node, during_reset=not retire):
-                raise RuntimeError("Grade failure output did not match its error group")
+            result = receipt(False, False)
+            if result.action == "unconfirmed":
+                raise RuntimeError("Grade output did not match its requested fallback group")
     except Exception as error:
         # Ordinary error delivery can also fail after admission (for example
         # a silent write rejection). Scoped attempts own their own retries.
-        deferred = isinstance(error, PublicationDeferred)
-        incomplete = deferred or (
-            effects.output_mode == "error" and not _error_output_installed(node))
-        retry = lifecycle_policy.fallback(
-            incomplete and record is not None and current() and _lifecycle.admits(None)
-            and not gate.has_render_preflight, False)
-        if retry.retry_ms is not None:
+        retry = receipt(
+            isinstance(error, PublicationDeferred),
+            record is not None and _lifecycle.admits(None) and not gate.has_render_preflight)
+        if retry.action == "retry":
+            first = pointer not in _deferred_fallbacks or _deferred_fallbacks[pointer][1] is not state
             _deferred_fallbacks[pointer] = (record, state, effects)
+            if first:
+                _redraw_node_editors()
             _ensure_timer()
             if effects.output_mode == "pending":
                 return retry.retry_ms / 1000
         raise
-    if current():
+    if result.action == "confirmed" and current():
         _deferred_fallbacks.pop(pointer, None)
 
 
@@ -3089,10 +3150,10 @@ def _handle_preparation_completions(completions, sources=None, *, recovery=None)
             entered_publication_scope = True
             # A frame may have advanced under a compositor lease. Observe its
             # evaluated settings before judging an earlier completed kernel.
-            if not _frame_change_active and _frame_reconcile_scenes:
+            if not _frame_evaluations and _frame_reconcile_scenes:
                 _reconcile_pending_frames_in_scope()
             if not preparation_policy.publication_allowed(
-                    _frame_change_active, bool(_frame_reconcile_scenes)):
+                    bool(_frame_evaluations), bool(_frame_reconcile_scenes)):
                 return ()
             return _publish_pending_preparations(sources=sources, recovery=recovery)
     except PublicationDeferred as error:
@@ -3270,7 +3331,7 @@ def _advance_preparation(source, lane):
         action = preparation_policy.successor(
             _scheduled_preparations.get(source) is request,
             runtime.pending_for(source), key in _grade_resources.pending,
-            _frame_change_active or bool(_frame_reconcile_scenes),
+            bool(_frame_evaluations) or bool(_frame_reconcile_scenes),
             current, runtime.lane_busy(lane), _scheduler.playback_analysis_active)
         if action == "withdraw" and _scheduled_preparations.get(source) is request:
             _scheduled_preparations.pop(source)
@@ -3578,15 +3639,33 @@ def _block_nodes(nodes, error, *, during_reset=False, recovery=None):
     return tuple(failures)
 
 
-def _error_output_installed(node, *, during_reset=False):
+def _pending_graph_verified(node):
+    try:
+        kernel = _kernel_for_node(node)
+        return (kernel is not None and kernel.get(_IDENTITY_KERNEL_KIND) == _KERNEL_SCHEMA
+                and validate_fallback_instance(
+                    kernel, "pending", vector=_bake_wrapper(node) is None
+                    and node.inputs.get("Vector") is not None))
+    except grade_inventory.RNA_ERRORS:
+        return False
+
+
+def _error_graph_verified(node):
     try:
         kernel = node.node_tree
-        record = _node_stores.get(node.as_pointer())
-        return ((during_reset or record is not None and record["state"].error is not None)
-                and not getattr(node, "pg_use_bake", False) and bool(node.get(_NODE_ERROR))
+        return (not getattr(node, "pg_use_bake", False)
                 and kernel is not None and kernel.get(_ERROR_KERNEL_KIND) == _KERNEL_SCHEMA
                 and validate_fallback_instance(
                     kernel, "error", vector=node.inputs.get("Vector") is not None))
+    except grade_inventory.RNA_ERRORS:
+        return False
+
+
+def _error_output_installed(node, *, during_reset=False):
+    try:
+        record = _node_stores.get(node.as_pointer())
+        return ((during_reset or record is not None and record["state"].error is not None)
+                and bool(node.get(_NODE_ERROR)) and _error_graph_verified(node))
     except grade_inventory.RNA_ERRORS:
         return False
 
@@ -3704,8 +3783,8 @@ def _dispose_node(node):
 
 
 def _invalidate_node_stores():
-    global _frame_change_active, _lifecycle_displaced_kernels, _startup_inventory_ready
-    _frame_change_active = False
+    global _lifecycle_displaced_kernels, _startup_inventory_ready
+    _frame_evaluations.clear()
     _startup_inventory_ready = False
     if _lifecycle_displaced_kernels is None:
         _lifecycle_displaced_kernels = {}
@@ -3817,7 +3896,7 @@ def _advance_reader_reconciliation():
     """One complete ownership scan discharges all missed shared edits at once."""
     if _reader_demand.phase != "pending" or _lifecycle.reset_pending:
         return None
-    if _frame_change_active:
+    if _frame_evaluations:
         return 0.02
     generation = _lifecycle.generation
     revision = _reader_demand.revision
@@ -4021,7 +4100,7 @@ def _dispatch_stack_replacement(node):
                or record.get("stack_backend", "GPU") != backend)
     record["stack_entries"] = entries
     record["stack_backend"] = backend
-    if changed and not _frame_change_active:
+    if changed and not _frame_evaluations:
         vectorscope_ui.appearance_changed(node)
     return _dispatch(node, node_policy.Event("stack_replace", stack_changed=changed))
 
@@ -4160,7 +4239,7 @@ def _record_authorship(node, fields, *, token=None):
         if edits:
             _dispatch_gesture(gesture_policy.Event(
                 "authored", window_id=gesture.window_id, gesture_token=gesture.token,
-                node_id=identity, edits=tuple(edits), evaluating=_frame_change_active,
+                node_id=identity, edits=tuple(edits), evaluating=bool(_frame_evaluations),
                 same_frame=_matches_press_frame(baseline.frame), ambiguous=len(candidates) != 1,
             ))
 
@@ -4451,13 +4530,94 @@ def _reset_gizmo_page(window_key, node, stage):
     return _reset_controls(window_key, node, stage, page=True)
 
 
+@dataclass(frozen=True)
+class _ResetGesture:
+    node_id: int
+    owner: object
+    frame: tuple | None
+    groups: tuple
+    output: bool
+
+
+def _edit_conflict(window_key, owner, *, exclusive):
+    for active in _gesture_state.gestures:
+        edit = _color_gestures.get(active.token) or _sidebar_warp_gestures.get(active.token)
+        if edit is not None and gesture_decisions.edit_conflict(
+                edit.owner == owner, active.window_id == window_key,
+                exclusive or active.color_pair, active.cancellation is not None):
+            return True
+    return False
+
+
+def _restore_reset(gesture, token):
+    # Retry notification even if an earlier attempt wrote the value successfully.
+    verified = True
+    for controls, before, changed in reversed(gesture.groups):
+        if _color_gestures.get(token) is not gesture or not _same_gesture_frame(
+                token, allow_before_evaluation=True):
+            return False
+        try:
+            if not _restore_gesture_fields(controls, before, changed):
+                verified = False
+        except Exception as error:
+            print("Perceptual Grade reset restoration failed:", error)
+            verified = False
+    return verified and all(
+        _property_values(controls, (name for name, _ in before)) == before
+        for controls, before, _ in gesture.groups)
+
+
+def _apply_reset(window_key, token, gesture):
+    def current():
+        return (_color_gestures.get(token) is gesture and _gesture_token(window_key) == token
+                and gesture_policy.cancellation(_gesture_state, window_key) is None)
+
+    def defaults():
+        return all(not controls.is_property_set(name)
+                   for controls, before, _ in gesture.groups for name, _ in before)
+
+    failure = None
+    for phase in ("begin", "written", "notified"):
+        try:
+            verified = failure is None and (phase == "begin" or defaults())
+        except Exception as error:
+            failure, verified = error, False
+        action = gesture_decisions.reset_action(current(), _same_gesture_frame(token), phase, verified)
+        if action is None:
+            return False
+        if action in ("cancel", "discard"):
+            _cancel_color_gesture(window_key, token, restore=action == "cancel")
+            if failure is not None:
+                raise failure
+            if action == "cancel":
+                raise RuntimeError("Grade reset did not match its defaults")
+            return False
+        if action == "confirm":
+            _end_gesture(window_key, token)
+            return True
+        try:
+            for controls, before, changed in gesture.groups:
+                if not current() or not _same_gesture_frame(token):
+                    break
+                if action == "write":
+                    _write_properties(controls, tuple((name, None) for name, _ in before))
+                elif action == "notify":
+                    _record_authorship(controls, tuple(name for name, _ in before), token=token)
+                    changed(controls, bpy.context)
+        except Exception as error:
+            failure = error
+
+
 def _reset_controls(window_key, node, stage, *, page=False):
     """Share one reset transaction. Sidebar buttons own Blender's undo step."""
     if not _is_output_node(node) or stage not in _SECTIONS:
         return False
+    if not _settle_gesture_cancellation(window_key):
+        return False
     if (page and _gesture_token(window_key) is not None) or _gesture_token(window_key) in _color_gestures:
         return False
     if stage == "OUTPUT":
+        owner = node
         groups = ((node, _OUTPUT_FIELDS, _output_changed),)
     else:
         owner = _tone_owner_for_node(node)
@@ -4476,40 +4636,23 @@ def _reset_controls(window_key, node, stage, *, page=False):
                 "APPEARANCE": _APPEARANCE_FIELDS,
             }[stage]
             groups = ((_grade_controls(owner), names, _grade_settings_changed),)
+    if _edit_conflict(window_key, owner, exclusive=True):
+        return False
     fields = tuple(name for _, names, _ in groups for name in names)
+    baselines = []
+    for controls, names, changed in groups:
+        before = _property_values(controls, names)
+        if any(value is not None for _, value in before):
+            baselines.append((controls, before, changed))
     token = _press_gesture(window_key, node, (0, 0), bpy.context.scene, fields=fields, native_undo=not page,
                            related_nodes=(node,) if stage == "OUTPUT" else None)
     if token is None:
         return False
+    gesture = _ResetGesture(_gesture_identity(node), owner, _gesture_frame(bpy.context.scene),
+                            tuple(baselines), stage == "OUTPUT")
+    _color_gestures[token] = gesture
     _activate_gesture(window_key, token)
-    previous = []
-    try:
-        for controls, names, changed in groups:
-            before = _property_values(controls, names)
-            if _write_properties(controls, tuple((name, None) for name in names)):
-                previous.append((controls, before, changed))
-        for controls, before, changed in previous:
-            _record_authorship(controls, tuple(name for name, _ in before), token=token)
-            changed(controls, bpy.context)
-    except Exception as error:
-        # A failed reset must never key its temporary defaults. Try every
-        # group even when one reader fails during restoration.
-        failures = [error]
-        for controls, before, changed in reversed(previous):
-            try:
-                if not _restore_gesture_fields(controls, before, changed):
-                    failures.append(RuntimeError("Grade reset could not restore the original controls"))
-            except Exception as failure:
-                failures.append(failure)
-        _dispatch_gesture(gesture_policy.Event(
-            "discard_color_pair", window_id=window_key, gesture_token=token,
-            observed=_gesture_observations(window_key),
-        ))
-        if len(failures) > 1:
-            raise ExceptionGroup("Grade reset and restoration failed", failures)
-        raise
-    _end_gesture(window_key, token)
-    return True
+    return _apply_reset(window_key, token, gesture)
 
 
 def _begin_gizmo_gesture(window_key, node, fields):
@@ -4543,7 +4686,7 @@ def _begin_pair_gesture(window_key, node, owner, settings, fields, *,
                         related_nodes=None):
     if (owner is None or not _settle_gesture_cancellation(window_key)
             or _gesture_token(window_key) in _color_gestures
-            or any(gesture.owner == owner for gesture in _color_gestures.values())):
+            or _edit_conflict(window_key, owner, exclusive=True)):
         return None
     fields = tuple(fields)
     output_gesture = fields[0] in OUTPUT_LIMITS
@@ -4566,6 +4709,8 @@ def _color_gesture_matches(gesture, node):
     try:
         if node is None or _gesture_node(gesture.node_id) != node:
             return False
+        if isinstance(gesture, _ResetGesture):
+            return gesture.owner == (node if gesture.output else _tone_owner_for_node(node))
         if gesture.stage in {"linear", "tone"}:
             return _linear_owner_for_node(node) == gesture.owner
         if gesture.stage == "output":
@@ -4615,7 +4760,7 @@ def _cancel_stale_color_gestures(node, *, removed=False):
 
 def _color_gesture_is_current(window_key, token, node):
     gesture = _color_gestures.get(token)
-    if (gesture is None or _gesture_token(window_key) != token
+    if (gesture is None or isinstance(gesture, _ResetGesture) or _gesture_token(window_key) != token
             or gesture_policy.cancellation(_gesture_state, window_key) is not None):
         return False
     if _color_gesture_matches(gesture, node) and _same_gesture_frame(token):
@@ -4899,7 +5044,9 @@ def _restore_gesture(action):
             except ReferenceError:
                 owner_gone = True
         if not owner_gone:
-            if color:
+            if isinstance(gesture, _ResetGesture):
+                verified = _restore_reset(gesture, token)
+            elif color:
                 verified = _write_color_gesture(gesture, None, token=token) is True
             elif gesture is not None and gesture.field is not None:
                 verified = _restore_gesture_fields(
@@ -5046,6 +5193,9 @@ class PG_OT_gesture_router(bpy.types.Operator):
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
             active = _gesture_target_at(context.window, event.mouse_x, event.mouse_y)
             if active is not None:
+                if (_edit_conflict(self.window_key, active, exclusive=False)
+                        or _edit_conflict(self.window_key, _tone_owner_for_node(active), exclusive=False)):
+                    return {"RUNNING_MODAL"}
                 _press_gesture(self.window_key, active, (event.mouse_x, event.mouse_y),
                                getattr(context, "scene", None), observer=self.token)
                 if gesture_policy.cancellation(_gesture_state, self.window_key) is not None:
@@ -5145,7 +5295,7 @@ def _stack_active_entry(node):
 
 
 def _grade_changed(grade):
-    if _frame_change_active or _lifecycle.reset_pending:
+    if _frame_evaluations or _lifecycle.reset_pending:
         return
     if _reader_demand.phase == "applying":
         _reader_event("invalidate")
@@ -5211,92 +5361,126 @@ def _all_grade_nodes():
 
 @persistent
 def _frame_change_pre(scene, *_args):
-    global _frame_change_active, _before_evaluation_scene
-    _frame_change_active = True
+    global _before_evaluation_scene
+    pointer = scene.as_pointer()
+    _frame_evaluations[pointer] = preparation_policy.evaluation_depth(
+        _frame_evaluations.get(pointer, 0), True)
     previous, _before_evaluation_scene = _before_evaluation_scene, scene
     try:
         # Restore active drags before evaluation, even if Blender already moved the frame.
         vectorscope_ui.frame_change_pre(scene)
     finally:
         _before_evaluation_scene = previous
-        pointer = scene.as_pointer()
         if pointer in _gesture_frame_epochs:
             _gesture_frame_epochs[pointer] += 1
 
 
-def _reconcile_pending_frames_in_scope():
-    """Visit every scene once. Shared publication waits for a complete pass."""
-    deferred = None
-    generation = _lifecycle.generation
-    for pointer in tuple(_frame_reconcile_scenes):
-        if generation != _lifecycle.generation or _lifecycle.reset_pending or _frame_change_active:
-            return
-        # An observation posted during reconciliation belongs to the next turn.
-        scene = _frame_reconcile_scenes.pop(pointer, None)
-        if scene is None:
-            continue
+@dataclass(eq=False)
+class _EvaluatedFrame:
+    scene: object
+    phase: str = "pending"
+
+
+def _reconcile_evaluated_frame(generation, pointer, request):
+    def current():
+        return (generation == _lifecycle.generation and not _lifecycle.reset_pending
+                and _frame_reconcile_scenes.get(pointer) is request)
+
+    def decide(outcome):
+        return preparation_policy.frame_action(
+            current(), bool(_frame_evaluations), request.phase, outcome)
+
+    action = decide("ready")
+    if action != "observe":
+        return
+    scene = request.scene
+    request.phase = action
+    try:
         try:
-            live = scene.as_pointer() == pointer
+            gone = scene.as_pointer() != pointer
         except ReferenceError:
-            live = False
-        if not live:
-            continue
-        nodes = None
-        with timing_recording.measure(
-                "frame_reconciliation", scene_pointer=pointer,
-                frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
-            try:
-                nodes = _scene_grade_nodes(scene)
-                with timing_recording.measure(
-                        "grade_refresh", scene_pointer=pointer,
-                        frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
-                    failures = _refresh_nodes(nodes, frame_scene=pointer)
-                if generation != _lifecycle.generation:
-                    return
-                with timing_recording.measure(
-                        "bake_reconciliation", scene_pointer=pointer,
-                        frame=int(scene.frame_current), subframe=float(scene.frame_subframe)):
-                    _bake.reconcile_in_scope(nodes)
-            except PublicationDeferred as error:
-                if generation == _lifecycle.generation:
-                    _frame_reconcile_scenes.setdefault(pointer, scene)
-                deferred = error
-                continue
-            except Exception as error:
-                if generation != _lifecycle.generation:
-                    return
-                print("Perceptual Grade frame update failed:", error)
-                if nodes is None:
-                    _frame_reconcile_scenes.setdefault(pointer, scene)
-                    continue
-                failures = _block_nodes(nodes, error)
-                if failures and generation == _lifecycle.generation:
-                    _frame_reconcile_scenes.setdefault(pointer, scene)
+            gone = True
+        if gone:
+            action = decide("gone")
+            return
+        timing = dict(scene_pointer=pointer, frame=int(scene.frame_current),
+                      subframe=float(scene.frame_subframe))
+        with timing_recording.measure("frame_reconciliation", **timing):
+            nodes = _scene_grade_nodes(scene)
+            action = decide("ready")
+            if action != "refresh":
+                return
+            request.phase = action
+            with timing_recording.measure("grade_refresh", **timing):
+                failures = _refresh_nodes(nodes, frame_scene=pointer)
             for failed_nodes, error in failures:
                 names = ", ".join(getattr(node, "name", "Grade") for node in failed_nodes)
                 print(f"Perceptual Grade frame update failed for {names}: {error}")
+            protected = all(_error_output_installed(node)
+                            for failed, _ in failures for node in failed)
+            action = decide("ready" if protected else "deferred")
+            if action != "bake":
+                return
+            request.phase = action
+            with timing_recording.measure("bake_reconciliation", **timing):
+                _bake.reconcile_in_scope(nodes, retry_errors=True)
+        action = decide("ready")
+    except PublicationDeferred:
+        action = decide("deferred")
+        if action == "retry":
+            raise
+    except Exception as error:
+        action = decide("failed")
+        if action is not None:
+            print("Perceptual Grade frame update failed:", error)
+        if action == "protect":
+            _block_nodes(nodes, error)
+    finally:
+        if current():
+            if action == "release":
+                del _frame_reconcile_scenes[pointer]
+            else:
+                request.phase = "pending"
+
+
+def _reconcile_pending_frames_in_scope():
+    """A newer post, even at the same frame number, supersedes an older pass."""
+    deferred = None
+    generation = _lifecycle.generation
+    for pointer, request in tuple(_frame_reconcile_scenes.items()):
+        if request.phase == "pending":
+            try:
+                _reconcile_evaluated_frame(generation, pointer, request)
+            except PublicationDeferred as error:
+                deferred = error
     if deferred is not None:
         raise deferred
 
 
 def _reconcile_pending_frames():
     """Admit and reconcile evaluated frame observations on the main thread."""
-    if _grade_resources is not None and not (_lifecycle.reset_pending or _frame_change_active):
+    if _grade_resources is not None and not (_lifecycle.reset_pending or _frame_evaluations):
         with _grade_resources.gate.commit():
             _reconcile_pending_frames_in_scope()
 
 
-def _observe_evaluated_frame(scene):
-    _frame_reconcile_scenes[scene.as_pointer()] = scene
+def _observe_evaluated_frame(scene, *, end_evaluation=False):
+    pointer = scene.as_pointer()
+    # Transfer the publication fence before dropping the last evaluation.
+    _frame_reconcile_scenes[pointer] = _EvaluatedFrame(scene)
+    if end_evaluation:
+        depth = preparation_policy.evaluation_depth(_frame_evaluations.get(pointer, 0), False)
+        if depth:
+            _frame_evaluations[pointer] = depth
+        else:
+            _frame_evaluations.pop(pointer, None)
     if _scheduler is None and threading.current_thread() is threading.main_thread():
         _frame_reconcile_tick()
 
 
 @persistent
 def _frame_change_post(scene, *_args):
-    global _frame_change_active
-    _frame_change_active = False
-    _observe_evaluated_frame(scene)
+    _observe_evaluated_frame(scene, end_evaluation=True)
     if (_scheduler is not None and threading.current_thread() is threading.main_thread()
             and scene.as_pointer() in _playback_sessions):
         # Give the scheduler the native gap before the next preview/Viewer job.
@@ -5425,6 +5609,11 @@ def _startup_reconcile_tick():
     if type(bpy.data).__name__ == "_RestrictData" or not hasattr(bpy.data, "node_groups"):
         return 0.1
     generation = _lifecycle.generation
+
+    def current():
+        return (generation == _lifecycle.generation and not _lifecycle.reset_pending
+                and _scheduler is not None and _scheduler.has(_STARTUP_TASK))
+
     if not _startup_inventory_ready or not _output_registry_ready:
         with _restore_capture_sources():
             _cleanup_conversion_backups()
@@ -5437,29 +5626,35 @@ def _startup_reconcile_tick():
         if _scheduler is not None:
             _startup_inventory_ready = True
     try:
-        if _scheduler is not None:
-            if not _scheduler.has(_STARTUP_TASK):
+        if _scheduler is None:
+            _bake.reconcile()
+            return None
+        if _frame_reconcile_scenes and not _frame_evaluations:
+            _reconcile_pending_frames()
+        for checked in (False, True):
+            # Reobserve after Bake, which can invoke native callbacks and replace readers.
+            if not current():
                 return None
-            if _frame_reconcile_scenes and not _frame_change_active:
-                _reconcile_pending_frames()
-            if not _startup_grades_current():
-                _scheduler.submit(
-                    _STARTUP_TASK, "lifecycle", _startup_reconcile_tick,
-                    ready=_startup_reconcile_ready,
-                )
-                return None
-        _bake.reconcile()
+            readers = _all_grade_nodes()
+            pending = tuple(node for node in readers if not _node_kernel_current(node))
+            orphaned = tuple(node for node in pending if not _startup_producer(node))
+            bake_pending = _startup_bake_pending() or (checked and any(
+                not _effective_output_bound(node, require_normal=True) for node in readers))
+            effect = lifecycle_policy.startup(
+                current(), bool(_frame_evaluations) or bool(_frame_reconcile_scenes),
+                _output_registry_ready and not pending, bool(orphaned),
+                checked, bake_pending)
+            if effect.action == "reconcile_bake":
+                _bake.reconcile()
+                continue
+            if effect.action == "repair":
+                _ensure_all_kernels(nodes=orphaned)
+            elif effect.action == "finish":
+                _finish_startup_reconciliation(effect)
+            return None if effect.retry_ms is None else effect.retry_ms / 1000
     except PublicationDeferred:
         # Frame and Bake reader scans can fail after the initial Grade scan.
         return 0.02
-    if _scheduler is not None:
-        if generation != _lifecycle.generation:
-            return None
-        if _startup_bake_pending() or not _startup_grades_current():
-            return 0.02
-        if generation == _lifecycle.generation:
-            _finish_startup_reconciliation()
-    return None
 
 
 def _startup_task_ready():
@@ -5476,27 +5671,17 @@ def _startup_bake_pending():
     return bool(_bake.pending_reconciliations or _bake.pending_invalidations)
 
 
-def _startup_grades_current():
-    if not _output_registry_ready:
-        return False
-    try:
-        return all(_node_kernel_current(node) for node in _all_grade_nodes())
-    except PublicationDeferred:
-        return False
+def _startup_producer(node):
+    pointer = node.as_pointer()
+    record = _node_stores.get(pointer)
+    source = record.get("source") if record is not None else None
+    return (pointer in _deferred_outputs or pointer in _deferred_fallbacks
+            or source is not None and _scheduler.has(_consistency_task_key(source)))
 
 
-def _startup_reconcile_ready():
-    if not _startup_task_ready():
-        return False
-    if _startup_grades_current() or not _output_registry_ready:
-        return True
-    return (_frame_reconcile_scenes and not _frame_change_active
-            and _grade_resources is not None and not _grade_resources.gate.blocked())
-
-
-def _finish_startup_reconciliation():
+def _finish_startup_reconciliation(effect):
     _scheduler.withdraw(_STARTUP_TASK)
-    _scheduler.set_phase("ready")
+    _scheduler.set_phase(effect.scheduler_phase)
 
 
 @persistent
@@ -6186,13 +6371,13 @@ def _linear_changed(settings, _context):
     if holder is None:
         return
     if holder.bl_idname == PGGradeData.bl_idname:
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.linear_changed(holder)
         _grade_changed(holder)
         return
 
     if _is_per_node_grade_node(holder):
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.linear_changed(holder)
         _per_node_grade_changed(holder)
         return
@@ -6211,12 +6396,12 @@ def _tone_changed(settings, _context):
     if holder is None:
         return
     if holder.bl_idname == PGGradeData.bl_idname:
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.tone_changed(holder)
         _grade_changed(holder)
         return
     if _is_per_node_grade_node(holder):
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.tone_changed(holder)
         _per_node_grade_changed(holder)
         return
@@ -6232,12 +6417,12 @@ def _grade_settings_changed(settings, _context):
     if holder is None:
         return
     if holder.bl_idname == PGGradeData.bl_idname:
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.appearance_changed(holder)
         _grade_changed(holder)
         return
     if _is_per_node_grade_node(holder):
-        if not _frame_change_active:
+        if not _frame_evaluations:
             vectorscope_ui.appearance_changed(holder)
         _per_node_grade_changed(holder)
         return
@@ -6246,7 +6431,7 @@ def _grade_settings_changed(settings, _context):
 
 
 def _per_node_grade_changed(node):
-    if _frame_change_active:
+    if _frame_evaluations:
         return
     if _gesture_is_armed(node.as_pointer()):
         return
@@ -6264,7 +6449,7 @@ def _tone_anchor_changed(index):
         if holder is None:
             return
         name = TONE_LEVEL_FIELDS[index]
-        if _frame_change_active:
+        if _frame_evaluations:
             return
         input_ev = _tone_input_ev(settings)
         value = float(np.float32(clamp_tone_anchor(input_ev, index, input_ev[index])))
@@ -8069,7 +8254,7 @@ def _unregister_timer(callback):
 
 
 def _scope_upstream_ready(grades):
-    if _lifecycle.changing or _lifecycle.reset_pending or _frame_change_active:
+    if _lifecycle.changing or _lifecycle.reset_pending or _frame_evaluations:
         return False
     if not grades:
         return True

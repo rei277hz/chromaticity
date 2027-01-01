@@ -20,6 +20,7 @@ from src.features.grade.policy.node import (
     output_allowed,
     output_mode,
     inspection_action,
+    inspection_receipt,
     effective_bake,
     branch_verified,
     selection_verified,
@@ -284,13 +285,37 @@ def step_contract(state: State, event: Event, result: tuple[State, Effects]) -> 
 
 @claim
 def only_current_admitted_inspection_can_write(
-    current: bool, admitted: bool, requested: bool, live: bool
+    current: bool, admitted: bool, requested: bool, live: bool, matches: bool, previous: bool
 ) -> None:
-    action = inspection_action(current, admitted, requested, live)
+    action = inspection_action(current, admitted, requested, live, matches, previous)
+    eligible = requested and live and matches
     assert (action is None) == (not current)
-    assert (action == "defer") == (current and not admitted)
-    assert (action == "inspect") == (current and admitted and requested and live)
-    assert (action == "restore") == (current and admitted and (not requested or not live))
+    assert (action == "defer") == (current and (not admitted or (eligible and previous)))
+    assert (action == "inspect") == (current and admitted and eligible and not previous)
+    assert (action == "restore") == (current and admitted and not eligible)
+
+
+@claim
+def inspection_handoff_waits_for_verified_release(
+    current: bool, matches: bool, verified: bool
+) -> None:
+    restore = inspection_receipt(current, False, matches, verified)
+    inspect = inspection_receipt(current, True, matches, verified)
+    assert (restore == "release") == (current and verified)
+    assert (restore == "retry") == (current and not verified)
+    assert (inspect == "restore") == (current and not matches)
+    assert (inspect == "retry") == (current and matches and not verified)
+    assert current or (inspect is None and restore is None)
+
+
+@claim
+def displaced_editor_retries_cannot_enable_inspection() -> None:
+    assert inspection_action(True, False, True, True, True, False) == "defer"
+    assert inspection_action(True, True, True, True, False, False) == "restore"
+    assert inspection_receipt(True, False, False, False) == "retry"
+    assert inspection_action(True, True, True, True, True, True) == "defer"
+    assert inspection_receipt(True, False, False, True) == "release"
+    assert inspection_action(True, True, True, True, True, False) == "inspect"
 
 
 @claim
@@ -341,10 +366,10 @@ def wrapper_requires_image_and_matching_channels(
 def baked_inspection_restores_both_channels() -> None:
     live = effective_bake(True, True, False)
     restored = effective_bake(True, False, False)
-    assert inspection_action(True, False, True, True) == "defer"
-    assert inspection_action(True, True, True, True) == "inspect"
+    assert inspection_action(True, False, True, True, True, False) == "defer"
+    assert inspection_action(True, True, True, True, True, False) == "inspect"
     assert selection_verified(live, True, True, False, True, True, False, False, True)
-    assert inspection_action(True, True, False, True) == "restore"
+    assert inspection_action(True, True, False, True, False, False) == "restore"
     assert selection_verified(restored, False, False, True, True, True, True, True, True)
 
 
@@ -646,6 +671,11 @@ def disposed_demand_rejects_correlated_late_receipts() -> None:
         and late[1].build_signature is None
         and late[1].output_mode == "pending"
     )
+
+
+@mutation(inspection_action, detects=(only_current_admitted_inspection_can_write,))
+def trust_departed_editor(editor_matches: bool) -> None:
+    change(editor_matches, to=True)
 
 
 @mutation(inspection_action, detects=(only_current_admitted_inspection_can_write,))

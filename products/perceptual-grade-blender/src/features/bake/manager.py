@@ -98,7 +98,7 @@ class BakeManager:
                 activate_callback=None, rollback_callback=None,
                 failure_callback=None, publication_context=None,
                 prepare_kernels=None, defer_snapshot=False,
-                contain_callback=None):
+                contain_callback=None, retire_callback=None):
         if self.closed:
             raise RuntimeError("Bake manager is closed")
         if not all(map(callable, (publish_callback, current_signature, snapshot_observation))):
@@ -122,6 +122,7 @@ class BakeManager:
             "activate_callback": activate_callback, "rollback_callback": rollback_callback,
             "failure_callback": failure_callback, "current_signature": current_signature,
             "contain_callback": contain_callback,
+            "retire_callback": retire_callback,
             "publication_context": publication_context, "prepare_kernels": prepare_kernels,
             "snapshot_observation": snapshot_observation, "destination_key": destination_key,
             "state": bake_policy.new(),
@@ -229,6 +230,9 @@ class BakeManager:
                     break
         if self.jobs.get(entry["node_key"]) is entry:
             self.jobs.pop(entry["node_key"], None)
+            callback = entry.get("retire_callback")
+            if callback is not None:
+                callback(entry)
         self._remove_files(entry["root"])
 
     def _failure(self, entry, error):

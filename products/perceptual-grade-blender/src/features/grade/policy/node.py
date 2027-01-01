@@ -107,13 +107,29 @@ def output_mode(state: State) -> Literal["current", "preview", "pending", "error
     return "preview"
 
 
-def inspection_action(current: bool, admitted: bool, requested: bool, live: bool) -> Optional[str]:
-    """Only an admitted request for the current reader may change its graph."""
+def inspection_action(current: bool, admitted: bool, requested: bool, live: bool,
+                      editor_matches: bool, previous_active: bool) -> Optional[str]:
+    """One editor must release its previous reader before activating another."""
     if not current:
         return None
     if not admitted:
         return "defer"
-    return "inspect" if requested and live else "restore"
+    if requested and live and editor_matches:
+        return "defer" if previous_active else "inspect"
+    return "restore"
+
+
+def inspection_receipt(current: bool, enabled: bool, editor_matches: bool,
+                       verified: bool) -> Optional[str]:
+    if not current:
+        return None
+    if enabled and not editor_matches:
+        return "restore"
+    if not verified:
+        return "retry"
+    if not enabled:
+        return "release"
+    return None
 
 
 def effective_bake(requested: bool, inspecting: bool, failed: bool) -> bool:

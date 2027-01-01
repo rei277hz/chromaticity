@@ -117,6 +117,7 @@
   "bake.containing": "Recovering…",
   "error.autokey_failed": "Could not create an animation keyframe",
   "error.output_magenta": "Grade output is magenta",
+  "error.output_unverified": "Grade failed. Output is unreliable",
   "socket.color": "Color",
   "socket.alpha": "Alpha",
   "tooltip.exposure": "Exposure in stops. +1 doubles linear RGB values.",

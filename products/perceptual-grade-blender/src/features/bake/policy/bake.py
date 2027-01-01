@@ -56,9 +56,9 @@ class BindingEffects:
 
 
 def binding_policy(current_signature: Optional[str], artifact_valid: bool,
-                   domains_match: bool) -> BindingEffects:
+                   domains_match: bool, current: bool) -> BindingEffects:
     """An explicit managed Image selection establishes this reader's baseline."""
-    if artifact_valid and domains_match and current_signature is not None:
+    if current and artifact_valid and domains_match and current_signature is not None:
         return BindingEffects(current_signature)
     return BindingEffects()
 
@@ -118,6 +118,24 @@ def containment_verified(blocked: bool, same_generation: bool, verified: bool) -
 def reader_retry(same_generation: bool, requeued: bool, delivered: bool) -> bool:
     """A reader callback can queue newer demand while synchronizing a branch."""
     return same_generation and (requeued or not delivered)
+
+
+def reader_observation(same_generation: bool, same_request: bool,
+                       requeued: bool, pending_request: bool) -> Optional[str]:
+    """Input observation may reenter Blender and replace either side of a reader."""
+    if not same_generation:
+        return None
+    if not same_request or requeued:
+        return "retry"
+    return "check_request" if pending_request else "synchronize"
+
+
+def reader_inventory(same_generation: bool, complete: bool, present: bool) -> Optional[str]:
+    if not same_generation:
+        return None
+    if not complete:
+        return "retry"
+    return "reconcile" if present else "forget"
 
 
 def step(state: State, event: Event) -> tuple[State, Effects]:
@@ -309,6 +327,22 @@ def invalidation_scope(complete: bool, matched: bool) -> Optional[str]:
     return "matched" if matched else None
 
 
+def source_action(receipt: bool, request: bool) -> Optional[str]:
+    """Only an edit to a recorded input is durable. Rollback watches just age."""
+    if receipt:
+        return "persist"
+    if request:
+        return "recheck"
+    return None
+
+
+def source_receipt(current: bool, requeued: bool, verified: bool) -> Optional[str]:
+    """A source warning can retire only the binding that authorized its write."""
+    if not current or requeued:
+        return None
+    return "forget" if verified else "retry"
+
+
 def input_change(same_ids: bool, same_route: bool, revised: bool,
                  became_dirty: bool) -> Optional[str]:
     """Reject either change for work in flight. Only source edits are durable."""
@@ -322,6 +356,21 @@ def input_change(same_ids: bool, same_route: bool, revised: bool,
 def restored_source_stale(baseline_matches: Optional[bool], pending: bool) -> bool:
     """An absent baseline cannot certify the restored pixels as fresh."""
     return pending or baseline_matches is None or not baseline_matches
+
+
+@dataclass(frozen=True)
+class SourceRestoration:
+    binding: str
+    invalidate: bool
+    requeue: bool
+
+
+def restore_sources(baseline_matches: Optional[bool], prior_pending: bool) -> SourceRestoration:
+    """Restore one reader's own pre-publication subscription and source warning."""
+    return SourceRestoration(
+        "forget" if baseline_matches is None else "restore",
+        restored_source_stale(baseline_matches, prior_pending), prior_pending,
+    )
 
 
 def bake_toggle_available(artifact_valid: bool,

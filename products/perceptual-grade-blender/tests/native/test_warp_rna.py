@@ -152,11 +152,11 @@ class WarpRnaTests(unittest.TestCase):
         curve.keyframe_points[0].interpolation = "LINEAR"
         curve.update()
         keys = tuple(tuple(point.co) for point in curve.keyframe_points)
-        self.host._frame_change_active = True
+        self.host._frame_evaluations[self.scene.as_pointer()] = 1
         try:
             self.scene.frame_set(2)
         finally:
-            self.host._frame_change_active = False
+            self.host._frame_evaluations.clear()
         self.assertEqual(curve.evaluate(2.), 90.)
         self.assertEqual(settings.warp_radial_hue_offset_0, 90.)
         self.assertFalse(self.kernel.certificate(self.host._warp_settings(settings)))

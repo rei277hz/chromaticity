@@ -346,9 +346,11 @@ class KernelReadinessTests(unittest.TestCase):
             self.assertIs(effects.affected_only, False)
 
     def test_deferred_inspection_rechecks_demand_and_live_output(self):
-        self.assertEqual(inspection_action(True, False, True, True), "defer")
-        self.assertIsNone(inspection_action(False, True, True, True))
-        self.assertEqual(inspection_action(True, True, True, False), "restore")
+        self.assertEqual(inspection_action(True, False, True, True, True, False), "defer")
+        self.assertIsNone(inspection_action(False, True, True, True, True, False))
+        self.assertEqual(inspection_action(True, True, True, False, True, False), "restore")
+        self.assertEqual(inspection_action(True, True, True, True, False, False), "restore")
+        self.assertEqual(inspection_action(True, True, True, True, True, True), "defer")
         self.assertFalse(effective_bake(True, False, True))
         self.assertFalse(effective_bake(True, True, False))
         self.assertTrue(effective_bake(True, False, False))

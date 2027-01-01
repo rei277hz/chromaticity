@@ -205,7 +205,8 @@ def assert_compositor_branch(node, *, use_bake):
     assert not selector.inputs[inactive_name].links
 
 
-def check_baked_inspection(node, branch):
+@patch.object(nodes.vectorscope_ui, "inspection_matches", return_value=True)
+def check_baked_inspection(node, branch, matches):
     key = (2, 3)
     image = node.pg_bake_image
     assert node.inputs["Affected Only"].hide
@@ -225,6 +226,21 @@ def check_baked_inspection(node, branch):
     wait_until(lambda: not runtime.scheduler.has(nodes._INSPECTION_TASK),
                "Cancelled inspection did not retire")
     assert nodes._effective_output_bound(node, require_normal=True)
+
+    # The editor switched before UI polling could explicitly end inspection.
+    # Let the graph writer run first, with no intervening cleanup callback.
+    gate.evaluation_started("compositor", identity)
+    try:
+        nodes._toggle_output(key, node, "affected_only")
+        matches.return_value = False
+    finally:
+        gate.evaluation_finished("compositor", identity)
+    wait_until(lambda: not runtime.scheduler.has(nodes._INSPECTION_TASK),
+               "Displaced inspection did not retire")
+    assert not nodes._inspecting(node)
+    assert nodes._effective_output_bound(node, require_normal=True)
+    branch(node, use_bake=True)
+    matches.return_value = True
 
     gate.evaluation_started("compositor", identity)
     try:
@@ -970,6 +986,7 @@ gate.evaluation_started("render", scene.as_pointer())
 try:
     shader.pg_use_bake = False
     runtime._scheduler_tick()
+    assert nodes._pending_message(shader)
     assert all(float(item.inputs[0].default_value) == 1.0 for item in shader_selectors)
 finally:
     gate.evaluation_finished("render", scene.as_pointer())
@@ -1040,7 +1057,8 @@ copied.clip_negative = False
 copied.pg_bake_image = shader.pg_bake_image
 copied.pg_use_bake = True
 assert copied.pg_use_bake, copied.get(nodes.bake_controller.BAKE_ERROR)
-nodes._toggle_output((2, 3), shader, "affected_only")
+with patch.object(nodes.vectorscope_ui, "inspection_matches", return_value=True):
+    nodes._toggle_output((2, 3), shader, "affected_only")
 copied.node_tree = shader.node_tree
 copied.inputs["Affected Only"].default_value = shader.inputs["Affected Only"].default_value
 nodes.PGShaderGrade.copy(copied, shader)

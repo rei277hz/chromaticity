@@ -117,6 +117,7 @@
   "bake.containing": "正在恢复…",
   "error.autokey_failed": "无法创建动画关键帧",
   "error.output_magenta": "调色输出为洋红色",
+  "error.output_unverified": "调色失败，输出不可靠",
   "socket.color": "颜色",
   "socket.alpha": "Alpha",
   "tooltip.exposure": "曝光量以档为单位。+1 会使线性 RGB 数值加倍。",

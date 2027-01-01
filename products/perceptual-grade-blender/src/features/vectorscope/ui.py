@@ -157,6 +157,22 @@ def _viewport_descriptor(window, context):
     }
 
 
+def inspection_matches(key, node, identity):
+    """Observe Blender directly. Selection can change between two UI ticks."""
+    preferences = _editors.get(key)
+    if preferences is None or preferences.stage != "OUTPUT" or _shutting_down:
+        return False
+    manager = bpy.context.window_manager
+    for window in (() if manager is None else manager.windows):
+        if window.as_pointer() != key[0] or window.screen is None:
+            continue
+        for area in window.screen.areas:
+            if area.type == "NODE_EDITOR" and area.as_pointer() == key[1]:
+                return (editor.selected(area.spaces.active) == node
+                        and editor.inspection_identity(node) == identity)
+    return False
+
+
 def _change_stage(key, stage):
     preferences = _editors[key]
     if preferences.stage == "OUTPUT" and stage != "OUTPUT":

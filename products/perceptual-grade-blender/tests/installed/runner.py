@@ -256,7 +256,8 @@ trees = tuple(bpy.data.node_groups.new(name, kind) for name, kind in (
 for tree in trees:
     tree.use_fake_user = True
     ui["check_stage_panels"](nodes, tree)
-    check_inspection(tree)
+    with patch.object(nodes.vectorscope_ui, "inspection_matches", return_value=True):
+        check_inspection(tree)
 
 # The benchmark observes the exact worker settings through publication, even
 # when Linear, Warp, Tone, Toning, Appearance and Output all differ.

@@ -69,10 +69,14 @@ of the operation decides whether the attempt may still change the result.
 | Operation | Facts checked together | Where to look |
 |---|---|---|
 | Deliver a prepared Grade | Source, recipient, lifecycle, signature, eligible preview and pending receipt | `policy/preparation.py`, `features/grade/host.py` |
+| Release an evaluated frame | Scene evaluation depth, latest post, Grade refresh and Bake reader reconciliation | `policy/preparation.py`, `features/bake/policy/bake.py` |
+| Finish startup or install a fallback | Current generation, complete readers, outstanding producers and verified native graph | `policy/lifecycle.py`, `features/grade/host.py` |
 | Restore a missed shared edit | Complete ownership scan, edit revision and a fresh scan after delivery | `features/grade/policy/reconciliation.py` |
+| Transfer Output inspection | Current editor, active reader, previous reader release and selection readback | `features/grade/policy/node.py`, `features/vectorscope/ui.py` |
 | Publish Output, inspection or a Stack | Current owner, admission, native readback and compositor notification | `features/grade/policy/delivery.py`, `features/grade/delivery.py` |
 | Start a Bake or plot capture | Upstream state before and after snapshot, request identity and physical worker ownership | `features/bake/policy/bake.py`, `features/vectorscope/policy/scope.py`, `policy/capture_ownership.py` |
-| Finish an edit | Drag identity, original frame and authored values, release or cancellation | `features/interaction/policy/gesture.py` |
+| Persist a Bake warning or roll back a rebake | Reader binding, request identity, source revisions and edits during publication | `features/bake/policy/bake.py`, `features/bake/controller.py` |
+| Finish a drag, reset or Auto Key batch | Owner, original frame, restoration baseline, authored values and animation binding | `features/interaction/policy/gesture.py` |
 | Restore a probe or stop the add-on | Outstanding work, owner identity and successful release of native resources | `policy/compositor_probe.py`, `policy/application.py` |
 
 Keep a joint decision in one production policy. For synchronous writes, hold
@@ -84,8 +88,9 @@ those that bypass the ordinary scheduler during startup, rendering or undo.
 
 The CI target `tests:policy_coverage` compares the shipped source against the
 [reviewed boundaries](tests/packaging/test_policy_boundaries.py). It checks
-scheduler and timer callbacks, selected worker operations and live graph
-writes against a proof claim and a test file. New or retired sites require
+scheduler and timer callbacks, selected worker operations, live graph
+writes, Bake source updates, resets and key insertion against a proof claim
+and a test file. New or retired sites require
 review. This syntax check detects changes to the listed operations. It cannot
 prove dynamic call paths, completeness of Blender observations or the accuracy
 of a native readback. The proofs cover policy transitions over those facts.

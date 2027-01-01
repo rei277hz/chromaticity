@@ -131,10 +131,11 @@ class BakePolicyTests(unittest.TestCase):
         self.assertEqual((output.mode, output.error), ("live", None))
 
     def test_shared_image_binding_requires_matching_route_and_valid_artifact(self):
-        self.assertEqual(binding_policy("route", True, True).receipt_signature,
+        self.assertEqual(binding_policy("route", True, True, True).receipt_signature,
                          "route")
-        self.assertIsNone(binding_policy("route", False, True).receipt_signature)
-        self.assertIsNone(binding_policy("route", True, False).receipt_signature)
+        self.assertIsNone(binding_policy("route", False, True, True).receipt_signature)
+        self.assertIsNone(binding_policy("route", True, False, True).receipt_signature)
+        self.assertIsNone(binding_policy("route", True, True, False).receipt_signature)
 
 
 if __name__ == "__main__":
