@@ -53,10 +53,10 @@ class KernelReadinessTests(unittest.TestCase):
 
         state, effects = self.transition(state, "request", "grade-a")
         self.assertEqual(effects.output_mode, "pending")
-        self.assertEqual(effects.prepare_signature, "grade-a")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-a"))
         state, effects = self.transition(state, "preparation_result", "grade-a")
-        self.assertEqual(effects.build_signature, "grade-a")
-        self.assertEqual(effects.build_quality, "full")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-a"))
+        self.assertEqual(effects.quality, "full")
         self.assertIsNone(state.applied_signature)
         state, effects = self.transition(state, "installation_result", "grade-a")
         self.assertEqual(effects.output_mode, "current")
@@ -85,12 +85,12 @@ class KernelReadinessTests(unittest.TestCase):
 
     def test_matching_33_preview_survives_release_until_full_install(self):
         state, effects = self.transition(new(), "request", "grade-b")
-        self.assertEqual(effects.prepare_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-b"))
         state, effects = self.transition(
             state, "preparation_result", "grade-b", quality="preview"
         )
-        self.assertEqual(effects.build_signature, "grade-b")
-        self.assertEqual(effects.build_quality, "preview")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-b"))
+        self.assertEqual(effects.quality, "preview")
         state, effects = self.transition(
             state, "installation_result", "grade-b", quality="preview"
         )
@@ -105,7 +105,7 @@ class KernelReadinessTests(unittest.TestCase):
         self.assertEqual(effects.output_mode, "preview")
 
         state, effects = self.transition(state, "preparation_result", "grade-b")
-        self.assertEqual(effects.build_quality, "full")
+        self.assertEqual(effects.quality, "full")
         state, effects = self.transition(state, "installation_result", "grade-b")
         self.assertEqual(state.applied_quality, "full")
         self.assertEqual(effects.output_mode, "current")
@@ -117,8 +117,8 @@ class KernelReadinessTests(unittest.TestCase):
         state, effects = self.transition(
             state, "preparation_result", "grade-a", quality="preview"
         )
-        self.assertEqual(effects.build_signature, "grade-a")
-        self.assertEqual(effects.build_quality, "preview")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-a"))
+        self.assertEqual(effects.quality, "preview")
         state, effects = self.transition(
             state, "installation_result", "grade-a", quality="preview"
         )
@@ -133,15 +133,15 @@ class KernelReadinessTests(unittest.TestCase):
         )
         self.assertEqual(unchanged, state)
         self.assertEqual(effects.output_mode, "preview")
-        self.assertIsNone(effects.build_signature)
+        self.assertNotEqual(effects.action, "build")
 
     def test_superseded_full_result_updates_preview_during_gesture(self):
         state, _ = self.transition(new(), "request", "grade-a")
         state, _ = self.transition(state, "gesture_begin")
         state, _ = self.transition(state, "request", "grade-b")
         state, effects = self.transition(state, "preparation_result", "grade-a")
-        self.assertEqual(effects.build_signature, "grade-a")
-        self.assertEqual(effects.build_quality, "full")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-a"))
+        self.assertEqual(effects.quality, "full")
         state, effects = self.transition(state, "installation_result", "grade-a")
         self.assertEqual(state.applied_signature, "grade-a")
         self.assertEqual(state.applied_quality, "full")
@@ -159,7 +159,7 @@ class KernelReadinessTests(unittest.TestCase):
             state, "preparation_result", "grade-a", quality="preview"
         )
         self.assertEqual(state.applied_quality, "full")
-        self.assertIsNone(effects.build_signature)
+        self.assertNotEqual(effects.action, "build")
         state, effects = self.transition(
             state, "installation_result", "grade-a", quality="preview"
         )
@@ -170,8 +170,8 @@ class KernelReadinessTests(unittest.TestCase):
         state, _ = self.transition(self.installed("first"), "request", "latest")
         state, effects = self.transition(
             state, "preparation_result", "intermediate", playback_preview=True)
-        self.assertEqual(effects.build_signature, "intermediate")
-        self.assertEqual(effects.build_quality, "full")
+        self.assertEqual((effects.action, effects.signature), ("build", "intermediate"))
+        self.assertEqual(effects.quality, "full")
         self.assertEqual(state.applied_signature, "first")
         stopped, _ = self.transition(state, "installation_result", "intermediate")
         self.assertEqual(stopped, state)
@@ -194,7 +194,7 @@ class KernelReadinessTests(unittest.TestCase):
                     unchanged, effects = self.transition(
                         state, kind, "earlier", quality=quality, playback_preview=True)
                     self.assertEqual(unchanged, state)
-                    self.assertIsNone(effects.build_signature)
+                    self.assertNotEqual(effects.action, "build")
 
     def test_preview_failure_clears_applied_output_and_waits_for_retry(self):
         state = self.installed("grade-b", quality="preview")
@@ -211,10 +211,10 @@ class KernelReadinessTests(unittest.TestCase):
         self.assertEqual(effects.output_mode, "error")
         retried, effects = self.transition(failed, "request", "grade-b")
         self.assertEqual(retried.error, failed.error)
-        self.assertEqual(effects.prepare_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-b"))
         prepared, effects = self.transition(retried, "preparation_result", "grade-b")
         self.assertEqual(prepared, retried)
-        self.assertEqual(effects.build_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-b"))
         self.assertEqual(effects.output_mode, "error")
 
     def test_only_current_full_recovery_receipt_clears_a_failed_output(self):
@@ -239,7 +239,7 @@ class KernelReadinessTests(unittest.TestCase):
         self.assertEqual(state.applied_signature, "grade-a")
         self.assertEqual(state.applied_quality, "full")
         self.assertEqual(effects.output_mode, "preview")
-        self.assertEqual(effects.prepare_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-b"))
         self.assertFalse(output_allowed(state))
 
     def test_request_tracks_preparation_correlation(self):
@@ -251,7 +251,7 @@ class KernelReadinessTests(unittest.TestCase):
             preparation_signature="preparation-a",
         )
         self.assertEqual(state.desired_preparation_signature, "preparation-a")
-        self.assertEqual(effects.prepare_signature, "preparation-a")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "preparation-a"))
 
     def test_only_failure_for_current_preparation_demand_sets_error(self):
         state, _ = self.transition(
@@ -290,7 +290,7 @@ class KernelReadinessTests(unittest.TestCase):
         )
         self.assertEqual(unchanged, state)
         self.assertEqual(effects.output_mode, "preview")
-        self.assertIsNone(effects.build_signature)
+        self.assertNotEqual(effects.action, "build")
 
     def test_current_requests_and_duplicate_receipts_are_idempotent(self):
         state = self.installed()
@@ -298,16 +298,14 @@ class KernelReadinessTests(unittest.TestCase):
             unchanged, effects = self.transition(state, kind, "grade-a")
             self.assertEqual(unchanged, state)
             self.assertEqual(effects.output_mode, "current")
-            self.assertIsNone(effects.prepare_signature)
-            self.assertIsNone(effects.build_signature)
+            self.assertIsNone(effects.action)
 
     def test_return_to_applied_settings_updates_preparation_demand(self):
         state, _ = self.transition(self.installed(), "gesture_begin")
         state, _ = self.transition(state, "request", "grade-b")
         state, effects = self.transition(state, "request", "grade-a")
         self.assertEqual(effects.output_mode, "current")
-        self.assertEqual(effects.prepare_signature, "grade-a")
-        self.assertIsNone(effects.build_signature)
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-a"))
 
     def test_disposal_clears_lifecycle_and_only_requests_cleanup(self):
         states = (
@@ -323,7 +321,7 @@ class KernelReadinessTests(unittest.TestCase):
             with self.subTest(state=state):
                 disposed, effects = step(state, Event("dispose"))
                 self.assertEqual(disposed, new())
-                self.assertEqual(effects, Effects(dispose=True, affected_only=False))
+                self.assertEqual(effects, Effects(action="dispose", affected_only=False))
                 self.assertFalse(output_allowed(disposed))
                 repeated, repeated_effects = step(disposed, Event("dispose"))
                 self.assertEqual(repeated, disposed)
@@ -386,19 +384,17 @@ class KernelReadinessTests(unittest.TestCase):
                         ))
                         self.assertEqual(unchanged, state)
                         self.assertFalse(output_allowed(unchanged))
-                        self.assertIsNone(effects.prepare_signature)
-                        self.assertIsNone(effects.build_signature)
-                        self.assertIsNone(effects.build_quality)
+                        self.assertIsNone(effects.action)
+                        self.assertIsNone(effects.signature)
+                        self.assertIsNone(effects.quality)
                         self.assertIsNone(effects.error)
-                        self.assertFalse(effects.rebuild)
-                        self.assertFalse(effects.dispose)
 
         # Disposal withdraws demand; it does not introduce a permanent dead
         # state. A new owner lifecycle may explicitly request work again.
         requested, effects = self.transition(state, "request", "grade-b")
-        self.assertEqual(effects.prepare_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("prepare", "grade-b"))
         prepared, effects = self.transition(requested, "preparation_result", "grade-b")
-        self.assertEqual(effects.build_signature, "grade-b")
+        self.assertEqual((effects.action, effects.signature), ("build", "grade-b"))
         installed, _ = self.transition(prepared, "installation_result", "grade-b")
         self.assertTrue(output_allowed(installed))
 

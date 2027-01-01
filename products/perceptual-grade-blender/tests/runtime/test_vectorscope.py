@@ -232,7 +232,7 @@ class VectorscopeTests(unittest.TestCase):
             analysis_signature="analysis", revision=4,
         ))
         self.assertTrue(request.effects.enqueue)
-        generation = request.state.scope.desired_generation
+        generation = request.state.scope.generation
         scheduled = self.policy.step(request.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -252,103 +252,103 @@ class VectorscopeTests(unittest.TestCase):
         )
 
     def test_derived_grade_evaluation_is_current_without_capture_queue(self):
-        state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        state = self.policy.new_appearance()
+        requested, effects = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
         ))
-        self.assertTrue(requested.effects.evaluate_derived)
-        generation = requested.state.scope.desired_generation
-        self.assertIsNone(requested.state.scope.queued_generation)
-        completed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1, success=True,
+        self.assertEqual(effects.action, "evaluate")
+        generation = requested.generation
+        completed, effects = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1,
+            analysis_generation=1, revision=1, success=True,
         ))
-        self.assertTrue(completed.effects.publish)
+        self.assertEqual(effects.action, "publish")
         self.assertEqual(
-            self.policy.status(completed.state.scope, 1, True).status, "current",
+            self.policy.appearance_status(completed, 1).status, "current",
         )
 
     def test_stale_derived_result_publishes_as_retained_until_latest_result(self):
-        state = self.policy.initial_state()
-        first = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
+        state = self.policy.new_appearance()
+        first, _ = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=1,
         ))
-        second = self.policy.step(first.state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
+        second, _ = self.policy.appearance_step(first, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=2,
         ))
-        stale = self.policy.step(second.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        stale, effects = self.policy.appearance_step(second, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=2, success=True,
         ))
-        self.assertTrue(stale.effects.publish)
-        self.assertEqual(stale.state.scope.published_analysis_generation, 1)
-        self.assertIsNone(stale.state.scope.published_current_generation)
+        self.assertEqual(effects.action, "publish")
+        self.assertEqual(stale.published_analysis_generation, 1)
+        self.assertEqual(stale.display, "retained")
         input_state = self.policy.ScopeState(
-            generation=1, desired_generation=1,
+            generation=1,
             capture_signature="input", source_signature="source",
-            source_generation=11, revision=1, published_capture_generation=1,
-            published_current_generation=1, published_source_generation=11,
+            source_generation=1, revision=1, published_capture_generation=1,
+            published_for_demand=True,
         )
         readout = self.policy.project(
-            input_state, stale.state.scope, True, True, True, True, 1, 2,
+            input_state, stale, True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
-        latest = self.policy.step(stale.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        latest, effects = self.policy.appearance_step(stale, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=2, success=True,
         ))
-        self.assertTrue(latest.effects.publish)
-        self.assertEqual(
-            latest.state.scope.published_current_generation,
-            second.state.scope.desired_generation,
-        )
+        self.assertEqual(effects.action, "publish")
+        self.assertEqual(latest.display, "current")
+        self.assertEqual(latest.generation, second.generation)
 
-        older = self.policy.step(latest.state, self.policy.Event(
-            "derived_result", ticket_generation=second.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        _, effects = self.policy.appearance_step(latest, self.policy.AppearanceEvent(
+            "result", ticket_generation=second.generation,
+            capture_signature="input",
             analysis_signature="grade one", source_generation=7,
             analysis_generation=1, revision=2, success=True,
         ))
-        self.assertFalse(older.effects.publish)
+        self.assertIsNone(effects.action)
 
-        changed_source = self.policy.step(latest.state, self.policy.Event(
-            "derived_request", capture_signature="new input", source_signature="new input",
+        changed_source, _ = self.policy.appearance_step(latest, self.policy.AppearanceEvent(
+            "request", capture_signature="new input",
             analysis_signature="grade three", source_generation=8,
             analysis_generation=3, revision=3,
         ))
-        old_source = self.policy.step(changed_source.state, self.policy.Event(
-            "derived_result", ticket_generation=changed_source.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
+        _, effects = self.policy.appearance_step(changed_source, self.policy.AppearanceEvent(
+            "result", ticket_generation=changed_source.generation,
+            capture_signature="input",
             analysis_signature="grade two", source_generation=7,
             analysis_generation=2, revision=3, success=True,
         ))
-        self.assertFalse(old_source.effects.publish)
+        self.assertIsNone(effects.action)
 
     def test_derived_failure_is_visible_and_not_current(self):
-        state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        state = self.policy.new_appearance()
+        requested, effects = self.policy.appearance_step(state, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
         ))
-        failed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=requested.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=1,
+        self.assertEqual(effects.action, "evaluate")
+        failed, effects = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=requested.generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=1,
             error="GPU unavailable", success=False,
         ))
-        readout = self.policy.status(failed.state.scope, 1, True)
+        self.assertIsNone(effects.action)
+        readout = self.policy.appearance_status(failed, 1)
         self.assertEqual((readout.status, readout.error, readout.show_plot),
                          ("error", "GPU unavailable", False))
 
@@ -358,7 +358,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis one", revision=1,
         ))
-        generation = first.state.scope.desired_generation
+        generation = first.state.scope.generation
         active = self.policy.step(first.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -372,7 +372,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         self.assertTrue(result.effects.publish)
         self.assertTrue(result.effects.retain_samples)
-        self.assertIsNone(result.state.scope.published_current_generation)
+        self.assertFalse(result.state.scope.published_for_demand)
         self.assertEqual(
             self.policy.status(result.state.scope, 2, True).status, "updating",
         )
@@ -383,7 +383,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="appearance one", source_signature="source",
             analysis_signature="grade one", revision=1,
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         started = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -393,58 +393,113 @@ class VectorscopeTests(unittest.TestCase):
         complete = self.policy.step(started.state, self.policy.Event(
             "capture_result", ticket_generation=generation, success=True, revision=1,
         ))
-        replacement = self.policy.step(complete.state, self.policy.Event(
-            "request", capture_signature="appearance two", source_signature="source",
-            analysis_signature="grade two", revision=2,
+        appearance = self.policy.AppearanceState(
+            generation=1, source_generation=1, desired_analysis_generation=1,
+            capture_signature="appearance one", analysis_signature="grade one",
+            revision=1, published_analysis_generation=1, display="current",
+        )
+        replacement, _ = self.policy.appearance_step(appearance, self.policy.AppearanceEvent(
+            "request", "appearance two", "grade two", 1, 2, revision=2,
         ))
         readout = self.policy.project(
-            complete.state.scope, replacement.state.scope,
-            True, True, True, True, 1, 2,
+            complete.state.scope, replacement, True, True, True, True, 1, 2,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
 
-        replacement_source = self.policy.step(replacement.state, self.policy.Event(
-            "request", capture_signature="appearance three", source_signature="source two",
-            analysis_signature="grade two", revision=3,
+        replacement_source, _ = self.policy.appearance_step(replacement, self.policy.AppearanceEvent(
+            "request", "appearance three", "grade two", 3, 3, revision=3,
         ))
         changed_input = self.policy.step(complete.state, self.policy.Event(
             "request", capture_signature="frame two", source_signature="source two",
             analysis_signature="analysis two", revision=3,
         ))
         readout = self.policy.project(
-            changed_input.state.scope, replacement_source.state.scope,
+            changed_input.state.scope, replacement_source,
             True, True, True, True, 1, 3,
         )
         self.assertEqual(readout.appearance_status, "updating")
         self.assertTrue(readout.appearance_show_plot)
 
     def test_derived_refresh_retains_old_trace_while_new_grade_is_pending(self):
-        requested = self.policy.step(self.policy.initial_state(), self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=3,
+        requested, _ = self.policy.appearance_step(self.policy.new_appearance(), self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade one", source_generation=1, analysis_generation=1, revision=3,
         ))
-        completed = self.policy.step(requested.state, self.policy.Event(
-            "derived_result", ticket_generation=requested.state.scope.desired_generation,
-            capture_signature="input", source_signature="input",
-            analysis_signature="grade one", revision=3, success=True,
+        completed, _ = self.policy.appearance_step(requested, self.policy.AppearanceEvent(
+            "result", ticket_generation=requested.generation,
+            capture_signature="input",
+            analysis_signature="grade one", source_generation=1,
+            analysis_generation=1, revision=3, success=True,
         ))
-        replacement = self.policy.step(completed.state, self.policy.Event(
-            "derived_request", capture_signature="input", source_signature="input",
-            analysis_signature="grade two", revision=4,
+        replacement, _ = self.policy.appearance_step(completed, self.policy.AppearanceEvent(
+            "request", capture_signature="input",
+            analysis_signature="grade two", source_generation=1, analysis_generation=2, revision=4,
         ))
         input_state = replace(
-            self.policy.ScopeState(), generation=1, desired_generation=1,
+            self.policy.ScopeState(), generation=1,
             capture_signature="input", source_signature="source",
             source_generation=1, revision=3, published_capture_generation=1,
-            published_current_generation=1, published_source_generation=1,
+            published_for_demand=True,
         )
         readout = self.policy.project(
-            input_state, replacement.state.scope,
+            input_state, replacement,
             True, True, True, True, 3, 4,
         )
         self.assertEqual(readout.appearance_status, "retained")
         self.assertTrue(readout.appearance_show_plot)
+
+    def test_redraw_between_tone_publications_cannot_promote_the_previous_plot(self):
+        p = self.policy
+        source = p.step(p.initial_state(), p.Event(
+            "request", capture_signature="pixels", source_signature="input",
+            analysis_signature="warm", cache_available=True, revision=1,
+        )).state
+        request = p.AppearanceEvent("request", "pixels", "warm", 1, 1, revision=1)
+        pending, evaluate = p.appearance_step(p.new_appearance(), request)
+        self.assertEqual(evaluate.action, "evaluate")
+        warm, published = p.appearance_step(
+            pending, replace(request, kind="result", ticket_generation=1, success=True),
+        )
+        self.assertEqual(published.action, "publish")
+        before = p.project(source.scope, warm, True, True, True, True, 1, 1)
+        self.assertEqual(before.appearance_status, "current")
+        replacement = p.step(source, p.Event(
+            "request", capture_signature="pixels", source_signature="input",
+            analysis_signature="cool", cache_available=True, revision=1,
+        )).state
+        between = p.project(replacement.scope, warm, True, True, True, True, 1, 1)
+        self.assertEqual((between.input_status, between.appearance_status), ("current", "retained"))
+        self.assertTrue(between.appearance_show_plot)
+        newer = replace(request, analysis_signature="cool", analysis_generation=2)
+        pending, _ = p.appearance_step(warm, newer)
+        cool, _ = p.appearance_step(
+            pending, replace(newer, kind="result", ticket_generation=2, success=True),
+        )
+        after = p.project(replacement.scope, cool, True, True, True, True, 1, 1)
+        self.assertEqual(after.appearance_status, "current")
+
+    def test_appearance_requires_complete_receipts_and_cannot_reopen_an_old_ticket(self):
+        p = self.policy
+        request = p.AppearanceEvent("request", "pixels", "grade", 4, 6, revision=5, ready=False)
+        pending, effects = p.appearance_step(p.new_appearance(), request)
+        self.assertIsNone(effects.action)
+        ready = replace(request, ready=True)
+        active, effects = p.appearance_step(pending, ready)
+        self.assertEqual(effects.action, "evaluate")
+        self.assertEqual(p.appearance_step(active, ready), (active, p.AppearanceEffects()))
+        result = replace(ready, kind="result", ticket_generation=active.generation, success=True)
+        for invalid in (replace(result, analysis_generation=None), replace(result, revision=4),
+                        replace(result, source_generation=None), replace(result, analysis_generation=7)):
+            self.assertEqual(p.appearance_step(active, invalid), (active, p.AppearanceEffects()))
+        shown, _ = p.appearance_step(active, result)
+        for kind in ("release", "reset", "playback_end", "unavailable"):
+            with self.subTest(kind=kind):
+                cleared, effects = p.appearance_step(shown, p.AppearanceEvent(kind))
+                self.assertEqual(effects.action, None if kind == "playback_end" else "clear")
+                self.assertEqual(cleared.display, "retained" if kind == "playback_end" else None)
+                reopened, _ = p.appearance_step(cleared, ready)
+                self.assertEqual(p.appearance_step(reopened, result), (reopened, p.AppearanceEffects()))
 
     def test_stale_receipts_and_waiting_scopes_cannot_start(self):
         state = self.policy.initial_state()
@@ -452,7 +507,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="waiting", source_signature="source",
             analysis_signature="analysis", ready=False,
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         waiting = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -468,7 +523,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="active", source_signature="source",
             analysis_signature="analysis",
         ))
-        generation = requested.state.scope.desired_generation
+        generation = requested.state.scope.generation
         scheduled = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -476,6 +531,10 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(reset.effects.cancel)
         self.assertEqual(reset.state.scope.active_generation, generation)
         self.assertTrue(reset.state.scheduler.busy)
+
+    def assert_no_demands(self, runtime):
+        for key in runtime.scope_states:
+            self.assertIsNone(runtime.demand(key))
 
     def test_runtime_queue_is_fifo_and_coalesces_queued_editor_demand(self):
         runtime = self.make_runtime(
@@ -505,7 +564,31 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(start.call_count, 1)
         self.assertEqual(start.call_args.args[0].key, 1)
         self.assertEqual(start.call_args.args[0].capture_signature, "first latest")
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
+        self.assertEqual(tuple(runtime.queued), (2,))
+
+    def test_reentrant_queue_replacement_and_reopening_have_distinct_turns(self):
+        runtime = self.make_runtime(Mock(), Mock(), create_job=Mock())
+        request = self.policy.Event(
+            "request", capture_signature="same", source_signature="source", ready=False,
+        )
+        for key in (1, 2, 3):
+            runtime._dispatch(key, request)
+        visited = []
+
+        def schedule(ticket):
+            visited.append((ticket.key, ticket.generation))
+            if ticket.key == 1:
+                runtime._dispatch(2, self.policy.Event("release"))
+                runtime._dispatch(2, request)
+                runtime._dispatch(3, replace(request, revision=1))
+            return self.policy.Effects()
+
+        with patch.object(runtime, "_schedule_ticket", side_effect=schedule):
+            runtime._schedule_next()
+        self.assertEqual(visited, [(1, 1), (3, 2)])
+        self.assertEqual(tuple(runtime.queued), (1, 3, 2))
+        self.assertEqual(runtime.queued[2].ticket, runtime.demand(2))
+        self.assertEqual(runtime.queued[2].ticket.generation, 2)
 
     def test_runtime_queue_removes_released_editor_and_keeps_other_entry(self):
         runtime = self.make_runtime(
@@ -523,7 +606,7 @@ class VectorscopeTests(unittest.TestCase):
         ))
         runtime._dispatch(1, self.policy.Event("release"))
         self.assertNotIn(1, runtime.queued)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (2,))
+        self.assertEqual(tuple(runtime.queued), (2,))
 
     def test_stale_start_receipt_cannot_remove_reopened_queue_entry(self):
         runtime = self.make_runtime(
@@ -535,17 +618,17 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="first", source_signature="s1",
             analysis_signature="a1",
         ))
-        old_ticket = runtime.queued[1][1]
+        old_ticket = runtime.queued[1].ticket
         runtime._dispatch(1, self.policy.Event("release"))
         runtime._dispatch(1, self.policy.Event(
             "request", capture_signature="reopened", source_signature="s2",
             analysis_signature="a2",
         ))
-        current_ticket = runtime.queued[1][1]
+        current_ticket = runtime.queued[1].ticket
         effects = runtime._dispatch_ticket(old_ticket, "started")
         self.assertEqual(effects, self.policy.Effects())
-        self.assertEqual(runtime.queued[1][1], current_ticket)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
+        self.assertEqual(runtime.queued[1].ticket, current_ticket)
+        self.assertEqual(tuple(runtime.queued), (1,))
 
     def test_reset_removes_all_runtime_queue_entries(self):
         runtime = self.make_runtime(
@@ -559,9 +642,8 @@ class VectorscopeTests(unittest.TestCase):
                 analysis_signature="analysis",
             ))
         runtime.reset()
-        self.assertEqual(tuple(runtime.queue), ())
         self.assertEqual(runtime.queued, {})
-        self.assertTrue(all(state.desired_generation is None
+        self.assertTrue(all(state.source_generation is None
                             for state in runtime.scope_states.values()))
 
     def test_coordinator_admission_blocks_plots_during_recovery(self):
@@ -576,7 +658,7 @@ class VectorscopeTests(unittest.TestCase):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "CompositorNodeTree"))
 
         self.assertIsNone(self.observe(runtime, node))
-        self.assertEqual(runtime.demands, {})
+        self.assert_no_demands(runtime)
         self.assertEqual(runtime.queued, {})
         self.assertFalse(scheduler.has_work())
 
@@ -623,7 +705,7 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "source"}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe(runtime, node)
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             runtime._remember_samples(ticket.capture_signature, pixels)
 
             self.assertEqual(self.input_result(self.observe(runtime, node))[1], "updating")
@@ -640,7 +722,7 @@ class VectorscopeTests(unittest.TestCase):
             scheduler=scheduler, consistency_keys=lambda _grades: ("stack",),
         )
         self.observe_appearance(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._remember_samples(ticket.capture_signature, capture.return_value)
         self.observe_appearance(runtime, node, dragging=True)
         task = runtime._task_key(1)
@@ -665,14 +747,15 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         scheduler.wake(task)
         scheduler.advance()
-        self.assertEqual(runtime._scope_state(1).published_current_generation, ticket.generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertEqual(runtime.demand(1).generation, ticket.generation)
         self.assertFalse(scheduler.has_work())
 
     def test_eviction_respects_policy_denial_and_preserves_playback_pins(self):
         scheduler = self.scheduler()
         runtime, node, _executor, _route, capture = self.pending_scope(scheduler=scheduler)
         self.observe(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._remember_samples(ticket.capture_signature, capture.return_value)
         self.observe(runtime, node)
         task = runtime._task_key(1)
@@ -706,7 +789,7 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "source"}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe_appearance(runtime, node)
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             runtime._remember_samples(ticket.capture_signature, pixels)
             scheduler.advance()
             self.assertEqual(self.observe_appearance(runtime, node)[1], "current")
@@ -811,11 +894,11 @@ class VectorscopeTests(unittest.TestCase):
         self.observe(runtime, node)
         self.assertTrue(runtime.poll())
         self.observe_appearance(runtime, node)
-        latest = runtime.demands[1]
+        latest = runtime.demand(1)
         self.assertNotIn(1, runtime.queued)
         executor.futures[0].set_exception(ValueError("Linear analysis failed"))
         self.assertTrue(runtime.poll())
-        self.assertEqual(runtime.queued[1][1], latest)
+        self.assertEqual(runtime.queued[1].ticket, latest)
         self.assertTrue(runtime.poll())
         self.assertEqual(runtime.analysis_active.ticket, latest)
         result = executor.complete()
@@ -951,8 +1034,8 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertEqual(resource_ready.call_count, 1)
         self.assertIsNone(runtime.analysis_active)
-        self.assertEqual(runtime._scope_state(1).published_current_generation,
-                         runtime.demands[1].generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNotNone(runtime.demand(1))
 
     def test_helper_handoff_keeps_polling_analysis_after_releasing_gpu(self):
         now = [0.]
@@ -1005,8 +1088,8 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIn(scene, runtime.playing_scenes)
         self.assertEqual(set(runtime.playback_inputs), {1, 3})
         self.assertEqual(capture.call_count, 2)
-        self.assertNotIn(2, runtime.demands)
-        self.assertNotIn(appearance(2), runtime.demands)
+        self.assertIsNone(runtime.demand(2))
+        self.assertIsNone(runtime.demand(appearance(2)))
         failed = runtime.display_state(2, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
         self.assertEqual(failed.error, "unreadable upstream Grade")
@@ -1023,12 +1106,14 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(capture.call_count, 2)
         self.assertEqual(runtime.playback_end(scene), (1, 2, 3, 4))
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.observe_appearance(runtime, node, key=2)
-        ticket = runtime.demands[2]
+        ticket = runtime.demand(2)
+        original = runtime._scope_state(2)
         self.assertEqual(runtime.playback_end(scene), ())
-        self.assertIs(runtime.demands[2], ticket)
-        self.assertIn(appearance(2), runtime.demands)
+        self.assertIs(runtime._scope_state(2), original)
+        self.assertEqual(runtime.demand(2), ticket)
+        self.assertIsNotNone(runtime.demand(appearance(2)))
         now[0] += .1
         scheduler.advance()
         self.assertEqual(capture.call_count, 3)
@@ -1046,7 +1131,7 @@ class VectorscopeTests(unittest.TestCase):
         now[0] += .1
         scheduler.advance()
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((failed.status, failed.appearance_status), ("error", "error"))
         self.assertEqual(failed.appearance_error, "capture failed")
@@ -1065,7 +1150,7 @@ class VectorscopeTests(unittest.TestCase):
         now[0] += .1
         scheduler.advance()
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         display = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((display.status, display.appearance_status), ("updating", "updating"))
         self.assertIsNone(display.error)
@@ -1081,17 +1166,17 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         now[0] += .1
         scheduler.advance()
-        previous = runtime.demands[1].capture_signature
+        previous = runtime.demand(1).capture_signature
         route["capture_signature"] = "queued frame"
         self.observe_appearance(runtime, node)
         self.assertIn(1, runtime.queued)
         runtime.playback_begin(scene)
         self.assertFalse(runtime.queued)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         scheduler.advance()
         self.assertEqual(runtime.playback_inputs[1].signature, previous)
         self.observe_appearance(runtime, node)
-        self.assertEqual(runtime.demands[1].capture_signature, previous)
+        self.assertEqual(runtime.demand(1).capture_signature, previous)
         scheduler.advance()
         executor.complete()
         now[0] += .1
@@ -1102,7 +1187,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(capture.call_count, 1)
         route["source_signature"] = "incompatible"
         self.observe_appearance(runtime, node)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.playback_inputs)
 
     def test_playback_dispatch_exception_releases_editor_and_ends_the_offer(self):
@@ -1115,7 +1200,7 @@ class VectorscopeTests(unittest.TestCase):
             runtime.playback_begin(scene)
         self.assertIn(scene, runtime.playing_scenes)
         self.assertIsNone(runtime._playback_offer)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.playback_inputs)
         self.assertFalse(scheduler.has_work())
         failed = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
@@ -1136,11 +1221,12 @@ class VectorscopeTests(unittest.TestCase):
         self.observe_appearance(runtime, node)
         runtime.playback_begin(scene)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         executor.futures[0].set_result(result)
         now[0] += .1
         scheduler.advance()
-        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
         self.assertFalse(runtime.samples)
         self.assertFalse(runtime.playback_inputs)
         self.assertFalse(runtime.scheduler.busy)
@@ -1158,11 +1244,11 @@ class VectorscopeTests(unittest.TestCase):
                           return_value=self.policy.PlaybackDecision()):
             runtime.playback_begin(scene)
         self.assertFalse(runtime.playback_inputs)
-        self.assertIn(1, runtime.demands)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(1))
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
         scheduler.advance()
         capture.assert_not_called()
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(scheduler.has_work())
 
     def test_playback_reanalyzes_frozen_pixels_and_recaptures_the_stopped_frame(self):
@@ -1249,14 +1335,14 @@ class VectorscopeTests(unittest.TestCase):
         self.observe_appearance(runtime, node)
         runtime.playback_begin(self.FRAME[0])
         self.assertIsNone(runtime.playback_inputs[1].samples)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
         scheduler.submit("render", "render", lambda: None)
         scheduler.advance()
         job.cancel.assert_called_once_with()
         scheduler.advance()
         self.assertFalse(runtime.scheduler.busy)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertFalse(runtime.queued)
         self.assertFalse(scheduler.has_work())
         self.observe_appearance(runtime, node)
@@ -1280,7 +1366,7 @@ class VectorscopeTests(unittest.TestCase):
         scheduler.submit("render", "render", lambda: None)
         scheduler.advance()
         scheduler.advance()
-        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
         scheduler.advance()
         self.assertEqual(runtime.active.ticket, ticket)
         self.assertEqual(runtime.create_job.call_count, 2)
@@ -1343,7 +1429,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertIs(runtime.active, first)
             self.assertTrue(runtime.scheduler.busy)
             self.assertTrue(root.is_dir())
-            self.assertFalse(runtime.displays)
+            self.assertFalse(runtime._input_analyses)
+            self.assertFalse(runtime.appearance_plots)
         self.assertFalse(runtime.poll())
         self.assertFalse(runtime.scheduler.busy)
         self.assertIsNone(runtime.active)
@@ -1373,7 +1460,7 @@ class VectorscopeTests(unittest.TestCase):
         scheduler.advance()
         self.assertIsNone(runtime.active)
         self.assertFalse(runtime.scheduler.busy)
-        self.assertEqual(runtime.queued[1][1], first.ticket)
+        self.assertEqual(runtime.queued[1].ticket, first.ticket)
         first.job.advance.assert_not_called()
 
     def test_retirement_registration_retried_after_editor_closes(self):
@@ -1414,7 +1501,7 @@ class VectorscopeTests(unittest.TestCase):
 
         def deny_release(state, event):
             after, effects = step(state, event)
-            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+            return (after, self.ownership.Effects()) if effects.action == "release" else (after, effects)
 
         with patch.object(self.ownership, "step", side_effect=deny_release):
             self.assertTrue(runtime.poll())
@@ -1422,7 +1509,8 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(runtime.scheduler.busy)
         self.assertTrue(root.is_dir())
         self.assertFalse(executor.calls)
-        self.assertFalse(runtime.displays)
+        self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
 
     def test_playback_release_requires_policy_effect(self):
         scheduler = self.scheduler()
@@ -1448,8 +1536,8 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
         self.assertEqual(denied, ["deferred"])
         self.assertIn(1, runtime.playback_inputs)
-        self.assertIn(1, runtime.demands)
-        self.assertIn(self.runtime._AppearanceKey(1), runtime.demands)
+        self.assertIsNotNone(runtime.demand(1))
+        self.assertIsNotNone(runtime.demand(self.runtime._AppearanceKey(1)))
 
     def test_queued_shader_capture_can_finish_in_playback_and_is_pinned(self):
         node = self.changed_id(1, "Grade", id_data=self.changed_id(100, "ShaderNodeTree"))
@@ -1552,17 +1640,17 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(runtime.tone_changed(node), (1,))
             self.observe(runtime, node, tone=latest_tone)
             self.assertEqual(tuple(runtime.queued), (1,))
-            queued_ticket = runtime.queued[1][1]
-            self.assertEqual(queued_ticket.generation, runtime.demands[1].generation)
+            queued_ticket = runtime.queued[1].ticket
+            self.assertEqual(queued_ticket.generation, runtime.demand(1).generation)
             self.assertEqual(queued_ticket.analysis_signature,
-                             runtime.demands[1].analysis_signature)
+                             runtime.demand(1).analysis_signature)
 
             scheduler.advance()
 
         self.assertEqual(len(executor.futures), 2)
         self.assertIsNotNone(runtime.analysis_active)
         self.assertEqual(runtime.analysis_active.ticket.analysis_signature,
-                         runtime.demands[1].analysis_signature)
+                         runtime.demand(1).analysis_signature)
         self.assertTrue(scheduler.has(key))
 
         latest_payload = runtime.payloads[1]
@@ -1610,8 +1698,8 @@ class VectorscopeTests(unittest.TestCase):
             scheduler.advance()
 
         self.assertIsNone(runtime.analysis_active)
-        self.assertEqual(runtime._scope_state(1).published_current_generation,
-                         runtime.demands[1].generation)
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNotNone(runtime.demand(1))
         runtime.finish_shutdown()
 
     def test_lifecycle_recovery_retires_stale_analysis_without_publication(self):
@@ -1655,8 +1743,8 @@ class VectorscopeTests(unittest.TestCase):
 
         self.assertIsNone(runtime.analysis_active)
         self.assertFalse(scheduler.has(key))
-        self.assertNotIn(1, runtime.displays)
-        self.assertIsNone(runtime._scope_state(1).desired_generation)
+        self.assertNotIn(1, runtime._input_analyses)
+        self.assertIsNone(runtime.demand(1))
         runtime.finish_shutdown()
 
     def test_pixel_analysis_runs_off_main_thread_and_publishes_on_main(self):
@@ -1760,7 +1848,7 @@ class VectorscopeTests(unittest.TestCase):
                 with self.assertRaises(CancelledError):
                     runtime.analysis_active.future.result(timeout=5)
                 self.assertFalse(runtime.poll())
-                self.assertNotIn(1, runtime.displays)
+                self.assertNotIn(1, runtime._input_analyses)
                 self.assertNotIn(1, runtime.analysis_caches)
                 self.assertFalse(runtime.scheduler.busy)
         finally:
@@ -1782,7 +1870,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="scope", source_signature="source",
             analysis_signature="analysis",
         ))
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         runtime._dispatch_ticket(ticket, "schedule")
         runtime._dispatch_ticket(ticket, "started")
         scope_key = runtime._task_key(ticket.key)
@@ -1792,7 +1880,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime._dispatch_ticket(ticket, "deferred", resume=True)
 
         self.assertEqual(scheduler._tasks[scope_key].serial, original_serial)
-        self.assertEqual(tuple(key for key, _token in runtime.queue), (1,))
+        self.assertEqual(tuple(runtime.queued), (1,))
 
     def test_uncached_plot_waits_for_gpu_resource_and_cached_plot_runs_independently(self):
         scheduler = self.scheduler()
@@ -1885,7 +1973,8 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertTrue(runtime.poll())
                 self.assertFalse(roots[0].exists())
                 self.assertEqual(backend.create_job.call_count, 1)
-                self.assertEqual(runtime.displays, {})
+                self.assertEqual(runtime._input_analyses, {})
+                self.assertEqual(runtime.appearance_plots, {})
                 self.assertEqual(len(runtime.samples), 0)
                 self.assertTrue(runtime.poll())
                 self.assertEqual(backend.create_job.call_count, 2)
@@ -2023,7 +2112,7 @@ class VectorscopeTests(unittest.TestCase):
 
             intermediate_tone = self.kernel.ToneSettings(midtone_contrast=-2)
             self.observe(runtime, node, tone=intermediate_tone)
-            intermediate_ticket = runtime.demands[1]
+            intermediate_ticket = runtime.demand(1)
             intermediate_result = runtime.payloads[1].evaluate(pixels).value
             plot_key = runtime._task_key(1)
             plot_serial = scheduler._tasks[plot_key].serial
@@ -2099,7 +2188,7 @@ class VectorscopeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "withdrawal"):
                 runtime.begin_shutdown()
         runtime.begin_shutdown()
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertTrue(executor.futures[0].cancelled())
         runtime.finish_shutdown()
         self.assertFalse(runtime.scheduler.busy)
@@ -2162,7 +2251,7 @@ class VectorscopeTests(unittest.TestCase):
                   patch.object(self.runtime, "capture_loaded_image", return_value=None)):
                 self.observe(runtime, node, tone=original_tone)
                 self.assertTrue(runtime.poll())
-                original_ticket = runtime.demands[1]
+                original_ticket = runtime.demand(1)
                 original_payload = runtime.payloads[1]
                 self.assertIs(runtime.active.payload, original_payload)
 
@@ -2186,7 +2275,7 @@ class VectorscopeTests(unittest.TestCase):
                 self.assertIs(retained.appearance, cached_result.appearance)
                 self.assertFalse(runtime.poll())
                 self.assertEqual(
-                    runtime._input_analyses[1][0], runtime.demands[1],
+                    runtime._input_analyses[1][0], runtime.demand(1),
                 )
                 self.observe_appearance(runtime, node, tone=edited_tone)
                 latest = runtime.display_state(
@@ -2214,7 +2303,7 @@ class VectorscopeTests(unittest.TestCase):
             state = self.observe_appearance(runtime, node, tone=tone)
             self.assertEqual(state[1], "current")
             previous = state[0]
-            ticket = runtime.demands[1]
+            ticket = runtime.demand(1)
             result = runtime.payloads[1].evaluate(pixels).value
 
             self.assertEqual(runtime.tone_changed(node), (1,))
@@ -2326,9 +2415,9 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual(
                 first[1], "current",
                 (first, runtime.scope_states, runtime._input_analyses,
-                 runtime.demands, runtime.displays),
+                 runtime.appearance_plots),
             )
-            prior_ticket = runtime.demands[1]
+            prior_ticket = runtime.demand(1)
             prior_analysis = runtime._input_analyses[1][1]
             analyze.reset_mock()
             for index in range(self.runtime.CACHE_LIMIT):
@@ -2342,8 +2431,8 @@ class VectorscopeTests(unittest.TestCase):
             self.assertEqual((repeated.status, repeated.appearance_status), ("current", "current"))
             self.assertIs(repeated.appearance, first[0])
             self.assertIs(repeated.tone_histogram, prior_analysis.tone_histogram)
-            self.assertEqual(runtime.demands[1].capture_signature, prior_ticket.capture_signature)
-            self.assertEqual(runtime.demands[1].source_generation, prior_ticket.source_generation)
+            self.assertEqual(runtime.demand(1).capture_signature, prior_ticket.capture_signature)
+            self.assertEqual(runtime.demand(1).source_generation, prior_ticket.source_generation)
             self.assertIs(runtime._input_analyses[1][1], prior_analysis)
             analyze.assert_not_called()
             capture.assert_called_once()
@@ -2474,12 +2563,12 @@ class VectorscopeTests(unittest.TestCase):
         tone = self._grade_settings.tone
         self.observe(runtime, node, tone=tone)
         runtime.poll()
-        original = runtime.demands[1]
+        original = runtime.demand(1)
         # A completion is waiting to be consumed when the ID is replaced.
         executor.complete()
         image.session_uid += 1
         self.observe(runtime, node, tone=tone)
-        self.assertNotEqual(runtime.demands[1].capture_signature, original.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, original.capture_signature)
         runtime.poll()
         pending = self.observe(runtime, node, tone=tone)
         self.assertEqual((pending.status, pending.appearance_status), ("updating", "updating"))
@@ -2497,7 +2586,7 @@ class VectorscopeTests(unittest.TestCase):
         image.session_uid += 1
         withdrawn = self.observe(runtime, node, tone=tone)
         self.assertFalse(runtime.playback_inputs)
-        self.assertFalse(runtime.demands)
+        self.assert_no_demands(runtime)
         self.assertIsNone(withdrawn.tone_histogram)
         self.assertIsNone(withdrawn.appearance)
         self.assertEqual(capture.call_count, 2)
@@ -2510,13 +2599,13 @@ class VectorscopeTests(unittest.TestCase):
         scheduler = self.scheduler()
         runtime, node, executor, route, capture = self.pending_scope(scheduler=scheduler)
         self.observe_appearance(runtime, node)
-        ticket = runtime.demands[1]
+        ticket = runtime.demand(1)
         route["capture_signature"] = "rewired"
         scheduler.advance()
         capture.assert_not_called()
         runtime.snapshot_scope.assert_not_called()
         self.assertFalse(runtime.scheduler.busy)
-        self.assertEqual(runtime.queued[1][1], ticket)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
         self.assertFalse(runtime.samples)
         self.assertFalse(executor.calls)
         # The route can revert before the next editor observation.
@@ -2540,14 +2629,14 @@ class VectorscopeTests(unittest.TestCase):
 
         self.runtime.routes.describe_vectorscope.side_effect = describe
         self.observe(runtime, node)
-        before = runtime.demands[1]
+        before = runtime.demand(1)
         image.session_uid += 1
         runtime.poll()
         capture.assert_not_called()
         self.assertFalse(executor.calls)
         self.assertFalse(runtime.samples)
         self.observe(runtime, node)
-        self.assertNotEqual(runtime.demands[1].capture_signature, before.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, before.capture_signature)
         runtime.poll()
         capture.assert_called_once()
         self.assertIn(("SimpleNamespace", 101), capture.call_args.kwargs["input_identities"])
@@ -2606,7 +2695,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime, node, executor, _route, capture = self.pending_scope()
         capture.return_value = None
         self.observe(runtime, node)
-        original = runtime.demands[1]
+        original = runtime.demand(1)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "withdrawn"
 
@@ -2622,9 +2711,9 @@ class VectorscopeTests(unittest.TestCase):
             runtime.create_job.assert_not_called()
             self.assertFalse(executor.calls)
             self.assertFalse(runtime.scheduler.busy)
-            successor = runtime.demands[1]
+            successor = runtime.demand(1)
             self.assertGreater(successor.generation, original.generation)
-            self.assertEqual(runtime.queued[1][1], successor)
+            self.assertEqual(runtime.queued[1].ticket, successor)
 
     def test_release_during_create_cancels_and_keeps_snapshot_until_retirement(self):
         runtime, node, executor, _route, capture = self.pending_scope()
@@ -2706,9 +2795,9 @@ class VectorscopeTests(unittest.TestCase):
         executor.complete()
         runtime.invalidate(complete=False)
         runtime.poll()
-        self.assertFalse(runtime.displays)
-        self.assertFalse(runtime.samples)
         self.assertFalse(runtime._input_analyses)
+        self.assertFalse(runtime.appearance_plots)
+        self.assertFalse(runtime.samples)
         self.assertFalse(runtime.scheduler.busy)
         self.observe_appearance(runtime, node)
         runtime.poll()
@@ -2767,7 +2856,7 @@ class VectorscopeTests(unittest.TestCase):
         self.observe(runtime, node, tone=tone)
         runtime.poll()
         first = self.observe(runtime, node, tone=tone)
-        first_ticket = runtime.demands[1]
+        first_ticket = runtime.demand(1)
         self.assertEqual((first.status, first.appearance_status), ("current", "current"))
 
         # Transform-only notifications still recheck the route and can reuse it.
@@ -2785,7 +2874,7 @@ class VectorscopeTests(unittest.TestCase):
         stale = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
         self.assertEqual((stale.status, stale.appearance_status), ("updating", "updating"))
         self.observe(runtime, node, tone=tone)
-        self.assertNotEqual(runtime.demands[1].capture_signature, first_ticket.capture_signature)
+        self.assertNotEqual(runtime.demand(1).capture_signature, first_ticket.capture_signature)
         runtime.poll()
         refreshed = self.observe(runtime, node, tone=tone)
         self.assertEqual((refreshed.status, refreshed.appearance_status), ("current", "current"))
@@ -2798,10 +2887,10 @@ class VectorscopeTests(unittest.TestCase):
         runtime, node, executor, _route, capture = self.pending_scope()
         self.observe(runtime, node)
         runtime.poll()
-        first = runtime.demands[1]
+        first = runtime.demand(1)
         self.assertEqual(runtime.invalidate(None, (), complete=False), (1,))
         self.observe(runtime, node)
-        self.assertNotEqual(first.capture_signature, runtime.demands[1].capture_signature)
+        self.assertNotEqual(first.capture_signature, runtime.demand(1).capture_signature)
         executor.complete()
         runtime.poll()
         self.assertEqual(self.observe(runtime, node).status, "updating")
@@ -2812,10 +2901,10 @@ class VectorscopeTests(unittest.TestCase):
         self.assertEqual(self.observe(runtime, node).status, "current")
 
         for invalid in (self.changed_id(0, "Image"), SimpleNamespace()):
-            previous = runtime.demands[1]
+            previous = runtime.demand(1)
             self.assertEqual(runtime.invalidate(None, (invalid,)), (1,))
             self.assertEqual(self.observe(runtime, node).status, "updating")
-            self.assertNotEqual(previous.capture_signature, runtime.demands[1].capture_signature)
+            self.assertNotEqual(previous.capture_signature, runtime.demand(1).capture_signature)
 
     def test_analysis_reuse_requires_matching_source_and_generation(self):
         runtime, node, executor, _route, _capture = self.pending_scope()
@@ -2823,7 +2912,7 @@ class VectorscopeTests(unittest.TestCase):
         runtime.poll()
         completed = executor.complete()
         runtime.poll()
-        current = runtime.demands[1]
+        current = runtime.demand(1)
         self.assertIs(runtime._cached_input_analysis(current), completed)
         self.assertIsNone(runtime._cached_input_analysis(replace(current, source_signature="other")))
         self.assertIsNone(runtime._cached_input_analysis(replace(
@@ -2842,11 +2931,12 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_reopened_scope_rejects_prior_receipt_with_equal_signatures(self):
         state = self.policy.initial_state()
-        requested = self.policy.step(state, self.policy.Event(
+        request = self.policy.Event(
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis", revision=1,
-        ))
-        generation = requested.state.scope.desired_generation
+        )
+        requested = self.policy.step(state, request)
+        generation = requested.state.scope.generation
         active = self.policy.step(requested.state, self.policy.Event(
             "schedule", ticket_generation=generation,
         ))
@@ -2854,13 +2944,39 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(released.effects.clear)
         self.assertTrue(released.effects.cancel)
         self.assertEqual(released.state.scope.active_generation, generation)
-        retired = self.policy.step(released.state, self.policy.Event(
-            "capture_result", ticket_generation=generation, success=True,
-            revision=1,
-        ))
-        self.assertFalse(retired.effects.publish)
-        self.assertFalse(retired.effects.retain_samples)
-        self.assertFalse(retired.state.scheduler.busy)
+        reopened = self.policy.step(released.state, request)
+        self.assertNotEqual(reopened.state.scope.source_generation,
+                            active.state.scope.source_generation)
+        for pending in (released.state, reopened.state):
+            with self.subTest(reopened=pending is reopened.state):
+                retired = self.policy.step(pending, self.policy.Event(
+                    "capture_result", ticket_generation=generation, success=True, revision=1,
+                ))
+                self.assertFalse(retired.effects.publish)
+                self.assertFalse(retired.effects.retain_samples)
+                self.assertFalse(retired.state.scheduler.busy)
+                self.assertEqual(retired.state.scope.queued, pending is reopened.state)
+
+    def test_unavailable_revision_zero_survives_late_worker_and_allows_retry(self):
+        runtime = self.make_runtime(Mock(), Mock(), create_job=Mock())
+        request = self.policy.Event(
+            "request", capture_signature="image", source_signature="source", revision=0,
+        )
+        runtime._dispatch(1, request)
+        ticket = runtime.demand(1)
+        with patch.object(runtime, "_start"):
+            runtime._schedule_next()
+        unavailable = self.policy.Event("unavailable", revision=0, error="unreadable")
+        self.assertTrue(runtime._dispatch(1, unavailable).cancel)
+        self.assertIsNone(runtime.demand(1))
+        runtime._dispatch_ticket(ticket, "capture_result", success=False, error="late")
+        self.assertEqual(runtime._dispatch(1, unavailable), self.policy.Effects())
+        failed = runtime._scope_state(1)
+        self.assertEqual(self.policy.status(failed, 0, True).error, "unreadable")
+        self.assertEqual(self.policy.status(failed, 1, True).status, "updating")
+        self.assertTrue(runtime._dispatch(1, request).enqueue)
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        self.assertGreater(runtime.demand(1).generation, ticket.generation)
 
     def test_superseded_failure_is_inert_and_exact_failure_is_visible(self):
         state = self.policy.initial_state()
@@ -2868,7 +2984,7 @@ class VectorscopeTests(unittest.TestCase):
             "request", capture_signature="frame one", source_signature="source",
             analysis_signature="analysis one", revision=1,
         ))
-        first_generation = first.state.scope.desired_generation
+        first_generation = first.state.scope.generation
         active = self.policy.step(first.state, self.policy.Event(
             "schedule", ticket_generation=first_generation,
         ))
@@ -2884,7 +3000,7 @@ class VectorscopeTests(unittest.TestCase):
             self.policy.status(stale_failure.state.scope, 2, True).status,
             "updating",
         )
-        latest_generation = latest.state.scope.desired_generation
+        latest_generation = latest.state.scope.generation
         scheduled = self.policy.step(stale_failure.state, self.policy.Event(
             "schedule", ticket_generation=latest_generation,
         ))
@@ -3218,9 +3334,9 @@ class VectorscopeTests(unittest.TestCase):
 
         with patch.object(self.runtime.routes, "describe_vectorscope", side_effect=describe):
             self.observe_output(runtime, node, affected_only=False)
-            baked = runtime.demands[1].capture_signature
+            baked = runtime.demand(1).capture_signature
             self.observe_output(runtime, node, affected_only=True)
-            inspected = runtime.demands[1].capture_signature
+            inspected = runtime.demand(1).capture_signature
 
         self.assertEqual(observations, [False, True])
         self.assertNotEqual(baked, inspected)
@@ -3234,9 +3350,9 @@ class VectorscopeTests(unittest.TestCase):
                  "source_signature": "stack", "capture_output": True, "stack": True}
         with patch.object(self.runtime.routes, "describe_vectorscope", return_value=route):
             self.observe_output(runtime, node, affected_only=False)
-            complete = runtime.demands[1].capture_signature
+            complete = runtime.demand(1).capture_signature
             self.observe_output(runtime, node, affected_only=True)
-            clipped = runtime.demands[1].capture_signature
+            clipped = runtime.demand(1).capture_signature
         self.assertNotEqual(complete, clipped)
 
     def test_stack_affected_only_does_not_reuse_full_playback_capture(self):

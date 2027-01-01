@@ -1,6 +1,6 @@
 from typing import Optional
 
-from invariant_spec import machine, invariant, claim, witness, mutation, change
+from invariant_spec import machine, invariant, claim, witness, assume, mutation, change
 from src.features.bake.policy.bake import (
     State,
     Event,
@@ -164,6 +164,25 @@ def preparation_cannot_authorize_obsolete_capture(
     dispatch = step(frozen[0], Event("advance", current_signature="a"))
     assert (dispatch[1].action == "start") == (
         ready and verified and before == "a" and after == "a"
+    )
+
+
+@claim
+def withdrawal_matches_changed_inputs_only(state: State, event: Event) -> None:
+    assume(event.kind == "invalidate")
+    assert step(state, event) == (
+        (state, Effects())
+        if event.current_signature == state.signature
+        else step(state, Event("close"))
+    )
+
+
+@claim
+def withdrawal_preserves_physical_ownership(state: State) -> None:
+    assume(state.phase in ("running", "pausing", "cancelling"))
+    assert step(state, Event("close")) == (
+        State("cancelling", state.signature),
+        Effects("cancel" if state.phase == "running" else None),
     )
 
 
@@ -891,3 +910,8 @@ def skip_reader_receipt(receipt: bool, selection: bool, binding: bool) -> None:
 @mutation(containment_verified, detects=(containment_requires_fresh_readback,))
 def rely_on_initial_reader_scan(blocked: bool, same_generation: bool, verified: bool) -> None:
     change(blocked and same_generation and verified, to=blocked and same_generation)
+
+
+@mutation(step, detects=(withdrawal_matches_changed_inputs_only,))
+def withdraw_matching_demand(event: Event, state: State) -> None:
+    change(event.current_signature != state.signature, to=True)

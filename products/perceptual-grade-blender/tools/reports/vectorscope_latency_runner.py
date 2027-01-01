@@ -126,16 +126,16 @@ class Session:
         return {"source_epoch": epoch,
                 "route_signature": None if payload is None else payload.route["capture_signature"]}
 
-    def trace_invalidation(self, scene=None, changed_ids=()):
+    def trace_invalidation(self, scene=None, changed_ids=(), **observations):
         invalidations = self.invalidations
         if invalidations is None:
-            return self.invalidate(scene, changed_ids)
+            return self.invalidate(scene, changed_ids, **observations)
         changed_ids = tuple(changed_ids)
         with self.runtime._observations:
             dependencies = self.runtime.dependencies.get(self.key, frozenset())
             previous_epoch = self.runtime.source_epochs.get(self.key)
         timestamp = time.perf_counter_ns()
-        affected = self.invalidate(scene, changed_ids)
+        affected = self.invalidate(scene, changed_ids, **observations)
         with self.runtime._observations:
             epoch = self.runtime.source_epochs.get(self.key)
         identifiers = []
@@ -245,7 +245,7 @@ class Session:
         old = self.display()
         previous = None if old is None else old.brightness
         previous_generation = self.runtime._scope_state(self.key).generation
-        previous_ticket = self.runtime.demands.get(self.key)
+        previous_ticket = self.runtime.demand(self.key)
         self.records.clear()
         if control:
             previous_revision = self.scope_revision()
@@ -264,10 +264,10 @@ class Session:
             if display is not None:
                 assert display.status not in {"error", "unavailable"}, display.error
             scope = self.runtime._scope_state(self.key)
-            ticket = self.runtime.demands.get(self.key)
+            ticket = self.runtime.demand(self.key)
             if (display is None or display.status != "current"
                     or ticket is None or ticket.generation <= previous_generation
-                    or scope.published_current_generation != ticket.generation):
+                    or not scope.published_for_demand or scope.generation != ticket.generation):
                 yield
                 continue
             current = [record for record in self.records if record["ticket"]["generation"] == ticket.generation]
@@ -360,7 +360,7 @@ class Session:
             f"Status {None if display is None else display.status}, "
             f"expected peak {expected}, observed {observed_peak}, "
             f"previous generation {previous_generation}, demand {ticket}, "
-            f"published generation {scope.published_current_generation}, timings {generations}"
+            f"published capture {scope.published_capture_generation}, timings {generations}"
         )
 
     def compositor(self):

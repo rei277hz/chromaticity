@@ -210,7 +210,7 @@ def _timing_record(stage, started, finished, ticket, metadata):
 
 def _begin_edit(node, runtime, appearance_key, editor_key, input_midtones_ev, measured):
     global _ACTIVE
-    old_scope = runtime.displays.get(appearance_key)
+    old_scope = runtime.appearance_plots.get(appearance_key)
     _ACTIVE = {
         "measured": measured,
         "input_midtones_ev": input_midtones_ev,
@@ -298,17 +298,17 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
                 and "current_publish_ns" not in _SOURCE_CAPTURE):
             _SOURCE_CAPTURE["current_publish_ns"] = time.perf_counter_ns()
         active = _ACTIVE
-        if active is None or key != appearance_key or not effects.publish:
+        if active is None or key != appearance_key or effects.action != "publish":
             return effects
         scope_state = runtime._scope_state(appearance_key)
-        demand = runtime.demands.get(editor_key)
+        demand = runtime.demand(editor_key)
         payload = runtime.payloads.get(editor_key)
         if (demand is not None and event.analysis_signature == demand.analysis_signature
                 and payload is not None
                 and payload.settings.tone.input_ev[1] == active["input_midtones_ev"]
-                and policy.status(scope_state, runtime._revision(appearance_key), True).status
+                and policy.appearance_status(scope_state, runtime._revision(appearance_key)).status
                 == "current"):
-            candidate = runtime.displays.get(appearance_key)
+            candidate = runtime.appearance_plots.get(appearance_key)
             if candidate is not None and candidate is not active["old_scope"]:
                 active["appearance_scope"] = candidate
                 if active["appearance_publish_ns"] is None:
@@ -447,14 +447,14 @@ def _finish_active():
 
 def _begin_continuous_drag(grade, runtime, appearance_key, nodes):
     global _DRAG
-    ticket = runtime.demands[appearance_key.editor]
+    ticket = runtime.demand(appearance_key.editor)
     samples = runtime._cached_samples(ticket.capture_signature)
     if samples is None:
         raise RuntimeError("Continuous Grade drag requires cached input pixels")
     _DRAG = {
         "samples": samples,
         "values": _midtone_values(nodes, grade, 48),
-        "last_drawn_scope": runtime.displays.get(appearance_key),
+        "last_drawn_scope": runtime.appearance_plots.get(appearance_key),
         "lagging_draws": 0,
         "next_edit_at": time.monotonic(),
         "edits": [],
@@ -466,7 +466,7 @@ def _finish_continuous_drag(runtime, appearance_key):
     _finish_active()
     if len(_DRAG["edits"]) != len(_DRAG["values"]):
         raise RuntimeError("Continuous drag did not submit every requested Grade value")
-    ticket = runtime.demands[appearance_key.editor]
+    ticket = runtime.demand(appearance_key.editor)
     samples = _DRAG["samples"]
     if runtime._cached_samples(ticket.capture_signature) is not samples:
         raise RuntimeError("Continuous Grade drag replaced its cached input pixels")

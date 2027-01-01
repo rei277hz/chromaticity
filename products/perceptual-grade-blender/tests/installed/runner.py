@@ -66,7 +66,7 @@ def check_reentrant_delivery(grade, selected, sibling):
 
     def edit_on_output(node, effects, **kwargs):
         result = original_output(node, effects, **kwargs)
-        if effects.prepare_signature is not None and not triggered:
+        if effects.action == "prepare" and not triggered:
             triggered.append(node)
             grade.pg_linear.exposure = 0.875
         return result

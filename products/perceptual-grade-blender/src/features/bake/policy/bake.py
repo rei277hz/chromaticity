@@ -274,20 +274,18 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
             return State("containing"), Effects("contain")
         return state, Effects()
 
-    if event.kind == "invalidate":
-        if event.current_signature == state.signature:
-            return state, Effects()
-        if state.phase == "running":
-            cancelling = State("cancelling", state.signature)
-            return cancelling, Effects("cancel")
-        if state.phase == "pausing":
-            return State("cancelling", state.signature), Effects()
+    if event.kind == "close" or (
+            event.kind == "invalidate" and event.current_signature != state.signature):
+        if state.phase in ("running", "pausing"):
+            # Pause already sent cancellation. Keep the accepted snapshot's
+            # signature until the owner actually retires.
+            return State("cancelling", state.signature), Effects(
+                "cancel" if state.phase == "running" else None,
+            )
         if state.phase in ("queued", "checking", "freezing", "frozen", "ready"):
-            terminal = State("terminal")
-            return terminal, Effects("discard")
+            return State("terminal"), Effects("discard")
         if state.phase in ("publishing", "activating"):
-            # Even if the signature later matches again, a withdrawal during
-            # a native callback must roll back at that callback's receipt.
+            # A native callback must roll back even if the old inputs return.
             return State(state.phase), Effects()
         return state, Effects()
 
@@ -300,17 +298,6 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
             return state, Effects()
         terminal = State("terminal")
         return terminal, Effects("retire")
-
-    if event.kind == "close":
-        if state.phase in ("queued", "checking", "freezing", "frozen", "ready"):
-            terminal = State("terminal")
-            return terminal, Effects("discard")
-        if state.phase in ("running", "pausing"):
-            cancelling = State("cancelling", state.signature)
-            return cancelling, Effects("cancel" if state.phase == "running" else None)
-        if state.phase in ("publishing", "activating"):
-            return State(state.phase), Effects()
-        return state, Effects()
 
     return state, Effects()
 

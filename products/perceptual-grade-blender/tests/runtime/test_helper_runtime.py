@@ -177,16 +177,44 @@ class HelperRuntimeTests(unittest.TestCase):
         self.assertTrue(runtime.cancel(cancelled))
         complete(active, {"first": True})
         self.assertTrue(active.done())
-        self.assertEqual(runtime.state.active_id, successor._job.identity)
+        self.assertEqual(self.module.helper_policy.active_id(runtime.state), successor._job.identity)
         # Replay a completion and delayed dispatches after ownership has changed.
         complete(active, {})
         runtime._dispatch(cancelled._job.identity)
         runtime._dispatch(successor._job.identity)
         runtime._dispatch(last._job.identity)
         complete(successor, {})
-        self.assertEqual(runtime.state.active_id, last._job.identity)
+        self.assertEqual(self.module.helper_policy.active_id(runtime.state), last._job.identity)
         self.assertEqual([msg["job"] for msg in channel.messages if msg["kind"] == "run"],
                          [job._job.identity for job in (probe, active, successor, last)])
+
+    def test_shutdown_during_publication_fences_the_queued_dispatch(self):
+        process = FakeProcess()
+        runtime, probe = self.runtime(process)
+        self.addCleanup(runtime.close)
+        channel = FakeChannel(process)
+        runtime._channel = channel
+        event = self.module.helper_policy.Event
+        runtime._transition(event("hello"))
+        runtime._transition(event("probe_result", job_id=probe._job.identity, success=True))
+        active = runtime.submit("stack_lut", {})
+        next_job = runtime.submit("stack_lut", {})
+        publish = runtime._publish_result
+
+        def close_after_publication(identity):
+            publish(identity)
+            runtime._transition(runtime._process_observation("shutdown"))
+
+        with patch.object(runtime, "_publish_result", side_effect=close_after_publication):
+            runtime._transition(event(
+                "result", job_id=active._job.identity, next_id=next_job._job.identity,
+            ))
+        self.assertTrue(active.done())
+        self.assertEqual(runtime.state.phase, "stopping")
+        self.assertEqual([msg["job"] for msg in channel.messages if msg["kind"] == "run"],
+                         [probe._job.identity, active._job.identity])
+        runtime.close()
+        self.assertTrue(next_job.done())
 
     def test_handshake_requires_current_protocol_and_token(self):
         process = FakeProcess()
@@ -296,26 +324,23 @@ class HelperRuntimeTests(unittest.TestCase):
 
     def test_timeout_is_correlated_by_stage_without_generation(self):
         policy = self.module.helper_policy
-        state = policy.State("starting", 1, None, None)
+        state, _ = policy.step(policy.new(), policy.Event("launch", job_id=1))
         updated, effects = policy.step(state, policy.Event("timeout", stage="starting"))
 
         self.assertEqual(updated.phase, "terminating")
-        self.assertEqual(effects.deadline_stage, "terminating")
-        self.assertTrue(effects.terminate)
+        self.assertEqual(updated.owner_id, 1)
+        self.assertIsNone(policy.active_id(updated))
+        self.assertEqual(effects.actions, (
+            policy.Action("deadline", stage="terminating"), policy.Action("terminate"),
+        ))
 
-    def test_scalar_effects_keep_publication_and_cleanup_order(self):
+    def test_policy_orders_publication_before_cleanup(self):
         policy = self.module.helper_policy
-        effects = policy.Effects(
-            clear_deadline=True,
-            publish_kind="failure",
-            publish_id=8,
-            publish_error="original",
-            queue_kind="fail",
-            queue_error="original",
-            cleanup=True,
+        _, effects = policy.step(
+            policy.State("terminating", 8, "work", "original"),
+            policy.Event("exited", error="signal", exit_code=-15),
         )
-
-        actions = self.module._actions_for(effects)
+        actions = effects.actions
 
         self.assertEqual(
             tuple((action.kind, action.job_id, action.error) for action in actions),
@@ -327,9 +352,10 @@ class HelperRuntimeTests(unittest.TestCase):
 
     def test_deadline_precedes_process_control(self):
         policy = self.module.helper_policy
-        actions = self.module._actions_for(
-            policy.Effects(deadline_stage="terminating", terminate=True))
-
+        _, effects = policy.step(
+            policy.State("ready", None, None, None), policy.Event("shutdown"),
+        )
+        actions = effects.actions
         self.assertEqual(tuple(action.kind for action in actions),
                          ("deadline", "terminate"))
 
@@ -390,7 +416,7 @@ class HelperRuntimeTests(unittest.TestCase):
             runtime._message(dict(message, session="foreign session"))
             decode.assert_not_called()
         self.assertFalse(handle.done())
-        self.assertEqual(runtime.state.active_id, handle._job.identity)
+        self.assertEqual(self.module.helper_policy.active_id(runtime.state), handle._job.identity)
 
         runtime._message(message)
         self.assertTrue(handle.done())
@@ -400,6 +426,10 @@ class HelperRuntimeTests(unittest.TestCase):
         process = FakeProcess()
         runtime, probe = self.runtime(process)
         self.assertTrue(probe.cancel())
+        with patch.object(runtime.payloads, "decode") as decode:
+            runtime._message(dict(session=runtime.session, kind="complete",
+                                  job=probe._job.identity, value="unsolicited"))
+            decode.assert_not_called()
         self.assertFalse(probe.done())
         self.assertFalse(runtime.gpu_ready)
         self.assertTrue(probe.poll())

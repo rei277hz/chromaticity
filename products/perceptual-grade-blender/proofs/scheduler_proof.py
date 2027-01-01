@@ -1,8 +1,22 @@
-from invariant_spec import machine, contract, requires, claim, witness, mutation, change
+from typing import Optional
+
+from invariant_spec import (
+    machine,
+    invariant,
+    contract,
+    requires,
+    claim,
+    assume,
+    witness,
+    mutation,
+    change,
+)
 from src.policy.scheduler import (
     WorkPriority,
     precedes,
     may_preempt,
+    service_identity,
+    next_retry_attempt,
     retry_delay_ms,
     State,
     Event,
@@ -10,6 +24,8 @@ from src.policy.scheduler import (
     owner_action,
     prefer_group_turn,
     _choose,
+    _dispatch,
+    _served,
     preempt_effect,
     new,
     _phase_admits,
@@ -19,6 +35,11 @@ from src.policy.scheduler import (
 
 
 machine(State, Event, step, initializers=(new,))
+
+
+@invariant
+def preview_has_one_deadline(state: State) -> bool:
+    return (state.preview_key is None) == (state.preview_deadline_ns is None)
 
 
 @contract(retry_delay_ms)
@@ -102,21 +123,35 @@ def plot_cannot_preempt_preview_turn() -> None:
 
 
 @claim
+def interactive_plot_owes_only_a_waiting_preview(service_key: Optional[int], now: int) -> None:
+    event = Event("served", task_kind="plot", service_key=service_key, now_ns=now, interactive=True)
+    after, effects = step(new(), event)
+    assert effects == Effects()
+    assert after == (
+        new() if service_key is None else State("ready", service_key, now + 100000000, "preview")
+    )
+
+
+@claim
 def interactive_plot_yields_to_replaced_preview() -> None:
     plot = step(new(), Event("select", interactive_plot_id=8, preview_id=4, plot_id=8))[1]
     served_plot = step(
         new(),
-        Event("served", task_kind="plot", service_key=12, preview_pending=True, interactive=True),
+        Event("served", task_kind="plot", service_key=12, interactive=True),
     )[0]
     preview = step(served_plot, Event("select", plot_id=9, interactive_plot_id=9, preview_id=5))[1]
-    assert plot.dispatch_id == 8 and served_plot.owed == "preview" and preview.dispatch_id == 5
+    assert (
+        plot == Effects("dispatch", 8, "plot")
+        and served_plot.owed == "preview"
+        and preview == Effects("dispatch", 5, "preview")
+    )
 
 
 @claim
 def continuous_interactive_drag_alternates_across_same_preview() -> None:
     after_plot = step(
         new(),
-        Event("served", task_kind="plot", service_key=12, preview_pending=True, interactive=True),
+        Event("served", task_kind="plot", service_key=12, interactive=True),
     )[0]
     preview_choice = step(
         after_plot, Event("select", plot_id=8, interactive_plot_id=8, preview_id=4)
@@ -137,9 +172,9 @@ def continuous_interactive_drag_alternates_across_same_preview() -> None:
         after_preview, Event("select", plot_id=9, interactive_plot_id=9, preview_id=5)
     )[1]
     assert (
-        preview_choice.dispatch_id == 4
+        preview_choice == Effects("dispatch", 4, "preview")
         and after_preview.owed == "plot"
-        and next_choice.dispatch_id == 9
+        and next_choice == Effects("dispatch", 9, "plot")
     )
 
 
@@ -160,8 +195,8 @@ def ordinary_plot_obeys_preview_deadline_and_yields_at_boundary() -> None:
     at = step(after_preview, Event("select", now_ns=100000010, plot_id=8, preview_id=4))[1]
     assert (
         after_preview.preview_deadline_ns == 100000010
-        and before.dispatch_id == 4
-        and at.dispatch_id == 8
+        and before == Effects("dispatch", 4, "preview")
+        and at == Effects("dispatch", 8, "plot")
     )
 
 
@@ -170,11 +205,8 @@ def playback_pin_serves_owner_or_its_receipt_only() -> None:
     pinned = step(new(), Event("pin", task_id=7))[0]
     owner = step(pinned, Event("select", playback_id=7, receipt_id=4, plot_id=9, preview_id=5))[1]
     receipt = step(pinned, Event("select", receipt_id=4, plot_id=9, preview_id=5))[1]
-    assert (
-        owner.dispatch_id == 7
-        and owner.dispatch_kind == "playback"
-        and receipt.dispatch_id == 4
-        and receipt.dispatch_kind == "receipt"
+    assert owner == Effects("dispatch", 7, "playback") and receipt == Effects(
+        "dispatch", 4, "receipt"
     )
 
 
@@ -209,7 +241,7 @@ def frame_boundary_excludes_unrelated_ordinary_work() -> None:
             "select", boundary=True, plot_id=8, interactive_plot_id=8, preview_id=4, fallback_id=9
         ),
     )[1]
-    assert selection.dispatch_id == 4 and selection.dispatch_kind == "preview"
+    assert selection == Effects("dispatch", 4, "preview")
 
 
 @claim
@@ -250,6 +282,23 @@ def retry_delay_is_bounded() -> None:
 
 
 @claim
+def capped_attempt_preserves_all_delays(attempt: int) -> None:
+    assume(attempt >= 0)
+    retry = next_retry_attempt(attempt)
+    assert 1 <= retry and retry <= 5 and retry_delay_ms(retry) == retry_delay_ms(attempt + 1)
+
+
+@claim
+def replacement_preserves_service_until_withdrawn(first: int, replacement: int, fresh: int) -> None:
+    assume(first < replacement)
+    assume(replacement < fresh)
+    original = service_identity(first, None)
+    retained = service_identity(replacement, original)
+    reopened = service_identity(fresh, None)
+    assert original == first and retained == first and reopened == fresh and reopened != retained
+
+
+@claim
 def closed_admission_is_terminal(event: Event) -> None:
     closed = step(new(), Event("closed"))[0]
     assert step(closed, event) == (closed, Effects())
@@ -267,10 +316,10 @@ def direct_selection_is_phase_fenced() -> None:
     recovering = step(new(), Event("recovering"))[0]
     selection = Event("select", plot_id=7)
     assert (
-        step(starting, selection)[1].dispatch_id is None
-        and step(changing, selection)[1].dispatch_id is None
-        and step(recovering, selection)[1].dispatch_id is None
-        and step(new(), selection)[1].dispatch_id == 7
+        step(starting, selection)[1] == Effects()
+        and step(changing, selection)[1] == Effects()
+        and step(recovering, selection)[1] == Effects()
+        and step(new(), selection)[1] == Effects("dispatch", 7, "plot")
     )
 
 
@@ -281,9 +330,9 @@ def render_selection_respects_phase_policy() -> None:
     recovering = step(new(), Event("recovering"))[0]
     selection = Event("select", mode="render", render_id=7)
     assert (
-        step(starting, selection)[1].dispatch_id == 7
-        and step(recovering, selection)[1].dispatch_id == 7
-        and step(changing, selection)[1].dispatch_id is None
+        step(starting, selection)[1] == Effects("dispatch", 7, "critical")
+        and step(recovering, selection)[1] == Effects("dispatch", 7, "critical")
+        and step(changing, selection)[1] == Effects()
     )
 
 
@@ -293,7 +342,11 @@ def startup_selection_dispatches_only_admitted_work() -> None:
     consistency = step(starting, Event("select", fallback_kind="consistency", fallback_id=4))[1]
     plot = step(starting, Event("select", fallback_kind="plot", fallback_id=5))[1]
     critical = step(starting, Event("select", critical_id=6))[1]
-    assert consistency.dispatch_id == 4 and plot.dispatch_id is None and critical.dispatch_id == 6
+    assert (
+        consistency == Effects("dispatch", 4, "fallback")
+        and plot == Effects()
+        and critical == Effects("dispatch", 6, "critical")
+    )
 
 
 @claim
@@ -301,7 +354,7 @@ def recovery_selection_dispatches_only_critical_work() -> None:
     recovering = step(new(), Event("recovering"))[0]
     critical = step(recovering, Event("select", critical_id=6))[1]
     ordinary = step(recovering, Event("select", plot_id=7))[1]
-    assert critical.dispatch_id == 6 and ordinary.dispatch_id is None
+    assert critical == Effects("dispatch", 6, "critical") and ordinary == Effects()
 
 
 @claim
@@ -320,11 +373,11 @@ def playback_capture_yields_to_ready_higher_work() -> None:
         new(), Event("select", mode="playback_capture", receipt_id=4, playback_capture_id=7)
     )[1]
     assert (
-        capture.dispatch_id == 7
-        and critical.dispatch_id is None
-        and frame.dispatch_id is None
-        and playback.dispatch_id is None
-        and receipt.dispatch_id is None
+        capture == Effects("dispatch", 7, "playback")
+        and critical == Effects()
+        and frame == Effects()
+        and playback == Effects()
+        and receipt == Effects()
     )
 
 
@@ -338,8 +391,8 @@ def priority_policy_authorizes_only_higher_owner_pause() -> None:
     assert (
         owner_action(render, preview) == "pause"
         and owner_action(plot, preview) == "block"
-        and pause.pause_id == 2
-        and block.pause_id is None
+        and pause == Effects("pause", 2)
+        and block == Effects()
     )
 
 
@@ -352,7 +405,7 @@ def promotion_never_redirects_a_pause_to_the_dependent_plot(
     owner = WorkPriority("consistency", plot_order, promoted=True)
     render_pause = preempt_effect(render, owner, False, False, owner_id)
     group_pause = preempt_effect(owner, owner, True, True, owner_id)
-    assert render_pause.pause_id == owner_id and group_pause.pause_id == owner_id
+    assert render_pause == Effects("pause", owner_id) and group_pause == Effects("pause", owner_id)
 
 
 @claim
@@ -363,12 +416,9 @@ def withdraw_and_failure_effects_authorize_cleanup() -> None:
     pause_failure = step(pinned, Event("pause_failed", task_id=7))
     assert (
         withdraw[0].playback_scope_id is None
-        and withdraw[1].pause_id == 7
-        and withdraw[1].remove_task_id == 7
-        and failure[1].pause_id == 7
-        and failure[1].report_id == 7
-        and pause_failure[1].report_id == 7
-        and pause_failure[1].pause_id is None
+        and withdraw[1] == Effects("remove_and_pause", 7)
+        and failure[1] == Effects("pause_and_report", 7)
+        and pause_failure[1] == Effects("report", 7)
     )
 
 
@@ -378,19 +428,75 @@ def settlement_and_resource_cleanup_require_effects() -> None:
     pending = step(new(), Event("settle", task_id=7, completed=False))[1]
     release = step(new(), Event("release", task_id=7, resource="gpu"))[1]
     assert (
-        complete.remove_task_id == 7
-        and complete.release_task_id == 7
-        and pending.remove_task_id is None
-        and pending.release_task_id is None
-        and release.release_resource_id == 7
-        and release.release_resource == "gpu"
+        complete == Effects("remove_and_release", 7)
+        and pending == Effects()
+        and release == Effects("release_resource", 7, resource="gpu")
+    )
+
+
+@claim
+def selection_has_exactly_one_target_or_no_effect(state: State, event: Event) -> None:
+    assume(event.kind == "select")
+    after, effect = step(state, event)
+    assert after == state
+    assert effect == Effects() or (
+        effect.action == "dispatch"
+        and effect.task_id is not None
+        and effect.dispatch_kind
+        in ("critical", "frame", "playback", "receipt", "plot", "preview", "fallback")
+        and effect.resource is None
+    )
+
+
+@claim
+def cleanup_targets_only_the_observed_task(state: State, event: Event) -> None:
+    assume(
+        event.kind
+        in ("withdraw", "replace", "failed", "pause_failed", "settle", "release", "yield_preview")
+    )
+    effect = step(state, event)[1]
+    assert effect == (
+        Effects()
+        if event.task_id is None or state.phase == "closed"
+        else Effects("remove_and_pause", event.task_id)
+        if event.kind == "withdraw"
+        else Effects("pause", event.task_id)
+        if event.kind == "replace"
+        else Effects("pause_and_report", event.task_id)
+        if event.kind == "failed"
+        else Effects("report", event.task_id)
+        if event.kind == "pause_failed"
+        else Effects("remove_and_release", event.task_id)
+        if event.kind == "settle" and event.completed
+        else Effects("release_resource", event.task_id, resource=event.resource)
+        if event.kind == "release" and event.resource is not None
+        else Effects("yield_preview", event.task_id)
+        if event.kind == "yield_preview" and event.another_preview
+        else Effects()
+    )
+
+
+@claim
+def replacement_ends_only_the_named_preview(state: State, event: Event) -> None:
+    assume(state.phase != "closed" and event.kind == "replace")
+    assume(state.preview_key is not None)
+    after = step(state, event)[0]
+    assert after.preview_key == (
+        None if event.service_key == state.preview_key else state.preview_key
+    )
+    assert after.preview_deadline_ns == (
+        None if event.service_key == state.preview_key else state.preview_deadline_ns
+    )
+    assert after.owed == (None if event.service_key == state.preview_key else state.owed)
+    assert after.playback_scope_id == (
+        None if event.task_id == state.playback_scope_id else state.playback_scope_id
     )
 
 
 @claim
 def close_effect_clears_scheduler_owners() -> None:
     closed = step(new(), Event("closed"))
-    assert closed[0].phase == "closed" and closed[1].clear_tasks
+    assert closed[0].phase == "closed" and closed[1] == Effects("clear_tasks")
 
 
 @witness
@@ -412,6 +518,13 @@ def recovery_admits_bake(phase: str) -> None:
 @mutation(_choose, detects=(interactive_plot_yields_to_replaced_preview,))
 def interactive_priority_cannot_bypass_preview(event: Event) -> None:
     change(event.interactive_plot_id is not None, to=False)
+
+
+@mutation(_served, detects=(interactive_plot_owes_only_a_waiting_preview,))
+def invent_waiting_preview(event: Event) -> None:
+    change(
+        event.task_kind == "plot" and event.service_key is not None, to=event.task_kind == "plot"
+    )
 
 
 @mutation(_choose, detects=(ordinary_plot_obeys_preview_deadline_and_yields_at_boundary,))
@@ -465,6 +578,21 @@ def withdrawal_requires_policy_effect(event: Event) -> None:
 @mutation(step, detects=(settlement_and_resource_cleanup_require_effects,))
 def settlement_cannot_bypass_policy_effects(event: Event) -> None:
     change(event.kind == "settle", to=False)
+
+
+@mutation(_dispatch, detects=(selection_has_exactly_one_target_or_no_effect,))
+def dispatch_without_a_task(task_id: Optional[int]) -> None:
+    change(task_id is None, to=False)
+
+
+@mutation(step, detects=(cleanup_targets_only_the_observed_task,))
+def yield_without_a_waiting_preview(event: Event) -> None:
+    change(event.another_preview, to=True)
+
+
+@mutation(step, detects=(replacement_ends_only_the_named_preview,))
+def replace_unrelated_preview(event: Event, state: State) -> None:
+    change(event.service_key == state.preview_key, to=True)
 
 
 @mutation(step, detects=(close_effect_clears_scheduler_owners,))

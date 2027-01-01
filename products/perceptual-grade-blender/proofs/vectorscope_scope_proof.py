@@ -7,6 +7,7 @@ from src.features.vectorscope.policy.scope import (
     playback_boundary,
     PlaybackDecision,
     _capture_owner,
+    belongs_to_source,
     CaptureObservation,
     acquire,
     handoff,
@@ -34,21 +35,96 @@ machine(State, Event, step, initializers=(initial_state,))
 
 
 @invariant
+def demand_owns_queue_and_revision(state: State) -> bool:
+    return (not state.scope.queued or state.scope.source_generation is not None) and (
+        state.scope.revision is not None
+    ) == (state.scope.source_generation is not None or state.scope.failure_error is not None)
+
+
+@invariant
+def current_publication_has_matching_source(state: State) -> bool:
+    return not state.scope.published_for_demand or (
+        state.scope.source_generation is not None
+        and state.scope.published_capture_generation is not None
+        and state.scope.published_capture_generation >= state.scope.source_generation
+    )
+
+
+@invariant
 def active_capture_holds_its_turn(state: State) -> bool:
+    return state.scope.active_generation is None or (
+        state.scheduler.busy and state.scope.active_generation <= state.scope.generation
+    )
+
+
+@invariant
+def source_and_publication_are_issued_tickets(state: State) -> bool:
     return (
-        (
-            state.scope.queued_generation is None
-            or state.scope.queued_generation <= state.scope.generation
-        )
-        and (
-            state.scope.desired_generation is None
-            or state.scope.desired_generation <= state.scope.generation
-        )
-        and (
-            state.scope.active_generation is None
-            or state.scheduler.busy
-            and state.scope.active_generation <= state.scope.generation
-        )
+        state.scope.source_generation is None
+        or state.scope.source_generation <= state.scope.generation
+    ) and (
+        state.scope.published_capture_generation is None
+        or state.scope.published_capture_generation <= state.scope.generation
+    )
+
+
+@claim
+def source_boundary_classifies_all_prior_tickets(state: State, event: Event, ticket: int) -> None:
+    assume(event.kind == "request")
+    assume(ticket <= state.scope.generation)
+    assume(event.source_signature is not None)
+    requested = step(state, event).state.scope
+    assert belongs_to_source(ticket, requested.source_generation) == (
+        state.scope.source_signature == event.source_signature
+        and state.scope.source_generation is not None
+        and ticket >= state.scope.source_generation
+    )
+    assert requested.source_generation is not None
+
+
+@claim
+def release_and_reopen_exclude_every_prior_ticket(state: State, ticket: int, event: Event) -> None:
+    assume(event.kind in ("release", "reset", "unavailable", "playback_end"))
+    assume(ticket <= state.scope.generation)
+    released = step(state, event).state
+    reopened = step(released, Event("request", source_signature=state.scope.source_signature))
+    assert not belongs_to_source(ticket, released.scope.source_generation)
+    assert not belongs_to_source(ticket, reopened.state.scope.source_generation)
+
+
+@claim
+def only_the_live_queued_generation_can_start(state: State, ticket: Optional[int]) -> None:
+    scheduled = step(state, Event("schedule", ticket_generation=ticket))
+    assert scheduled.effects.start == (
+        state.scope.source_generation is not None
+        and state.scope.queued
+        and state.scope.generation == ticket
+        and not state.scheduler.busy
+        and not state.scope.waiting
+    )
+
+
+@claim
+def replacement_retires_current_marker_without_dropping_plot(revision: int) -> None:
+    cached = step(initial_state(), Event("request", revision=revision, cache_available=True))
+    fresh = step(cached.state, Event("request", revision=revision + 1))
+    assert (
+        status(cached.state.scope, revision, True).status == "current"
+        and fresh.state.scope.generation == cached.state.scope.generation + 1
+        and fresh.state.scope.queued
+        and fresh.state.scope.published_capture_generation == cached.state.scope.generation
+        and not fresh.state.scope.published_for_demand
+        and status(fresh.state.scope, revision + 1, True).status == "updating"
+    )
+
+
+@claim
+def unavailable_error_is_scoped_to_revision(revision: int, error: str) -> None:
+    failed = step(initial_state(), Event("unavailable", revision=revision, error=error))
+    assert (
+        failed.state.scope.source_generation is None
+        and status(failed.state.scope, revision, True).status == "error"
+        and status(failed.state.scope, revision + 1, True).status == "updating"
     )
 
 
@@ -61,9 +137,8 @@ def live_acquisition_requires_unchanged_inputs(
 ) -> None:
     assert acquire(scope, generation, epoch, observed) == (
         scope.active_generation == generation
-        and scope.desired_generation is not None
         and scope.source_generation is not None
-        and scope.active_source_generation == scope.source_generation
+        and generation >= scope.source_generation
         and scope.capture_signature == observed.signature
         and scope.active_capture_signature == observed.signature
         and observed.epoch == epoch
@@ -224,15 +299,14 @@ def playback_failure_withdraws_only_the_failing_editor(
 
 @claim
 def playback_pins_only_the_matching_active_source(scope: ScopeState, owner: int) -> None:
-    assume(scope.desired_generation is not None)
+    assume(scope.source_generation is not None)
     assume(scope.capture_signature is not None)
     assume(scope.failure_error is None)
     result = playback_admission(scope, False, owner, None, False, False)
     matches = (
         scope.active_generation == owner
         and scope.active_capture_signature == scope.capture_signature
-        and scope.source_generation is not None
-        and scope.active_source_generation == scope.source_generation
+        and owner >= scope.source_generation
     )
     assert (
         (result.pin_signature == scope.capture_signature) == matches
@@ -263,7 +337,7 @@ def playback_cannot_capture_outside_the_opening_turn(
     request = step(
         initial_state(), Event("request", capture_signature="pixels", source_signature="source")
     )
-    ticket = request.state.scope.desired_generation
+    ticket = request.state.scope.generation
     result = step(
         request.state,
         Event(
@@ -288,7 +362,7 @@ def unresolved_playback_failure_releases_the_pin(revision: int) -> None:
     request = step(
         initial_state(), Event("request", capture_signature="pixels", source_signature="source")
     )
-    ticket = request.state.scope.desired_generation
+    ticket = request.state.scope.generation
     active = step(
         request.state,
         Event(
@@ -318,7 +392,7 @@ def stopped_capture_cannot_pin_or_publish_after_restart() -> None:
     request = step(
         initial_state(), Event("request", capture_signature="pixels", source_signature="source")
     )
-    ticket = request.state.scope.desired_generation
+    ticket = request.state.scope.generation
     active = step(request.state, Event("schedule", ticket_generation=ticket))
     stopped = step(active.state, Event("playback_end"))
     restart = step(
@@ -334,7 +408,7 @@ def stopped_capture_cannot_pin_or_publish_after_restart() -> None:
         and not late.effects.publish
         and not late.effects.retain_samples
         and not late.effects.release_playback
-        and late.state.scope.published_current_generation is None
+        and not late.state.scope.published_for_demand
     )
 
 
@@ -354,284 +428,12 @@ def frozen_playback_analysis_is_presented_as_updating(
 def stopping_playback_withdraws_demand_and_retains_last_display(state: State) -> None:
     stopped = step(state, Event("playback_end"))
     assert (
-        stopped.state.scope.desired_generation is None
-        and stopped.state.scope.published_current_generation is None
+        stopped.state.scope.source_generation is None
+        and not stopped.state.scope.published_for_demand
         and stopped.state.scope.published_capture_generation
         == state.scope.published_capture_generation
         and not stopped.effects.clear
         and not stopped.effects.start
-    )
-
-
-@claim
-def derived_request_does_not_enqueue_capture(state: State) -> None:
-    assume(
-        state.scope.desired_generation is None
-        or state.scope.capture_signature != "input"
-        or state.scope.source_signature != "input"
-        or state.scope.analysis_signature != "grade"
-        or state.scope.revision != 1
-    )
-    transition = step(
-        state,
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="grade",
-            ready=True,
-            revision=1,
-        ),
-    )
-    assert (
-        transition.effects.evaluate_derived
-        and not transition.effects.enqueue
-        and transition.state.scope.queued_generation is None
-        and transition.state.scheduler == state.scheduler
-    )
-
-
-@claim
-def stale_derived_result_is_inert(
-    state: State,
-    generation: int,
-    capture: str,
-    source: str,
-    analysis: str,
-    revision: int,
-) -> None:
-    assume(state.scope.desired_generation is None or state.scope.desired_generation != generation)
-    transition = step(
-        state,
-        Event(
-            "derived_result",
-            ticket_generation=generation,
-            capture_signature=capture,
-            source_signature=source,
-            analysis_signature=analysis,
-            revision=revision,
-            success=True,
-        ),
-    )
-    assert transition == Transition(state, Effects())
-
-
-@claim
-def matching_derived_result_publishes_current(revision: int) -> None:
-    requested = step(
-        initial_state(),
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="grade",
-            ready=True,
-            revision=revision,
-        ),
-    )
-    generation = requested.state.scope.desired_generation
-    result = step(
-        requested.state,
-        Event(
-            "derived_result",
-            ticket_generation=generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="grade",
-            revision=revision,
-            success=True,
-        ),
-    )
-    assert result.effects.publish and status(result.state.scope, revision, True).status == "current"
-
-
-@claim
-def older_analysis_result_publishes_retained(revision: int) -> None:
-    first = step(
-        initial_state(),
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            ready=True,
-            revision=revision,
-        ),
-    )
-    latest = step(
-        first.state,
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="latest",
-            source_generation=7,
-            analysis_generation=2,
-            ready=True,
-            revision=revision + 1,
-        ),
-    )
-    result = step(
-        latest.state,
-        Event(
-            "derived_result",
-            ticket_generation=latest.state.scope.desired_generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            success=True,
-            revision=revision + 1,
-        ),
-    )
-    assert (
-        result.effects.publish
-        and result.state.scope.published_analysis_generation == 1
-        and result.state.scope.published_current_generation is None
-        and status(result.state.scope, revision + 1, True).status != "current"
-    )
-
-
-@claim
-def different_source_generation_result_is_inert(revision: int) -> None:
-    first = step(
-        initial_state(),
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            ready=True,
-            revision=revision,
-        ),
-    )
-    latest = step(
-        first.state,
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="latest",
-            source_generation=8,
-            analysis_generation=2,
-            ready=True,
-            revision=revision + 1,
-        ),
-    )
-    result = step(
-        latest.state,
-        Event(
-            "derived_result",
-            ticket_generation=latest.state.scope.desired_generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            success=True,
-            revision=revision + 1,
-        ),
-    )
-    assert result == Transition(latest.state, Effects())
-
-
-@claim
-def older_than_displayed_analysis_result_is_inert(revision: int) -> None:
-    first = step(
-        initial_state(),
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            ready=True,
-            revision=revision,
-        ),
-    )
-    latest = step(
-        first.state,
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="latest",
-            source_generation=7,
-            analysis_generation=2,
-            ready=True,
-            revision=revision + 1,
-        ),
-    )
-    displayed = step(
-        latest.state,
-        Event(
-            "derived_result",
-            ticket_generation=latest.state.scope.desired_generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="latest",
-            source_generation=7,
-            analysis_generation=2,
-            success=True,
-            revision=revision + 1,
-        ),
-    )
-    result = step(
-        displayed.state,
-        Event(
-            "derived_result",
-            ticket_generation=latest.state.scope.desired_generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="older",
-            source_generation=7,
-            analysis_generation=1,
-            success=True,
-            revision=revision + 1,
-        ),
-    )
-    assert result == Transition(displayed.state, Effects())
-
-
-@claim
-def failed_derived_result_is_visible_and_not_published(revision: int) -> None:
-    requested = step(
-        initial_state(),
-        Event(
-            "derived_request",
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="grade",
-            ready=True,
-            revision=revision,
-        ),
-    )
-    generation = requested.state.scope.desired_generation
-    result = step(
-        requested.state,
-        Event(
-            "derived_result",
-            ticket_generation=generation,
-            capture_signature="input",
-            source_signature="input",
-            analysis_signature="grade",
-            revision=revision,
-            error="GPU unavailable",
-            success=False,
-        ),
-    )
-    readout = status(result.state.scope, revision, True)
-    assert (
-        not result.effects.publish
-        and readout.status == "error"
-        and readout.error == "GPU unavailable"
-        and not readout.show_plot
     )
 
 
@@ -665,8 +467,9 @@ def busy_scheduler_rejects_start(state: State, generation: int) -> None:
 def waiting_scope_does_not_reserve_capture_slot(state: State, generation: int) -> None:
     assume(state.scope.waiting)
     assume(not state.scheduler.busy)
-    assume(state.scope.queued_generation == generation)
-    assume(state.scope.desired_generation == generation)
+    assume(state.scope.queued)
+    assume(state.scope.source_generation is not None)
+    assume(state.scope.generation == generation)
     transition = step(state, Event("schedule", ticket_generation=generation))
     assert transition == Transition(state, Effects())
 
@@ -700,7 +503,7 @@ def superseded_analysis_failure_resumes_latest_with_same_pixels(revision: int) -
             revision=revision,
         ),
     )
-    generation = linear.state.scope.desired_generation
+    generation = linear.state.scope.generation
     running = step(linear.state, Event("schedule", ticket_generation=generation))
     tone = step(
         running.state,
@@ -727,7 +530,9 @@ def superseded_analysis_failure_resumes_latest_with_same_pixels(revision: int) -
         result.effects == Effects(enqueue=True, retain_samples=True)
         and not result.state.scheduler.busy
         and result.state.scope.active_generation is None
-        and result.state.scope.queued_generation == tone.state.scope.desired_generation
+        and result.state.scope.queued
+        and result.state.scope.source_generation is not None
+        and result.state.scope.generation == tone.state.scope.generation
         and result.state.scope.failure_error is None
     )
 
@@ -850,8 +655,8 @@ def uncached_capture_waits_for_gpu_reservation() -> None:
 
 @claim
 def evicted_samples_require_restoring_capture_resources(scope: ScopeState) -> None:
-    assume(scope.desired_generation is not None)
-    assume(scope.queued_generation == scope.desired_generation)
+    assume(scope.source_generation is not None)
+    assume(scope.queued)
     evicted = scheduler_decision(
         scope,
         SchedulerEvent(
@@ -904,7 +709,7 @@ def another_scopes_worker_is_arbitrated_by_the_shared_scheduler() -> None:
             gpu_reserved=True,
             capture_ready=True,
             worker_generation=9,
-            ticket_generation=requested.state.scope.desired_generation,
+            ticket_generation=requested.state.scope.generation,
             worker_matches=False,
         ),
     )
@@ -917,7 +722,7 @@ def another_scopes_worker_is_arbitrated_by_the_shared_scheduler() -> None:
             gpu_reserved=True,
             capture_ready=True,
             worker_generation=9,
-            ticket_generation=requested.state.scope.desired_generation,
+            ticket_generation=requested.state.scope.generation,
             worker_matches=False,
             worker_is_analysis=True,
         ),
@@ -931,7 +736,7 @@ def another_scopes_worker_is_arbitrated_by_the_shared_scheduler() -> None:
             gpu_reserved=True,
             capture_ready=True,
             worker_generation=9,
-            ticket_generation=requested.state.scope.desired_generation,
+            ticket_generation=requested.state.scope.generation,
             worker_matches=True,
         ),
     )
@@ -1004,7 +809,7 @@ def owner_poll_is_reachable() -> None:
     )
     active = step(
         requested.state,
-        Event("schedule", ticket_generation=requested.state.scope.desired_generation),
+        Event("schedule", ticket_generation=requested.state.scope.generation),
     )
     decision = scheduler_decision(
         active.state.scope,
@@ -1025,14 +830,17 @@ def preempted_capture_resumes_pending_demand(
     desired: int,
 ) -> None:
     assume(state.scope.active_generation == generation)
-    assume(state.scope.desired_generation == desired)
-    assume(state.scope.queued_generation is None)
-    assume(state.scope.published_current_generation is None)
+    assume(state.scope.source_generation is not None)
+    assume(state.scope.generation == desired)
+    assume(not state.scope.queued)
+    assume(not state.scope.published_for_demand)
     transition = step(state, Event("deferred", ticket_generation=generation, resume=True))
     assert (
         not transition.state.scheduler.busy
         and transition.state.scope.active_generation is None
-        and transition.state.scope.queued_generation == desired
+        and transition.state.scope.queued
+        and transition.state.scope.source_generation is not None
+        and transition.state.scope.generation == desired
         and transition.effects.enqueue
         and not transition.effects.publish
     )
@@ -1041,7 +849,7 @@ def preempted_capture_resumes_pending_demand(
 @claim
 def preempted_playback_capture_requires_frozen_pixels(state: State, generation: int) -> None:
     assume(state.scope.active_generation == generation)
-    assume(state.scope.desired_generation is not None)
+    assume(state.scope.source_generation is not None)
     missing = step(
         state, Event("deferred", ticket_generation=generation, resume=True, playback_active=True)
     )
@@ -1064,8 +872,8 @@ def preempted_playback_capture_requires_frozen_pixels(state: State, generation: 
         missing.effects == Effects(release_playback=True)
         and not missing.state.scheduler.busy
         and missing.state.scope.active_generation is None
-        and released.state.scope.desired_generation is None
-        and released.state.scope.queued_generation is None
+        and released.state.scope.source_generation is None
+        and not released.state.scope.queued
         and not pinned.effects.release_playback
         and stale == Transition(state, Effects())
     )
@@ -1074,13 +882,13 @@ def preempted_playback_capture_requires_frozen_pixels(state: State, generation: 
 @claim
 def retired_capture_cannot_resume_released_demand(state: State, generation: int) -> None:
     assume(state.scope.active_generation == generation)
-    assume(state.scope.desired_generation is None)
-    assume(state.scope.queued_generation is None)
+    assume(state.scope.source_generation is None)
+    assume(not state.scope.queued)
     transition = step(state, Event("deferred", ticket_generation=generation, resume=True))
     assert (
         not transition.state.scheduler.busy
         and transition.state.scope.active_generation is None
-        and transition.state.scope.queued_generation is None
+        and not transition.state.scope.queued
         and transition.effects == Effects()
     )
 
@@ -1088,22 +896,22 @@ def retired_capture_cannot_resume_released_demand(state: State, generation: int)
 @claim
 def released_capture_is_not_analyzable(scope: ScopeState, generation: int) -> None:
     assume(scope.active_generation == generation)
-    assume(scope.desired_generation is None)
+    assume(scope.source_generation is None)
     assert not result_current(scope, generation)
 
 
 @claim
 def replacement_source_capture_is_not_analyzable(scope: ScopeState, generation: int) -> None:
     assume(scope.active_generation == generation)
-    assume(scope.desired_generation is not None)
-    assume(scope.source_generation != scope.active_source_generation)
+    assume(scope.source_generation is not None)
+    assume(generation < scope.source_generation)
     assert not result_current(scope, generation)
 
 
 @claim
 def duplicate_release_does_not_replay_cancellation(state: State) -> None:
     assume(state.scope.active_generation is not None)
-    assume(state.scope.desired_generation is None)
+    assume(state.scope.source_generation is None)
     transition = step(state, Event("release"))
     assert not transition.effects.cancel
 
@@ -1114,8 +922,8 @@ def duplicate_unavailable_does_not_replay_effects(
     revision: int,
     error: str,
 ) -> None:
-    assume(state.scope.desired_generation is None)
-    assume(state.scope.failure_revision == revision)
+    assume(state.scope.source_generation is None)
+    assume(state.scope.revision == revision)
     assume(state.scope.failure_error == error)
     transition = step(state, Event("unavailable", revision=revision, error=error))
     assert transition == Transition(state, Effects())
@@ -1139,7 +947,7 @@ def opening_capture_can_become_a_frozen_input() -> None:
     request = step(
         initial_state(), Event("request", capture_signature="pixels", source_signature="source")
     )
-    ticket = request.state.scope.desired_generation
+    ticket = request.state.scope.generation
     opening = playback_admission(request.state.scope, False, None, None, False, True)
     active = step(
         request.state,
@@ -1167,7 +975,7 @@ def playback_can_release_a_preempted_capture_without_requeue() -> None:
             analysis_signature="tone",
         ),
     )
-    generation = requested.state.scope.desired_generation
+    generation = requested.state.scope.generation
     active = step(requested.state, Event("schedule", ticket_generation=generation))
     started = step(active.state, Event("started", ticket_generation=generation))
     retired = step(
@@ -1179,7 +987,7 @@ def playback_can_release_a_preempted_capture_without_requeue() -> None:
         and started.effects.remove_queue
         and retired.effects.release_playback
         and not retired.effects.enqueue
-        and retired.state.scope.queued_generation is None
+        and not retired.state.scope.queued
     )
 
 
@@ -1196,7 +1004,7 @@ def analysis_worker_can_retire() -> None:
     )
     active = step(
         requested.state,
-        Event("schedule", ticket_generation=requested.state.scope.desired_generation),
+        Event("schedule", ticket_generation=requested.state.scope.generation),
     )
     decision = scheduler_decision(
         active.state.scope,
@@ -1249,7 +1057,7 @@ def coalesce_unrelated_appearance(scope: ScopeState, analysis: str) -> None:
 
 @mutation(_capture_owner, detects=(stopped_capture_cannot_pin_or_publish_after_restart,))
 def stale_worker_can_pin_reopened_scope(scope: ScopeState) -> None:
-    change(scope.active_source_generation == scope.source_generation, to=True)
+    change(belongs_to_source(scope.active_generation, scope.source_generation), to=True)
 
 
 @mutation(step, detects=(playback_cannot_capture_outside_the_opening_turn,))

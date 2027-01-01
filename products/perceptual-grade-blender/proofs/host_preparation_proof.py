@@ -69,7 +69,7 @@ def yielded_lane_checks_blocked_ownership(state: State) -> None:
 @claim
 def claim_requires_selected_live_demand(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].claim or (
+    assert out[1].action != "claim" or (
         state.phase == "queued"
         and event.kind == "select"
         and event.selected
@@ -103,7 +103,7 @@ def stale_owner_events_are_inert(state: State, event: Event) -> None:
 @claim
 def poll_requires_live_owner(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].poll or (
+    assert out[1].action not in ("poll", "cancel_and_poll") or (
         event.current
         and event.kind == "turn"
         and state.phase in ("running", "previewed", "cancelling")
@@ -113,7 +113,7 @@ def poll_requires_live_owner(state: State, event: Event) -> None:
 @claim
 def preview_requires_progressive_active_writer(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].preview or (
+    assert out[1].action != "preview" or (
         state.phase == "running"
         and event.kind == "preview"
         and event.progressive
@@ -134,18 +134,18 @@ def shared_preview_is_not_cancelled(state: State, event: Event) -> None:
         and not event.preempt
     )
     out = step(state, event)
-    assert out == (state, Effects(poll=True))
+    assert out == (state, Effects("poll"))
 
 
 @claim
 def cooperative_cancellation_is_sent_once(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].cancel or (
+    assert out[1].action not in ("cancel", "cancel_and_poll") or (
         state.phase in ("running", "previewed")
         and event.current
         and event.cancellable
         and out[0].phase == "cancelling"
-        and not out[1].release
+        and out[1].action not in ("release", "release_and_requeue")
     )
 
 
@@ -155,16 +155,16 @@ def superseded_preview_retires_before_replacement(state: State, event: Event) ->
     assume(event.kind == "turn" and event.current and not event.demanded)
     out = step(state, event)
     assert out == (
-        (State("cancelling"), Effects(cancel=True, poll=True))
+        (State("cancelling"), Effects("cancel_and_poll"))
         if event.cancellable
-        else (State("interrupted"), Effects(close=True))
+        else (State("interrupted"), Effects("close"))
     )
 
 
 @claim
 def release_requires_confirmed_retirement(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].release or (
+    assert out[1].action not in ("release", "release_and_requeue") or (
         event.current
         and event.kind == "closed"
         and state.phase in ("finishing", "interrupted", "failing", "blocked")
@@ -184,16 +184,16 @@ def blocked_writer_only_retries_retirement(state: State, event: Event) -> None:
     assume(state.phase == "blocked")
     out = step(state, event)
     assert out == (
-        (State("retired"), Effects(release=True))
+        (State("retired"), Effects("release"))
         if event.current and event.kind == "closed"
-        else (state, Effects(close=event.current and event.kind == "turn"))
+        else (state, Effects("close" if event.current and event.kind == "turn" else None))
     )
 
 
 @claim
 def resume_requires_live_demand_and_retirement(state: State, event: Event) -> None:
     out = step(state, event)
-    assert not out[1].enqueue or (
+    assert out[1].action not in ("enqueue", "release_and_requeue") or (
         (
             state.phase == "new"
             and event.kind == "submit"
@@ -201,7 +201,7 @@ def resume_requires_live_demand_and_retirement(state: State, event: Event) -> No
             or state.phase == "interrupted"
             and event.current
             and event.kind == "closed"
-            and out[1].release
+            and out[1].action == "release_and_requeue"
         )
         and event.admitted
         and event.demanded
@@ -217,7 +217,7 @@ def only_retired_full_results_can_succeed(state: State, event: Event) -> None:
         and event.admitted
         and event.kind == "closed"
         and state.phase == "finishing"
-        and out[1].release
+        and out[1].action == "release"
     )
 
 
@@ -226,7 +226,7 @@ def full_result_wins_cancellation_race(state: State, event: Event) -> None:
     assume(state.phase == "cancelling")
     assume(event.current and event.kind == "full")
     out = step(state, event)
-    assert out == (State("finishing"), Effects(close=True))
+    assert out == (State("finishing"), Effects("close"))
 
 
 @claim
@@ -247,11 +247,11 @@ def returning_demand_resumes_after_cancellation() -> None:
     ack = step(cancel[0], Event("cancelled", current=True))
     resume = step(ack[0], Event("closed", current=True, admitted=True, demanded=True))
     assert (
-        claim_result[1].claim
-        and preview[1].preview
-        and cancel[1].cancel
-        and ack[1].close
-        and resume == (State("queued"), Effects(enqueue=True, release=True))
+        claim_result[1].action == "claim"
+        and preview[1].action == "preview"
+        and cancel[1].action == "cancel_and_poll"
+        and ack[1].action == "close"
+        and resume == (State("queued"), Effects("release_and_requeue"))
     )
 
 
@@ -268,10 +268,10 @@ def blocked_owner_released_without_second_completion() -> None:
     retry = step(failed[0], Event("turn", current=True))
     retired = step(retry[0], Event("closed", current=True))
     assert (
-        full[1].close
+        full[1].action == "close"
         and failed[1].complete == "failure"
-        and retry[1].close
-        and retired == (State("retired"), Effects(release=True))
+        and retry[1].action == "close"
+        and retired == (State("retired"), Effects("release"))
     )
 
 
@@ -287,9 +287,25 @@ def claim_unselected_work(event: Event) -> None:
 
 @mutation(_retirement, detects=(failed_close_retains_ownership,))
 def release_on_failed_close() -> None:
-    change(Effects(complete="failure"), to=Effects(release=True, complete="failure"))
+    change(Effects(complete="failure"), to=Effects("release", complete="failure"))
 
 
 @mutation(_retirement, detects=(resume_requires_live_demand_and_retirement,))
 def resume_without_demand(event: Event) -> None:
     change(event.demanded, to=True)
+
+
+@claim
+def writer_phases_are_distinguishable(first: State, second: State) -> None:
+    assume(first.phase != second.phase)
+    submit = Event("submit", admitted=True, demanded=True)
+    select = Event("select", admitted=True, demanded=True, available=True, selected=True)
+    turn = Event("turn", current=True)
+    preview = Event("preview", current=True, admitted=True, progressive=True)
+    closed = Event("closed", current=True, admitted=True, demanded=True)
+    submit_differs = step(first, submit)[1] != step(second, submit)[1]
+    select_differs = step(first, select)[1] != step(second, select)[1]
+    turn_differs = step(first, turn)[1] != step(second, turn)[1]
+    preview_differs = step(first, preview)[1] != step(second, preview)[1]
+    closed_differs = step(first, closed)[1] != step(second, closed)[1]
+    assert submit_differs or select_differs or turn_differs or preview_differs or closed_differs

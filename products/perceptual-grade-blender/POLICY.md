@@ -27,6 +27,10 @@ change takes precedence. A failed restoration retains
 the obligation to recover the original links, mode and scene state. Confirmed
 replacement of the native owner permits the probe to discard its obsolete
 references. A failed timer removal can retry without replaying graph edits.
+The recording keeps the index of the phase whose link reset was admitted.
+It derives the pass and named condition from that index, starting with
+pass 1, `live_connected`. A pending phase change leaves the recorded
+condition intact until the next link reset.
 
 Preparation stores only optional desired and running signatures. While one
 snapshot prepares, each request replaces the newest demand. Completion retires
@@ -72,17 +76,55 @@ request can restart once the writer has retired. A failed close settles the
 logical request with an error and keeps the slot occupied until a successful
 close or confirmed backend shutdown. Retirement retries leave the scheduler
 free to deliver failures. GPU capture still requires physical retirement.
+The writer returns one operation and an optional logical completion. A combined
+cancel and poll operation polls only after cancellation succeeds. Requeue
+releases the previous slot first under the same locks.
 
 Bake and Gizmo use the same capture ownership policy for each helper attempt.
 An exception from polling is a logical failure. Only a positive retirement
 observation for the same attempt releases its snapshot or permits a restart.
 The adapter retains the result until then, retries failed cancellation and
 checks retirement again after unreadable observations. Bake can still accept
-a successful result that races with a cooperative pause.
+a successful result that races with a cooperative pause. A cancellation retry
+also inspects retirement even if cancellation throws. The two policies have
+different retry obligations. Their proofs distinguish every pair of writer
+phases and every pair of capture phases by the effects of specific events.
 
 Promoted consistency tasks inherit ordering from the requesting plot. The
 scheduler addresses pause effects to the actual owner. The scope adapter
 reconciles queued work when cached samples are evicted.
+
+Each scheduler effect names one operation and, for task work, one submission.
+Selection without a runnable target returns an empty effect. Withdrawal
+removes the exact submission before invoking its pause callback. Completion
+releases its reservations without pausing. When work fails, the original
+owner receives both a possible pause error and the work error, even if the
+pause callback submits a replacement. Preview yield releases the group and
+assigns a fresh serial together.
+
+The scheduler assigns a fresh serial to each submission and each cooperative
+preview yield. A task's first serial identifies its service until withdrawal.
+Replacing that task preserves the 100 ms preview deadline, and a later
+submission after withdrawal starts a new turn. A task has one due time.
+A wake or a frame boundary can bypass an ordinary polling delay. Failed work
+keeps its backoff until the deadline, with retries capped at 3.2 seconds.
+
+Each input plot's generation identifies its latest request while a source generation
+is present. Releasing the editor clears demand and keeps the counter so a
+reopened editor cannot accept old work. Only the latest request can be queued.
+Replacing its ticket preserves queue position. Removing and rejoining the
+queue requires a new turn. The worker and displayed capture keep their own
+generations because either can lag behind demand. A cached or matching result
+marks the plot as published for that demand. An unavailable source keeps
+the error revision without keeping a live request.
+
+The source generation is the first ticket of the current uninterrupted source.
+Issued tickets at or above that boundary belong to it. A replacement or reopen
+starts strictly above all previously issued tickets, even when the original
+signature returns. This rule applies to the active and displayed captures.
+The scheduler's busy reservation spans all editors, including intervals in
+which the host is creating a handle or handing pixels to the analysis worker.
+The publication decision uses only the current receipt and has no state.
 
 The plot capture policy checks the active request, live route, source
 identities, capture epoch and upstream readiness on both sides of a direct
@@ -100,6 +142,15 @@ The Tone histogram and Appearance Distribution receive the same
 invalidation. Reusing an analysis requires matching source, source generation,
 capture and analysis signatures.
 
+Appearance Distribution owns a separate demand and ordered display receipt.
+It consumes the input analysis without scheduling a second capture. Its
+revision and request ticket reject stale deliveries. Its analysis generation
+prevents an older result from replacing a newer plot. A redraw between input
+publication and distribution refresh can show a retained distribution. Both
+Tone plots must agree on source, capture, settings and analysis generation
+before the distribution can be current. Playback end keeps the plot and clears
+its ordering for the next demand.
+
 Gizmo playback begins and ends once per scene. Each editor can freeze cached
 samples or retain the exact worker producing its input. A compatible earlier
 capture can replace a queued frame after the editor releases that demand.
@@ -109,14 +160,16 @@ without usable samples releases both Tone plots. Frozen plots remain marked
 as updating. Stopping playback releases the pin and allows fresh demand.
 
 Per-node policy stores desired and last-applied kernel signatures, the current
-preparation correlation signature, applied quality, gesture state, and an
-optional current error. The runtime retains ordered Stack Grade IDs and sends
+preparation correlation signature, applied quality, gesture and inspection
+state, and an optional current error. The runtime retains ordered Stack Grade IDs and sends
 scalar observations for stack changes and referenced Grade edits. The policy
 decides whether settings need preparation, whether those observations authorize
 reconciliation, whether an async receipt may authorize a kernel build, and
-derives current, preview, pending, or error presentation. Blender translates
-host and runtime receipts into policy events and applies only effects the
-reducer returns. A last-good kernel remains visible as an updating preview until
+derives current, preview, pending, or error presentation. Each transition
+authorizes at most one of preparation, build, rebuild and disposal. Presentation
+and inspection can still be reapplied when the logical state is unchanged.
+Blender translates host and runtime receipts into policy events and applies
+only effects the reducer returns. A last-good kernel remains visible as an updating preview until
 replacement. When none exists, pending policy allows an identity placeholder. Only an exact
 full-quality current installation is ready for rendering. A current failure
 selects magenta output until a new request. Reducer effects alone authorize
@@ -163,11 +216,14 @@ contracts.
 Protocol version 2 and the session field are shared by the host and worker.
 Every frame carries the helper owner's session UUID; the initial worker hello
 also carries the protocol version and a random token checked by the host. Work
-receipts carry a numeric job ID. The reducer correlates those IDs with its
-separate startup probe and active-work identities, while timeout receipts must
-match the current deadline stage. Helper effects are named scalar
-authorizations. The runtime translates them into the established command order,
-which runtime tests cover.
+receipts carry a numeric job ID. The reducer owns at most one job. Its role
+distinguishes a queued startup probe, a dispatched probe and ordinary work.
+This distinction survives shutdown until physical exit. A queued probe cannot
+send a result. Timeout receipts must match the current deadline stage.
+Helper policy returns an ordered tuple of commands. It installs the deadline
+before process control, publishes a completed job before dispatching its
+successor, and settles the owner and queue before cleanup. The runtime consumes
+these commands in order and rechecks dispatch authority after callbacks.
 
 Resource policy decides adoption from native observations and sequences disposal
 through subscription fencing, detachment, cache eviction, and fresh eligibility
@@ -175,6 +231,11 @@ checks. Native deletion requires zero users and successful cache invalidation.
 An invalid wrapper can authorize eviction, never another native deletion. Native
 counts and host identities remain observations rather than a duplicate Python
 ownership ledger.
+Direct retirement and the receipt of a detach operation both require a
+fresh observation, even if detachment partly failed. Retaining a fallback
+for undo and removing an eligible resource are final actions. The consumer
+executes these actions and records any exception before it stops. No later
+receipt can authorize another operation.
 
 The resource policy also classifies installed kernels. For a direct Grade,
 the graph and preparation signatures come from one settings snapshot. The
@@ -219,9 +280,11 @@ ordinary output selections and no outstanding frame or Bake work release
 the startup fence.
 
 Render preflight policy correlates a ticket with the exact native render
-lease, scene, frame, subframe and published Grade signature. The adapter
-observes ticket identity, queue membership and native activity under the
-gate's synchronization rules. A waiting worker can defer before admission.
+lease, scene, frame, subframe and published Grade signature. The ticket
+identifies the lease by its epoch. Its terminal state owns the diagnostic,
+and the waiting thread receives the original exception when available.
+The gate checks ticket identity, queue membership and native activity
+under its lock. A waiting worker can defer before admission.
 Inline render callbacks require immediate service of their own ticket. A
 live failure requests visible error output before delivery. Every frame
 requires fresh validation of native graphs and effective output bindings.
@@ -247,13 +310,18 @@ node reports that protection is unconfirmed. The magenta message requires
 verification of the actual error graph.
 
 Viewer freshness is tracked per scene and live Compositor node. A successful
-evaluation acknowledges only the generations in its start snapshot. Every
+evaluation acknowledges only the generations in its start snapshot. Between
+main-thread collections each scene retains the first successful snapshot
+at the highest epoch newer than its collected snapshot. Failures and late
+receipts cannot displace it. Only collection changes visible freshness. Every
 visible scene must match. Incomplete membership or visibility observations
 retain bindings and keep the presentation pending. Reattachment and a retry
 after a failed evaluation request allocate new generations. Rollback is
 conditional on the binding still belonging to the failed transaction.
 
 Parameter publication stages and packs the inactive bank before selecting it.
+The fixed slots `BANK_A` and `BANK_B` use native selector indices 0 and 1.
+Either slot can be active.
 A damaged active bank requires verified error groups on all affected readers
 before repair. Delivery checks the selector and the installed signatures on
 every current reader, including previews. Losing publication authority stops
@@ -267,7 +335,11 @@ accepting a successful pack.
 Bake policy bounds accepted requests and authorizes enqueue, helper start,
 cancellation, publication, activation, rollback, and retirement. The accepted
 request signature remains in policy state, while later policy events are scoped
-to that request by the manager. The execution runtime correlates receipts by
+to that request by the manager. Closure and changed inputs share one withdrawal
+rule. Matching inputs leave the request alone. A cancelling worker keeps the
+accepted signature, and withdrawing a publishing or activating request clears
+its signature so the native receipt must roll back.
+The execution runtime correlates receipts by
 session and job ID. The manager validates the result signature before reporting
 completion. Each request writes `bake.exr` in a unique artifact directory.
 Preparing the kernels schedules an inspection. Under the publication gate
@@ -373,6 +445,23 @@ effects, and return observations. Native hit testing, event delivery, resource
 validity, clean packing, GPU behavior, and thread affinity still require adapter
 and installed-Blender tests. These proofs do not establish those host premises
 or replace the real widget, save-dialog, and populated-Stack acceptance tests.
+
+## Policy representation
+
+The counts below measure stored fields or returned effects per transition.
+A smaller effect record restricts combinations of permissions. It does not
+imply that any lifecycle phases were interchangeable.
+
+| Policy | Previous representation | Current representation |
+| --- | --- | --- |
+| Input capture | 17 state fields | 13 state fields |
+| Appearance Distribution | Same 17 fields as capture | 10 state fields |
+| Capture publication | 4 unchanged state fields | Stateless decision |
+| Helper | 16 effect fields | 1 ordered command sequence |
+| Host preparation | 8 effect fields | 1 operation and 1 completion |
+| Capture ownership | 4 effect flags | 1 operation |
+| Grade node | 8 effect fields and 2 reducer layers | 6 effect fields and 1 reducer |
+| Bake | 2 withdrawal branches | 1 withdrawal rule, same 2 state fields |
 
 ## Working on a Grade proof
 

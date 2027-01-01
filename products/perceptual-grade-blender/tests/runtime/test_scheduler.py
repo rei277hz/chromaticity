@@ -73,7 +73,8 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(self.scheduler.has("scope"))
 
     def test_policy_denial_preserves_task_on_withdrawal(self):
-        self.submit("grade", "consistency", action=lambda: 1.0, resources=("gpu",))
+        self.submit("grade", "consistency", action=lambda: 1.0, resources=("gpu",),
+                    pause_group="preparation")
         self.scheduler.advance()
 
         with self.deny_policy_event("withdraw"):
@@ -81,6 +82,45 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertTrue(self.scheduler.has("grade"))
         self.assertEqual(self.scheduler.resources("grade"), ("gpu",))
+        self.assertEqual(self.scheduler._group_last["preparation"], "grade")
+
+    def test_denied_settlement_keeps_task_and_resource_ownership(self):
+        self.submit("grade", "consistency", resources=("gpu",), pause_group="preparation")
+        with self.deny_policy_event("settle"):
+            self.scheduler.advance()
+        task = self.scheduler._tasks["grade"]
+        self.assertIs(self.scheduler._group_owners["preparation"], task)
+        self.assertIs(self.scheduler._resource_owners["gpu"], task)
+        self.scheduler.advance()
+        self.assertFalse(self.scheduler.has("grade"))
+        self.assertFalse(self.scheduler._group_owners)
+        self.assertFalse(self.scheduler._resource_owners)
+
+    def test_denied_preview_yield_preserves_owner_and_order(self):
+        def yield_turn():
+            with self.deny_policy_event("yield_preview"):
+                self.events.append(self.scheduler.yield_preview_to_waiting_task())
+            return .1
+
+        self.submit("first", "consistency", image_preview=True, action=yield_turn,
+                    pause_group="preparation")
+        self.submit("second", "consistency", image_preview=True)
+        first = self.scheduler._tasks["first"]
+        serial = first.serial
+        self.scheduler.advance()
+        self.assertEqual(self.events, [False])
+        self.assertIs(self.scheduler._group_owners["preparation"], first)
+        self.assertEqual(first.serial, serial)
+
+    def test_empty_selection_never_supplies_a_dispatch_kind(self):
+        for event in (
+                scheduler_policy.Event("select"),
+                scheduler_policy.Event("select", boundary=True),
+                scheduler_policy.Event("select", mode="playback_capture"),
+                scheduler_policy.Event("select", mode="render")):
+            with self.subTest(event=event):
+                _, effect = scheduler_policy.step(scheduler_policy.new(), event)
+                self.assertEqual(effect, scheduler_policy.Effects())
 
     def test_withdrawal_policy_removes_old_task_before_reentrant_pause(self):
         def replace_during_pause():
@@ -198,6 +238,17 @@ class SchedulerTests(unittest.TestCase):
         self.advance(1)
         self.assertEqual(self.events[-1], "scope")
 
+    def test_interactive_plot_only_owes_service_to_an_existing_preview(self):
+        self.submit("scope", "plot", action=lambda: 0.)
+        self.scheduler.prioritize_plot("scope")
+        self.scheduler.advance()
+        self.assertEqual(self.scheduler._state, scheduler_policy.new())
+
+        self.submit("grade", "consistency", image_preview=True)
+        self.scheduler.advance()
+        self.assertEqual(self.scheduler._state.owed, "preview")
+        self.assertEqual(self.scheduler._state.preview_key, self.scheduler._tasks["grade"].logical_id)
+
     def test_interactive_priority_can_be_revoked_before_the_plot_finishes(self):
         self.submit("grade", "consistency", image_preview=True,
                     action=lambda: self.events.append("preview") or .01)
@@ -301,6 +352,27 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(
             self.events, ["first preview", "plot", "replacement preview"],
         )
+
+    def test_preview_service_survives_replacement_and_yield_but_not_withdrawal(self):
+        def yield_turn():
+            self.events.append(self.scheduler.yield_preview_to_waiting_task())
+            return .1
+
+        self.submit("first", "consistency", image_preview=True)
+        first = self.scheduler._tasks["first"]
+        self.submit("first", "consistency", image_preview=True, action=yield_turn)
+        replacement = self.scheduler._tasks["first"]
+        self.assertNotEqual(first.serial, replacement.serial)
+        self.assertEqual(first.logical_id, replacement.logical_id)
+        self.submit("other", "consistency", image_preview=True)
+        serial = replacement.serial
+        self.scheduler.advance()
+        self.assertEqual(self.events, [True])
+        self.assertGreater(replacement.serial, serial)
+        self.assertEqual(first.logical_id, replacement.logical_id)
+        self.scheduler.withdraw("first")
+        self.submit("first", "consistency", image_preview=True)
+        self.assertNotEqual(first.logical_id, self.scheduler._tasks["first"].logical_id)
 
     def test_preempt_callback_registration_runs_lifecycle_before_drag_plot(self):
         def owner_pause():
@@ -685,7 +757,7 @@ class SchedulerTests(unittest.TestCase):
         self.submit("render", "render")
         wrong_id = self.scheduler._tasks["plot"].serial
         with patch.object(scheduler_runtime, "preempt_effect",
-                          return_value=scheduler_policy.Effects(pause_id=wrong_id)):
+                          return_value=scheduler_policy.Effects("pause", wrong_id)):
             self.advance_after_one_pause()
             self.assertFalse(self.scheduler.dispatch_render("render"))
         self.assertEqual(self.events, [])
@@ -795,4 +867,38 @@ class SchedulerTests(unittest.TestCase):
         self.now = 0.2
         self.advance(1)
         self.assertEqual(self.events, ["broken receipt", "unrelated", "broken receipt"])
+
+    def test_reentrant_pause_failure_reports_both_errors_to_original_owner(self):
+        def fail():
+            raise RuntimeError("work failed")
+
+        def pause():
+            self.events.append("paused")
+            self.submit("stack", "consistency", resources=("gpu",))
+            raise RuntimeError("pause failed")
+
+        self.submit("stack", "consistency", action=fail, resources=("gpu",),
+                    on_pause=pause, on_error=lambda error: self.events.append(str(error)))
+        self.advance(2)
+        self.assertEqual(self.events, ["paused", "pause failed", "work failed", "stack"])
+
+    def test_backoff_caps_and_only_blocks_frame_service_until_recovery(self):
+        def work():
+            self.events.append(self.now)
+            if len(self.events) != 7:
+                raise RuntimeError("retry")
+            return 60.
+
+        self.submit("frame", "frame", action=work, on_error=lambda _: None)
+        for attempt, delay in enumerate((.2, .4, .8, 1.6, 3.2, 3.2), 1):
+            self.assertAlmostEqual(self.scheduler.advance(), delay)
+            self.scheduler.wake("frame")
+            self.scheduler.service_playback_frame("frame")
+            self.assertEqual(len(self.events), attempt)
+            self.now += delay + .01
+        self.scheduler.wake("frame")
+        self.assertAlmostEqual(self.scheduler.advance(), 60.)
+        self.scheduler.service_playback_frame("frame")
+        self.assertEqual(len(self.events), 8)
+        self.assertAlmostEqual(self.scheduler.advance(), 3.2)
 

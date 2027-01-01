@@ -20,13 +20,13 @@ def retired_owner_is_inert(state: State, event: Event) -> None:
 @claim
 def release_requires_physical_retirement(state: State, event: Event) -> None:
     after, effects = step(state, event)
-    assert effects.release == (
+    assert (effects.action == "release") == (
         event.current
         and event.kind == "retirement"
         and event.retired
         and state.phase in ("cancelling", "retry_cancel", "settling", "failed")
     )
-    assert (after.phase == "retired") == (effects.release or state.phase == "retired")
+    assert (after.phase == "retired") == (effects.action == "release" or state.phase == "retired")
 
 
 @claim
@@ -35,7 +35,7 @@ def receipt_waits_for_retirement(state: State, event: Event) -> None:
     assume(event.current and event.kind == "receipt")
     assert step(state, event) == (
         State("failed") if event.failed and state.phase == "running" else State("settling"),
-        Effects(inspect=True),
+        Effects("inspect"),
     )
 
 
@@ -47,7 +47,7 @@ def pending_retirement_rechecks_without_advancing(state: State, event: Event) ->
         or state.phase == "cancelling"
         and not event.accept_result
     )
-    assert step(state, event) == (state, Effects(inspect=True))
+    assert step(state, event) == (state, Effects("inspect"))
 
 
 @claim
@@ -57,43 +57,39 @@ def failed_cancellation_retries(state: State) -> None:
     assert needs_cancel_retry(state) == (state.phase == "retry_cancel")
     assert needs_cancel_retry(failed) and not needs_cancel_retry(retry)
     assert first == Effects()
-    assert retry == State("cancelling") and second == Effects(cancel=True, inspect=True)
+    assert retry == State("cancelling") and second == Effects("cancel_and_inspect")
 
 
 @claim
 def pause_preserves_ownership(state: State, event: Event) -> None:
     assume(event.current and event.kind == "pause")
     assert step(state, event) == (
-        (State("cancelling"), Effects(cancel=True))
-        if state.phase == "running"
-        else (state, Effects())
+        (State("cancelling"), Effects("cancel")) if state.phase == "running" else (state, Effects())
     )
 
 
 @claim
 def shutdown_only_checks_retirement(state: State, event: Event) -> None:
     assume(event.current and event.kind == "shutdown" and state.phase != "retired")
-    assert step(state, event) == (State("settling"), Effects(inspect=True))
+    assert step(state, event) == (State("settling"), Effects("inspect"))
 
 
 @claim
 def advance_requires_running_or_cooperative_owner(state: State, event: Event) -> None:
     after, effects = step(state, event)
-    assert effects.advance == (
+    assert (effects.action == "advance") == (
         event.current
         and event.kind == "turn"
         and (state.phase == "running" or state.phase == "cancelling" and event.accept_result)
     )
-    assert not effects.advance or (after == state and effects == Effects(advance=True))
+    assert effects.action != "advance" or (after == state and effects == Effects("advance"))
 
 
 @claim
 def failed_poll_cancels_live_worker(state: State, event: Event) -> None:
     assume(event.current and event.kind == "retirement" and not event.retired)
     assert step(state, event) == (
-        (State("cancelling"), Effects(cancel=True))
-        if state.phase == "failed"
-        else (state, Effects())
+        (State("cancelling"), Effects("cancel")) if state.phase == "failed" else (state, Effects())
     )
 
 
@@ -104,8 +100,9 @@ def failed_poll_then_retirement() -> None:
     pending, hold = step(failed, Event("retirement", True))
     waiting, retry = step(pending, Event("turn", True))
     done, cleanup = step(waiting, Event("retirement", True, retired=True))
-    assert poll.advance and check.inspect and hold.cancel and not hold.release and retry.inspect
-    assert cleanup.release and done.phase == "retired"
+    assert poll.action == "advance" and check.action == "inspect"
+    assert hold.action == "cancel" and retry.action == "inspect"
+    assert cleanup.action == "release" and done.phase == "retired"
 
 
 @witness
@@ -114,8 +111,8 @@ def interrupted_capture_retries_cancel() -> None:
     blocked, hold = step(paused, Event("cancel_failed", True))
     waiting, retry = step(blocked, Event("turn", True))
     done, cleanup = step(waiting, Event("retirement", True, retired=True))
-    assert cancel.cancel and not hold.release and retry.cancel and retry.inspect
-    assert cleanup.release and done.phase == "retired"
+    assert cancel.action == "cancel" and hold == Effects() and retry.action == "cancel_and_inspect"
+    assert cleanup.action == "release" and done.phase == "retired"
 
 
 @mutation(step, detects=(stale_owner_is_inert,))
@@ -130,9 +127,21 @@ def release_without_retirement(event: Event) -> None:
 
 @mutation(step, detects=(failed_cancellation_retries,))
 def abandon_failed_cancellation() -> None:
-    change(Effects(cancel=True, inspect=True), to=Effects(inspect=True))
+    change(Effects("cancel_and_inspect"), to=Effects("inspect"))
 
 
 @mutation(step, detects=(failed_poll_cancels_live_worker,))
 def ignore_failed_poll(state: State) -> None:
     change(state.phase == "failed", to=False)
+
+
+@claim
+def capture_phases_are_distinguishable(first: State, second: State) -> None:
+    assume(first.phase != second.phase)
+    turn = Event("turn", True)
+    cooperative = Event("turn", True, accept_result=True)
+    live = Event("retirement", True)
+    turn_differs = step(first, turn)[1] != step(second, turn)[1]
+    cooperative_differs = step(first, cooperative)[1] != step(second, cooperative)[1]
+    live_differs = step(first, live)[1] != step(second, live)[1]
+    assert turn_differs or cooperative_differs or live_differs

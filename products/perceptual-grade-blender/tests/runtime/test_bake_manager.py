@@ -563,7 +563,7 @@ class BakeManagerTests(unittest.TestCase):
 
         def deny_release(state, event):
             after, effects = step(state, event)
-            return (after, self.ownership.Effects()) if effects.release else (after, effects)
+            return (after, self.ownership.Effects()) if effects.action == "release" else (after, effects)
 
         with patch.object(self.ownership, "step", side_effect=deny_release):
             self.assertTrue(self.complete())

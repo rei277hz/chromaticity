@@ -1999,7 +1999,7 @@ def _deliver_reader(record, owned, write, verify, *, changed=True):
 
 
 def _apply_output_binding(node, effects):
-    if effects.dispose or effects.output_mode is None:
+    if effects.action == "dispose" or effects.output_mode is None:
         return
     pointer = node.as_pointer()
     if effects.output_mode not in ("current", "preview"):
@@ -2045,7 +2045,7 @@ def _advance_outputs():
 def _apply_inspection_effect(node, effects):
     """The outer input belongs to this node, even for shared Grade readers."""
     enabled = effects.affected_only
-    if enabled is None or effects.dispose:
+    if enabled is None or effects.action == "dispose":
         return
     pointer = node.as_pointer()
     record = _node_stores.get(pointer)
@@ -2333,7 +2333,7 @@ class _ReaderDecision:
 
 def _consume_effects(node, effects, preparation, record, defer_build=False,
                      *, recovery=None):
-    if effects.dispose:
+    if effects.action == "dispose":
         failures = []
         for operation, args in ((_apply_inspection_effect, (node, effects)),
                                 (_apply_node_disposal, (node,))):
@@ -2366,21 +2366,21 @@ def _consume_effects(node, effects, preparation, record, defer_build=False,
     if not owner.current():
         return ()
     pointer = owner.pointer if recovery is not None else None
-    if effects.rebuild:
+    if effects.action == "rebuild":
         if not _lifecycle.admits(recovery, pointer):
             return tuple(failures)
         _bake.invalidate(node)
         if owner.current():
             failures.extend(error for _, error in _refresh_nodes((node,), recovery=recovery))
 
-    if effects.prepare_signature is not None:
+    if effects.action == "prepare":
         if not _lifecycle.admits(recovery, pointer):
             return tuple(failures)
         try:
             if preparation is None or _preparation_runtime is None:
                 raise RuntimeError("Grade preparation inputs or runtime are unavailable")
             source, signature, settings, working_space, lane, progressive, backend = preparation
-            if signature != effects.prepare_signature:
+            if signature != effects.signature:
                 raise RuntimeError("Preparation effect does not match its snapshot")
             if not _preparation_runtime.admit_preparation():
                 raise PreparationCoordinatorError(_preparation_runtime.failure)
@@ -2407,14 +2407,14 @@ def _consume_effects(node, effects, preparation, record, defer_build=False,
                 return tuple(failures)
             failures.extend(_dispatch(node, node_policy.Event(
                 "preparation_result", error=str(error),
-                preparation_signature=effects.prepare_signature), recovery=recovery))
+                preparation_signature=effects.signature), recovery=recovery))
             failures.append(error)
 
-    if effects.build_signature is not None and not defer_build:
+    if effects.action == "build" and not defer_build:
         if not _lifecycle.admits(recovery, pointer):
             return tuple(failures)
         failures.extend(_fail_installation(
-            (record,), effects.build_signature,
+            (record,), effects.signature,
             RuntimeError("Prepared Grade data is unavailable"), recovery=recovery))
     return tuple(failures)
 
@@ -2633,11 +2633,11 @@ def _handle_preparation_result(source, preparation_signature, prepared, error,
             playback_preview=playback_preview,
         )
         transition = node_policy.step(state, event)
-        if failure is not None or transition[1].build_signature is not None:
+        if failure is not None or transition[1].action == "build":
             transitions.append((owner, event, transition, failure))
 
     # A deferred bank build must leave both the receipt and node state intact.
-    if lane == "grade" and any(effects.build_signature is not None
+    if lane == "grade" and any(effects.action == "build"
                                for _, _, (_, effects), _ in transitions):
         if not _grade_resources.gate.retirement_allowed():
             raise PublicationDeferred("Grade bank publication requires quiescent readers")
@@ -2661,11 +2661,8 @@ def _handle_preparation_result(source, preparation_signature, prepared, error,
                     node, record, event, defer_build=True, transition=transition, recovery=recovery,
                 )
             failures.extend(((node,), error) for error in transition_failures)
-            if not transition_failures and effects.build_signature is not None:
-                build_quality = effects.build_quality
-                authorized_builds.setdefault(
-                    (effects.build_signature, build_quality), []
-                ).append(owner)
+            if not transition_failures and effects.action == "build":
+                authorized_builds.setdefault((effects.signature, effects.quality), []).append(owner)
         grade_records = []
         for (signature, build_quality), owners in authorized_builds.items():
             records = [owner.record for owner in owners if authorized(owner, False)]
@@ -2894,7 +2891,7 @@ def _publish_grade_parameters(source, authorized_records, prepared, *, admitted,
 def _packed_parameter_kernel_banks(kernel):
     active = kernel.get(PARAMETER_ACTIVE_BANK)
     generation = kernel.get(PARAMETER_GENERATION)
-    if (type(active) is not int or active not in (0, 1)
+    if (type(active) is not int or active not in (resource_policy.BANK_A, resource_policy.BANK_B)
             or type(generation) is not int or generation < 0):
         return None
     banks = tuple(kernel.get(key) for key in PARAMETER_BANK_BINDINGS)
