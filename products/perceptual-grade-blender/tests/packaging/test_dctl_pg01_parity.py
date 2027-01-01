@@ -1,4 +1,4 @@
-"""Cross-check the shipped PG 0.1.3 DCTL, Blender kernel and LUT-fit reference."""
+"""Compare the shared open Grade with Blender and the full DCTL with PG 0.1.4."""
 
 from importlib.resources import files
 import json
@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from color_tools.kernel import (
-    AppearanceSettings, LinearSettings, Settings, ToneSettings, ToningSettings, Warp6Settings, prepare,
+    AppearanceSettings, LinearSettings, Settings, ToneSettings, ToningSettings, Warp6Settings, pg013_spec, prepare,
 )
 from tests.support import dctl, oracle
 
@@ -28,11 +28,13 @@ class StandardDCTLParityTests(unittest.TestCase):
         self.assertEqual(dctl.body(chinese), dctl.body(english))
         self.assertEqual(dctl.entry(chinese), dctl.entry(english))
         controls = dctl.controls(english)
-        # The mixed AP1 grade exercises the open controls and Output.
+        # Blender retains PG 0.1.3 Output. Only the 60 open controls are shared.
+        opened = {"ui_" + name for name in pg013_spec.GRADE_NAMES}
+        output = {"ui_protection", "ui_repair_through", "ui_compression_density"}
         self.assertEqual({item["name"] for item in controls},
-                         {"ui_" + name for name in Settings().pg013_controls()}
-                         | {"ui_clip_negative", "ui_mode", "ui_tone_curve_overlay"})
-        self.assertTrue(set(self.report["controls"]["ap1"]) <= {item["name"] for item in controls})
+                         opened | output | {"ui_clip_negative", "ui_mode", "ui_tone_curve_overlay"})
+        for gamut in ("ap1", "rec2020", "rec709"):
+            self.assertEqual(set(self.report["controls"][gamut]), opened | output | {"ui_mode"})
         for en, zh in zip(controls, dctl.controls(chinese), strict=True):
             # Labels and translated option text are the only localized fields.
             with self.subTest(control=en["name"]):
@@ -44,7 +46,7 @@ class StandardDCTLParityTests(unittest.TestCase):
 
     def test_pg01_parity_and_open_round_trips(self):
         report = self.report
-        self.assertEqual(report["model"], "PG 0.1.3")
+        self.assertEqual(report["model"], "PG 0.1.4")
         self.assertGreaterEqual(report["samples"], 2190)
         self.assertEqual(report["xyz_relative_limit"], .001)
         self.assertEqual(report["xyz_absolute_floor"], 1.e-7)
@@ -81,7 +83,8 @@ class StandardDCTLParityTests(unittest.TestCase):
                          Settings(tone=tone, warp=warp),
                          Settings(appearance=appearance), Settings(tone=tone, appearance=appearance)):
             grade = prepare(settings)
-            controls = {"ui_" + key: value for key, value in settings.pg013_controls().items()}
+            values = settings.pg013_controls()
+            controls = {"ui_" + key: values[key] for key in pg013_spec.GRADE_NAMES}
             xyz = (rgb @ grade.linear.rgb_to_xyz.T).astype(np.float32)
             rgba = np.column_stack((xyz @ grade.linear.xyz_to_rgb.T, np.ones(len(xyz))))
             for mode, apply in enumerate((grade.forward_rgb, grade.inverse_rgb)):
