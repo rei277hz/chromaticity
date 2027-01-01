@@ -28,7 +28,35 @@ def _host(stack, nodes, key, trace):
     """Bound the work around advance and locate editor redraws in its gaps."""
     import bpy
 
-    trace.update(host=[], regions=[])
+    trace.update(host=[], regions=[], compilation=[], gate_blocks=[], invalidations=[], bake_modes=[])
+
+    runtime = nodes.vectorscope_ui._runtime
+    invalidate = runtime.invalidate
+    set_mode = nodes._bake.set_mode
+
+    def observed_invalidate(scene=None, changed_ids=(), **kwargs):
+        before = runtime._revision(key)
+        affected = invalidate(scene, changed_ids, **kwargs)
+        if key in affected:
+            watched = runtime.dependencies.get(key, ())
+            matches = []
+            for item in changed_ids:
+                try:
+                    if item.as_pointer() in watched:
+                        matches.append([item.bl_rna.identifier, item.name])
+                except ReferenceError:
+                    continue
+            trace["invalidations"].append([now(), before, runtime._revision(key), matches])
+        return affected
+
+    def observed_mode(node, enabled, **kwargs):
+        before = bool(node.pg_use_bake)
+        result = set_mode(node, enabled, **kwargs)
+        trace["bake_modes"].append([now(), node.bl_idname, before, enabled, bool(node.pg_use_bake)])
+        return result
+
+    stack.enter_context(patch.object(runtime, "invalidate", observed_invalidate))
+    stack.enter_context(patch.object(nodes._bake, "set_mode", observed_mode))
 
     def timed(name):
         method = getattr(nodes, name)
@@ -38,21 +66,41 @@ def _host(stack, nodes, key, trace):
             try:
                 return method(*args, **kwargs)
             finally:
-                trace["host"].append([name, start, now()])
+                label = name
+                if name == "_redraw_node_editors":
+                    header = args[0] if args else kwargs.get("header_tree")
+                    label = "redraw_all" if header is None else "redraw_headers"
+                trace["host"].append([label, start, now()])
 
         return observed
 
-    for name in ("observe_scheduled_work", "collect_viewer_receipts", "_publish_grade_parameters"):
+    for name in ("observe_scheduled_work", "collect_viewer_receipts", "_publish_grade_parameters",
+                 "_redraw_node_editors", "_write_output_sockets", "_schedule_preparation"):
         stack.enter_context(patch.object(nodes, name, timed(name)))
+
+    gate = nodes._grade_resources.gate
+    activity = gate._activity_reason
+
+    def observed_activity(**kwargs):
+        reason = activity(**kwargs)
+        if reason is not None:
+            trace["gate_blocks"].append([now(), reason])
+        return reason
+
+    stack.enter_context(patch.object(gate, "_activity_reason", observed_activity))
 
     def mark(area, stage):
         if area == "editor" and nodes.vectorscope_ui.editor.key(
                 bpy.context.window, bpy.context.area) != key:
             area = "other_editor"
-        trace["regions"].append([area, stage, now()])
+        stamp = now()
+        trace["regions"].append([area, stage, stamp])
+        if area == "viewport":
+            trace["compilation"].append([stamp, bpy.app.is_job_running("SHADER_COMPILATION")])
 
     for area, owner in (("viewport", bpy.types.SpaceView3D), ("editor", bpy.types.SpaceNodeEditor)):
-        for stage in ("PRE_VIEW", "POST_PIXEL"):
+        stages = ("PRE_VIEW", "POST_VIEW", "POST_PIXEL") if area == "viewport" else ("PRE_VIEW", "POST_PIXEL")
+        for stage in stages:
             handle = owner.draw_handler_add(mark, (area, stage), "WINDOW", stage)
             stack.callback(owner.draw_handler_remove, handle, "WINDOW")
 
@@ -101,7 +149,7 @@ def _scheduler(stack, nodes, trace):
         try:
             offer["accepted"] = dispatch(offers, observe_work, attempt)
             offer["pending"] = [task_label(t) for t in scheduler._tasks.values()
-                                if t.kind in ("render", "lifecycle", "frame", "retirement")]
+                                if t.kind in ("render", "lifecycle", "output_retry", "frame", "retirement")]
             trace["offers"].append(offer)
             return offer["accepted"]
         finally:
@@ -260,7 +308,7 @@ def _analysis(stack, ui, trace):
     for field in ("_encode", "_black", "_toning", "_decode", "appearance_from_rgb"):
         measure(kernel.PreparedGrade, field)
     measure(kernel.PreparedTone, "apply")
-    for field in ("apply_warp", "_regional", "_saturate", "expose", "output_rgb"):
+    for field in ("apply_warp", "_regional", "_saturate", "expose", "output_rgb", "_mapped_chart"):
         measure(module, field)
     measure(module.analysis.white_target, "select")
     for field in ("_plot_samples", "bin_colors", "_splat_components", "trace_rgba"):
@@ -285,7 +333,8 @@ def observe(nodes, grade, key, trace):
     inputs = runtime._input_analyses[key]
     samples = runtime.samples[inputs[0].capture_signature]
     trace.update(source_hash=digest(samples), dimensions=list(samples.shape[:2]),
-                 initial=ticket_fields(inputs[0]), accepted=[], moves=[], draws=[], timings=[],
+                 initial=ticket_fields(inputs[0]), initial_demand=ticket_fields(runtime.demand(key)),
+                 accepted=[], moves=[], draws=[], timings=[],
                  tasks=[], jobs=[], turns=[], polls=[], refresh=[], redraws=[], events=[], captures=[])
     appearance_producer = inputs[0].generation
     current_draw = None

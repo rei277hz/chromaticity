@@ -140,6 +140,69 @@ class VectorscopeTests(unittest.TestCase):
         self.assertIs(repeated, actual)
         self.assertLessEqual(cache.bytes, cache.byte_limit)
 
+    def test_chart_compression_preserves_rgb_and_all_three_live_plots(self):
+        rng = np.random.default_rng(37)
+        pixels = rng.uniform(-.2, 1.5, (12, 13, 4))
+        pixels[..., 3] = rng.uniform(.1, 1., pixels.shape[:2])
+        pixels[0, :3] = ((-.2, -.5, -.8, .4), (0., 0., 0., 1.), (.18, .18, .18, 1.))
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(
+                space=space, linear=self.kernel.LinearSettings(exposure=.25),
+                tone=self.kernel.ToneSettings(midtone_contrast=.35),
+                warp=self.kernel.Warp6Settings(radial_density=(20., 0., 0., 0., 0., 0.)),
+                toning=self.kernel.ToningSettings(targets=((.6, -.3),) * 5),
+                appearance=self.kernel.AppearanceSettings(saturation_stops=.25),
+            )
+            grade = self.kernel.prepare(settings)
+            cache = self.runtime._AnalysisCache()
+            cache.use_source(1)
+            chart = self.runtime._prepared_grade_chart(settings, pixels, cache, 1, grade, None)
+            original = chart.copy()
+            self.assertFalse(chart.flags.writeable)
+            for output in (self.kernel.OutputSettings(), self.kernel.OutputSettings(compression_reach=0.),
+                           self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(protection=0., compression_density=-.6),
+                           self.kernel.OutputSettings(protection=.4, compression_reach=.65, compression_density=1.),
+                           self.kernel.OutputSettings(clip_negative=True)):
+                with self.subTest(space=space, output=output):
+                    rgb = self.kernel.output_rgb(grade.forward_rgb(pixels), output, space)
+                    if not output.clip_negative:
+                        mapped = self.runtime._mapped_chart(chart, output, space)
+                        np.testing.assert_allclose(grade._decode(mapped), rgb[..., :3],
+                                                   rtol=1.e-10, atol=1.e-11)
+                        np.testing.assert_allclose(mapped, grade.appearance_from_rgb(rgb)[..., :3],
+                                                   rtol=1.e-9, atol=1.e-8)
+                    for stage in ("TONE", "WARP", "LINEAR"):
+                        actual = self.runtime._analyze_pixels(
+                            settings, pixels, output_settings=output, stage=stage,
+                            cache=cache, source_identity=1,
+                        ).value
+                        reference = self.runtime._analyze_pixels(
+                            settings, rgb, stage=stage, final_pixels=True,
+                        ).value
+                        if stage == "TONE":
+                            np.testing.assert_array_equal(actual.tone_histogram, reference.tone_histogram)
+                            np.testing.assert_allclose(actual.appearance.rgba, reference.appearance.rgba,
+                                                       atol=1.e-6)
+                        elif stage == "WARP":
+                            np.testing.assert_allclose(actual.warp, reference.warp, atol=1.e-6)
+                        else:
+                            np.testing.assert_allclose(actual.vectorscope, reference.vectorscope, atol=1.e-6)
+                    np.testing.assert_array_equal(chart, original)
+                    self.assertLessEqual(cache.bytes, cache.byte_limit)
+
+    def test_tone_avoids_decode_and_warp_only_decodes_the_tint(self):
+        settings = self.kernel.Settings(tone=self.kernel.ToneSettings(midtone_contrast=.3))
+        pixels = np.array([[[.9, .2, -.1, 1.], [.2, .1, .4, .5]]])
+        typ = type(self.kernel.prepare(settings))
+        decode = typ._decode
+        with (patch.object(typ, "_decode", autospec=True, side_effect=decode) as calls,
+              patch.object(typ, "appearance_from_rgb", side_effect=AssertionError("extra encode"))):
+            self.runtime._analyze_pixels(settings, pixels, stage="TONE")
+            calls.assert_not_called()
+            self.runtime._analyze_pixels(settings, pixels, stage="WARP")
+            calls.assert_called_once()
+
     def test_shared_tone_features_preserve_both_plot_reductions(self):
         appearance = np.array([[[32., 4., -2., 1.], [51., -1., 3., .5]],
                                [[81., 2., 1., 0.], [118., 8., -4., 1.]]],
@@ -1131,6 +1194,44 @@ class VectorscopeTests(unittest.TestCase):
         scheduler.advance()
         self.assertTrue(runtime._scope_state(1).published_for_demand)
         self.assertIsNone(runtime._scope_state(1).failure_error)
+        capture.assert_not_called()
+
+    def test_output_retries_collect_the_drawn_plot_before_each_new_drag_request(self):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        output = self.kernel.OutputSettings(protection=.45)
+        runtime, node, executor, _, capture = self.pending_scope(
+            scheduler=scheduler, observe_work=Mock(), output_settings=lambda node: output,
+        )
+        self.observe_output(runtime, node)
+        runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+        scheduler.advance()
+        previous = executor.complete().output
+        self.now += .03
+        scheduler.advance()
+        retry = Mock(side_effect=[.02, .02, .02, None])
+        for i in range(5):
+            output = replace(output, compression_reach=.05 * (i + 1))
+            runtime.appearance_changed(node)
+            if i == 1:
+                scheduler.submit(("grade", "output"), "output_retry", retry)
+            self.now += .03
+            scheduler.advance()
+            runtime.observe_editor(1, None, node, frame=self.FRAME, stage="OUTPUT", dragging=True)
+            self.assertIsNone(runtime.analysis_active)
+            self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+            retained = self.draw_drag(runtime, node, "OUTPUT")
+            self.assertIs(retained.output, previous)
+            self.assertEqual(retained.status, "updating")
+            previous = executor.complete().output
+            preview = self.draw_drag(runtime, node, "OUTPUT")
+            self.assertIs(preview.output, previous)
+            self.assertEqual(preview.status, "preview")
+        self.now += .03
+        scheduler.advance()
+        self.assertEqual(retry.call_count, 4)
+        self.assertEqual(self.observe_output(runtime, node).status, "current")
+        self.assertFalse(scheduler.has_work())
         capture.assert_not_called()
 
     def test_preview_publishes_retained_tone_plots_then_dispatches_only_latest_edit(self):

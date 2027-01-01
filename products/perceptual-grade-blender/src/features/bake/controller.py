@@ -367,13 +367,16 @@ class BakeController:
         )
         enabled = policy.mode == "baked"
         pointer = node.as_pointer()
-        self.mode_updates.add(pointer)
-        try:
-            node.pg_use_bake = enabled
-            if admitted and bool(node.pg_use_bake) != enabled:
-                raise RuntimeError("Bake reader rejected its output selection")
-        finally:
-            self.mode_updates.discard(pointer)
+        # Even an equal RNA assignment tags the Stack's material for a
+        # dependency update. Still reconcile the native branch below.
+        if bool(node.pg_use_bake) != enabled:
+            self.mode_updates.add(pointer)
+            try:
+                node.pg_use_bake = enabled
+                if admitted and bool(node.pg_use_bake) != enabled:
+                    raise RuntimeError("Bake reader rejected its output selection")
+            finally:
+                self.mode_updates.discard(pointer)
         if not reconcile:
             return enabled
         try:

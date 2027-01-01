@@ -75,6 +75,37 @@ class OutputTests(unittest.TestCase):
                         previous = measured
                     self.assertTrue(np.all(previous <= 1. + 1.e-12))
 
+    def test_sparse_compression_matches_full_atlas_across_hues_and_protection(self):
+        rng = np.random.default_rng(814)
+        j = rng.choice([-1., 1.], 4096) * np.exp2(rng.uniform(-15., 14., 4096))
+        hue = rng.uniform(-180., 180., len(j))
+        direction = np.column_stack((np.cos(np.radians(hue)), np.sin(np.radians(hue))))
+        for index, space in enumerate(GAMUTS):
+            table = TABLE[index].astype(np.float64)
+            self.assertGreater(table[:, 3:].min(), 0.)
+            capacity = _capacity(table, hue, abs(j))
+            for protection, reach, density in ((0., .5, -.6), (.85, 1., 0.), (.99, 1., 1.)):
+                settings = OutputSettings(protection=protection, compression_reach=reach,
+                                          compression_density=density)
+                relative = rng.uniform(0., 2., len(j))
+                relative[::4] = 0.
+                relative[1::4] = protection
+                relative[2::4] = protection + .001
+                source = np.column_stack((j, (relative * capacity)[:, None] * direction))
+                actual = source.copy()
+                active = _compress_chart(actual, settings, space)
+                excess = np.maximum(0., relative - protection)
+                divisor = 1. + settings.compression_coefficient * (excess / (1. - protection))**1.2
+                fraction = np.minimum(relative, protection + excess / divisor**(1. / 1.2))
+                delta = fraction / (1. + fraction) - relative / (1. + relative)
+                expected_j = j * np.exp2(4. * density * delta)
+                radii = fraction * _capacity(table, hue, abs(expected_j))
+                np.testing.assert_array_equal(active, relative > protection)
+                np.testing.assert_array_equal(actual[~active], source[~active])
+                np.testing.assert_allclose(actual[:, 0], expected_j, rtol=1.e-12)
+                np.testing.assert_allclose(actual[:, 1:], radii[:, None] * direction,
+                                           rtol=1.e-12, atol=1.e-12)
+
     def test_zero_capacity_and_bypass(self):
         for index, space in enumerate(GAMUTS):
             table = TABLE[index].astype(np.float64)

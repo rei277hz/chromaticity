@@ -8,12 +8,13 @@ import time
 from ..policy.application import service
 from ..policy.scheduler import (
     Event, Effects, State, WorkPriority, admitted, is_task_kind, new, preempt_effect, precedes,
-    independent_service, next_retry_attempt, prefer_group_turn, retry_delay_ms, service_identity, step,
+    allows_cached_start, independent_service, next_retry_attempt, prefer_group_turn, retry_delay_ms,
+    service_identity, step,
 )
 
 
 _IDLE_INTERVAL = 0.008
-_CORRECTNESS_KINDS = ("render", "lifecycle")
+_CORRECTNESS_KINDS = ("render", "lifecycle", "output_retry")
 _CRITICAL_KINDS = (*_CORRECTNESS_KINDS, "retirement")
 _LOG = logging.getLogger(__name__)
 
@@ -470,13 +471,19 @@ class WorkScheduler:
             task.playback_scope or task.playback_capture,
         ) and self._group_owners.get(task.pause_group, task) is task)
 
+    def _critical_barrier(self, *, cached_start=False, served=None):
+        return next((t.serial for t in self._tasks.values()
+                     if t.kind in _CORRECTNESS_KINDS and t is not served
+                     and not (cached_start and allows_cached_start(t.kind, t.in_backoff))), None)
+
     def _choice(self, now, *, boundary=False, mode="ordinary",
-                playback_capture_id=None, observation_failed=False):
+                playback_capture_id=None, observation_failed=False, cached_start=False):
         independent = mode == "alongside_retirement"
         tasks = tuple(task for task in self._tasks.values()
                       if admitted(task.kind, self.phase) and service(
                           self.phase, observation_failed, task.kind in _CRITICAL_KINDS)
-                      and (not independent or self._independent(task)))
+                      and (not independent or self._independent(task))
+                      and not (cached_start and allows_cached_start(task.kind, task.in_backoff)))
         promoted = self._plot_prerequisites(tasks)
         runnable = tuple(task for task in tasks
                          if (not boundary or task.kind in _CRITICAL_KINDS
@@ -516,15 +523,16 @@ class WorkScheduler:
         if (playback_capture is None or playback_capture not in runnable
                 or not playback_capture.playback_capture):
             playback_capture = None
+        critical_id = None if critical is None else critical.serial
         if independent:
             # Check the live queue after readiness callbacks, including work
             # that arrived during the poll and tasks waiting for their retry.
-            critical = next((t for t in self._tasks.values() if t.kind in _CORRECTNESS_KINDS), None)
+            critical_id = self._critical_barrier(cached_start=cached_start)
             frame = next((t for t in self._tasks.values() if t.kind == "frame"), None)
         transition = step(self._state, Event(
             "select", mode=mode, boundary=boundary,
             now_ns=int(now * 1_000_000_000),
-            critical_id=None if critical is None else critical.serial,
+            critical_id=critical_id,
             frame_id=None if frame is None else frame.serial,
             playback_id=None if playback is None else playback.serial,
             receipt_id=None if receipt is None else receipt.serial,
@@ -544,10 +552,10 @@ class WorkScheduler:
                     selected, transition[1].dispatch_kind, mode,
                 )):
             return None, None, promoted, None
-        # Only an ordinary preview can share its turn with an existing plot.
-        # Retain the exact runnable submission across the preview callback.
+        # Keep the exact runnable submission across the host callback.
         offered = None
-        if (transition[1].dispatch_kind == "preview" and not boundary
+        if ((transition[1].dispatch_kind == "preview" or selected.kind == "output_retry")
+                and not boundary and not observation_failed
                 and plot is not None and plot.collect_plot is not None
                 and not (plot.resources or plot.prerequisites or plot.playback_capture
                          or plot.playback_scope)):
@@ -569,19 +577,19 @@ class WorkScheduler:
             )
 
         if (offered is not None and self._admission_current(offered)
-                and (offered.playback_scope or not self._runnable(offered, self._clock()))):
+                and (not self._independent(offered) or not self._runnable(offered, self._clock()))):
             offered = None
         preview = next((item for item in self._tasks.values() if item.image_preview), None)
         interactive = any(item.kind == "plot" and item.interactive_plot
                           for item in self._tasks.values())
-        if task.image_preview or task.kind == "plot":
+        if task.image_preview or task.kind in ("plot", "output_retry"):
             current = None if offered is None else self._tasks.get(offered.key)
             pending = () if current is None else self._tasks.values()
             self._state, effects = step(self._state, Event(
-                "served", task_kind="preview" if task.image_preview else "plot",
+                "served", task_kind="preview" if task.image_preview else task.kind,
                 plot_id=None if offered is None else offered.serial,
                 task_id=None if current is None else current.serial,
-                critical_id=next((t.serial for t in pending if t.kind in _CORRECTNESS_KINDS), None),
+                critical_id=self._critical_barrier(served=task),
                 frame_id=next((t.serial for t in pending if t.kind == "frame"), None),
                 service_key=(task.logical_id if task.image_preview
                              else None if preview is None else preview.logical_id),
@@ -709,8 +717,7 @@ class WorkScheduler:
         # A completion can publish and reconcile its own registration, but
         # cannot acquire resources, preempt another owner or run task.advance.
         if (threading.current_thread() is not threading.main_thread()
-                or not self._admission_current(task) or task.playback_scope
-                or self._group_owners.get(task.pause_group, task) is not task):
+                or not self._admission_current(task) or not self._independent(task)):
             return
         self._running = task
         try:
@@ -729,7 +736,7 @@ class WorkScheduler:
                 self._resource_owners[resource] = task
             try:
                 delay = task.advance()
-                if task.kind == "retirement" and not self._admission_current(task):
+                if task.kind in ("retirement", "output_retry") and not self._admission_current(task):
                     # Withdrawal or replacement during a poll is different
                     # from a successful close settled by this submission.
                     return None
@@ -763,7 +770,7 @@ class WorkScheduler:
                 _LOG.exception("Could not observe Grade work before cached plot dispatch")
                 return False
             mode = "alongside_retirement" if self.has_kind("retirement") else "ordinary"
-            task, _, _, _ = self._choice(self._clock(), mode=mode)
+            task, _, _, _ = self._choice(self._clock(), mode=mode, cached_start=True)
             if task is None or task.kind != "plot" or task.key not in offered:
                 return False
             original = offered[task.key]
@@ -771,7 +778,7 @@ class WorkScheduler:
             self._state, effect = step(self._state, Event(
                 "cached_plot", plot_id=None if original is None else original.serial,
                 task_id=task.serial if self._admission_current(task) else None,
-                critical_id=next((t.serial for t in pending if t.kind in _CORRECTNESS_KINDS), None),
+                critical_id=self._critical_barrier(cached_start=True),
                 frame_id=next((t.serial for t in pending if t.kind == "frame"), None),
                 interactive=task.interactive_plot,
             ))

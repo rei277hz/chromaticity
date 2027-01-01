@@ -24,6 +24,7 @@ from src.policy.scheduler import (
     owner_action,
     prefer_group_turn,
     independent_service,
+    allows_cached_start,
     _choose,
     _dispatch,
     _served,
@@ -233,7 +234,7 @@ def only_the_offered_plot_may_share_preview(state: State, event: Event) -> None:
     assert after == (state if state.phase == "closed" else _served(state, event))
     assert effect == (
         Effects("check_plot", event.plot_id)
-        if event.task_kind == "preview"
+        if event.task_kind in ("preview", "output_retry")
         and state.phase == "ready"
         and not event.boundary
         and state.playback_scope_id is None
@@ -242,6 +243,49 @@ def only_the_offered_plot_may_share_preview(state: State, event: Event) -> None:
         and event.task_id is not None
         and event.plot_id == event.task_id
         else Effects()
+    )
+
+
+@claim
+def only_deferred_output_can_yield_a_cached_start(kind: str, in_backoff: bool) -> None:
+    retry = WorkPriority("output_retry", 2)
+    assert allows_cached_start(kind, in_backoff) == (kind == "output_retry" and not in_backoff)
+    assert precedes(WorkPriority("render", 3), retry)
+    assert precedes(retry, WorkPriority("frame", 1))
+    assert precedes(retry, WorkPriority("plot", 4, foreground=True))
+
+
+@claim
+def output_retry_preserves_turns_and_checks_the_live_plot(state: State, event: Event) -> None:
+    assume(event.kind == "served" and event.task_kind == "output_retry")
+    after, check = step(state, event)
+    assert after == state
+    assert check == (
+        Effects("check_plot", event.plot_id)
+        if state.phase == "ready"
+        and state.playback_scope_id is None
+        and event.frame_id is None
+        and event.critical_id is None
+        and not event.boundary
+        and event.plot_id is not None
+        and event.task_id == event.plot_id
+        else Effects()
+    )
+
+
+@claim
+def repeated_output_retries_allow_cached_drag_progress() -> None:
+    state = new()
+    choice = Event("select", critical_id=2, plot_id=3)
+    served = Event("served", task_kind="output_retry", plot_id=3, task_id=3)
+    after, check = step(state, served)
+    offer = Event("cached_plot", plot_id=4, task_id=4, interactive=True)
+    next_turn = step(after, Event("served", task_kind="plot", interactive=True))[0]
+    assert step(state, choice)[1] == Effects("dispatch", 2, "critical")
+    assert check == Effects("check_plot", 3)
+    assert step(after, offer)[1] == Effects("dispatch", 4, "cached_plot")
+    assert step(next_turn, Event("select", critical_id=2, plot_id=4))[1] == Effects(
+        "dispatch", 2, "critical"
     )
 
 
@@ -657,6 +701,16 @@ def recovery_can_complete() -> None:
 @mutation(independent_service, detects=(retirement_cannot_lend_its_gpu,))
 def admit_gpu_work_during_retirement(resource: bool) -> None:
     change(not resource, to=True)
+
+
+@mutation(allows_cached_start, detects=(only_deferred_output_can_yield_a_cached_start,))
+def share_after_failed_output(in_backoff: bool) -> None:
+    change(not in_backoff, to=True)
+
+
+@mutation(step, detects=(output_retry_preserves_turns_and_checks_the_live_plot,))
+def starve_plot_during_output_retry(event: Event) -> None:
+    change(event.task_kind in ("preview", "output_retry"), to=event.task_kind == "preview")
 
 
 @mutation(precedes, detects=(render_precedes_plot,))

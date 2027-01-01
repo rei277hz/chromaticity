@@ -393,6 +393,58 @@ class SchedulerTests(unittest.TestCase):
         self.scheduler.advance()
         self.assertEqual(self.events, ["preview failed", "scope"])
 
+    def test_output_retries_only_share_completed_cached_work(self):
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
+        self.submit("output", "output_retry",
+                    action=lambda: self.events.append("retry") or .02)
+        self.scheduler.advance()
+        self.assertEqual(self.events, ["retry", "collect"])
+        self.now += .03
+        with self.deny_policy_event("served"):
+            self.scheduler.advance()
+        self.assertEqual(self.events, ["retry", "collect", "retry"])
+        self.now += .03
+        self.submit("scope", "plot", resources=("gpu",),
+                    collect_plot=lambda: self.events.append("gpu"))
+        self.scheduler.advance()
+        self.assertEqual(self.events[-1], "retry")
+        self.assertFalse(self.scheduler._resource_owners)
+
+    def test_output_collection_cannot_cross_host_changes(self):
+        for change in ("render", "frame", "lifecycle", "recovering", "playback", "replace",
+                       "withdraw", "replace_plot", "fail", "observation"):
+            with self.subTest(change=change):
+                self.scheduler = WorkScheduler(clock=lambda: self.now)
+                self.events.clear()
+
+                def retry():
+                    self.events.append("retry")
+                    if change == "recovering":
+                        self.scheduler.set_phase(change)
+                    elif change == "playback":
+                        self.scheduler.mark_playback_scope("scope", True)
+                    elif change == "withdraw":
+                        self.scheduler.withdraw("output")
+                    elif change == "replace":
+                        self.submit("output", "output_retry")
+                    elif change == "replace_plot":
+                        self.submit("scope", "plot", collect_plot=lambda: self.events.append("new"))
+                    elif change == "fail":
+                        raise RuntimeError("Output delivery failed")
+                    elif change != "observation":
+                        self.submit(change, change)
+
+                self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
+                self.submit("output", "output_retry", action=retry, on_error=lambda error: None)
+                self.scheduler.advance(observation_failed=change == "observation")
+                self.assertEqual(self.events, ["retry"])
+                if change in ("render", "frame", "lifecycle", "playback", "fail"):
+                    self.scheduler.prioritize_plot("scope")
+                    self.assertFalse(self.scheduler.dispatch_cached_plot(
+                        {"scope": 1}, lambda: None, lambda ticket: self.events.append(ticket) or .01,
+                    ))
+                    self.assertEqual(self.events, ["retry"])
+
     def test_cached_dispatch_uses_foreground_and_charges_the_preview_turn(self):
         self.submit("preview", "consistency", image_preview=True,
                     action=lambda: self.events.append("preview") or 0.)

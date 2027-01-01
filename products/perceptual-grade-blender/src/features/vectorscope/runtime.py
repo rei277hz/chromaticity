@@ -17,7 +17,7 @@ import numpy as np
 
 from ...kernel.prepare import _regional, _saturate, prepare, prepare_update
 from ...kernel.settings import D65, Settings, OutputSettings
-from ...kernel.output import inspect_output_rgb, output_rgb
+from ...kernel.output import _compress_chart, inspect_output_rgb, output_rgb
 from ...kernel.warp6 import apply_state as apply_warp, expose
 from ...policy.scheduler import admitted as task_admitted
 from ...runtime.capture_helper import CaptureOwner
@@ -188,17 +188,10 @@ def _check_cancelled(cancel_event):
         raise CancelledError()
 
 
-def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grade=None,
-                        cancel_event=None):
-    """Evaluate canonical Grade stages while reusing exact unchanged prefixes."""
-    if grade is None:
-        grade = (prepare_update(settings, cache.prepared)
-                 if cache is not None and cache.prepared is not None
-                 else prepare(settings))
-    if cache is not None and cache.prepared is None:
-        cache.prepared = grade
-    if cache is None or source_identity is None or grade.identity_grade:
-        return grade.forward_rgb(pixels), grade
+def _prepared_grade_chart(settings, pixels, cache, source_identity, grade, cancel_event):
+    """Stop at the same signed JMh state that the native Grade passes to Output."""
+    if cache is None or source_identity is None:
+        return grade.forward_chart(grade._encode(pixels[..., :3]))
 
     linear_key = ("linear", source_identity, settings.space, settings.linear)
     encoded = cache.get(linear_key)
@@ -220,20 +213,46 @@ def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grad
 
     # Regional saturation is applied before Black and Toning. Its response
     # also depends on both global controls, so key the whole suffix together.
-    output_key = ("open_rgb", tone_key, settings.toning, settings.appearance)
-    final_rgb = cache.get(output_key)
-    if final_rgb is None:
+    chart_key = ("open_chart", tone_key, settings.toning, settings.appearance)
+    chart = cache.get(chart_key)
+    if chart is None:
         _check_cancelled(cancel_event)
         chart = _regional(toned, grade.appearance)
         chart = grade._black(chart)
         chart = grade._toning(chart)
         chart = _saturate(chart, grade.appearance, False)
-        chart = expose(chart, grade.warp)
-        rgb = grade._decode(chart)
-        final_rgb = cache.put(
-            output_key, np.concatenate((rgb, pixels[..., 3:]), axis=-1),
-        )
-    return final_rgb, grade
+        chart = cache.put(chart_key, expose(chart, grade.warp))
+    return chart
+
+
+def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grade=None,
+                        cancel_event=None):
+    """Keep exact opened RGB for inspection and repeated Output edits."""
+    if grade is None:
+        grade = (prepare_update(settings, cache.prepared)
+                 if cache is not None and cache.prepared is not None else prepare(settings))
+        if cache is not None:
+            cache.prepared = grade
+    if cache is None or source_identity is None or grade.identity_grade:
+        return grade.forward_rgb(pixels), grade
+    key = ("open_rgb", source_identity, settings)
+    opened = cache.get(key)
+    if opened is None:
+        chart = _prepared_grade_chart(settings, pixels, cache, source_identity, grade, cancel_event)
+        _check_cancelled(cancel_event)
+        opened = cache.put(key, np.concatenate((grade._decode(chart), pixels[..., 3:]), axis=-1))
+    return opened, grade
+
+
+def _mapped_chart(chart, output, space):
+    """Never let in-place compression write into a cached Grade prefix."""
+    if not np.isfinite(chart).all():
+        raise ValueError("Grade produced nonfinite appearance coordinates")
+    if not output.compression_coefficient:
+        return chart
+    mapped = chart.copy()
+    _compress_chart(mapped.reshape(-1, 3), output, space)
+    return mapped
 
 
 def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=False, muted=False,
@@ -260,13 +279,28 @@ def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=
             pixels = cache.put(normalized_key, pixels)
     _check_cancelled(cancel_event)
     affected = None
+    final_rgb = None
+    final_appearance = None
     if final_pixels:
         # A Stack capture already carries its own inspection selector.
         # Unaffected black pixels have undefined xy and drop out naturally.
         final_rgb = pixels
         if affected_only and muted:
             affected = np.zeros(pixels.shape[:2], dtype=bool)
+    elif stage != "OUTPUT" and not output_settings.clip_negative and not grade.identity_grade:
+        chart = _prepared_grade_chart(settings, pixels, cache, source_identity, grade, cancel_event)
+        _check_cancelled(cancel_event)
+        mapped = _mapped_chart(chart, output_settings, settings.space)
+        _check_cancelled(cancel_event)
+        if stage in {"TONE", "WARP"}:
+            final_appearance = np.concatenate((mapped, pixels[..., 3:]), axis=-1)
+        if stage != "TONE":
+            final_rgb = grade._decode(mapped)
+            if stage == "LINEAR":
+                final_rgb = np.concatenate((final_rgb, pixels[..., 3:]), axis=-1)
     else:
+        # Identity preserves input RGB exactly. Inspection compares actual
+        # channel values, and clipping changes appearance after decoding.
         opened, _ = _prepared_grade_rgb(
             settings, pixels, cache, source_identity, grade, cancel_event,
         )
@@ -276,7 +310,7 @@ def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=
         else:
             final_rgb = output_rgb(opened, output_settings, settings.space)
     _check_cancelled(cancel_event)
-    if stage in {"TONE", "WARP"}:
+    if stage in {"TONE", "WARP"} and final_appearance is None:
         final_appearance = grade.appearance_from_rgb(final_rgb)
     transform_finished = time.perf_counter_ns()
     _check_cancelled(cancel_event)

@@ -6120,7 +6120,7 @@ def observe_scheduled_work():
     if _grade_resources.gate.has_render_preflight and not _scheduler.has(_RENDER_TASK):
         _scheduler.submit(_RENDER_TASK, "render", _advance_render_preflight)
     if _deferred_outputs and not _lifecycle.reset_pending and not _scheduler.has(_OUTPUT_TASK):
-        _scheduler.submit(_OUTPUT_TASK, "lifecycle", _advance_outputs)
+        _scheduler.submit(_OUTPUT_TASK, "output_retry", _advance_outputs)
     if _deferred_fallbacks and not _lifecycle.reset_pending and not _scheduler.has(_FALLBACK_TASK):
         _scheduler.submit(_FALLBACK_TASK, "lifecycle", _advance_fallbacks)
     runtime = _preparation_runtime

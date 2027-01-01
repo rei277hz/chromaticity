@@ -40,6 +40,10 @@ def capacity_pixels(space):
 
 def _capacity(table, hue, height):
     r = spec.WHITE_RESPONSE * (.01 * height)**(1. / spec.GAMMA)
+    return _capacity_at_response(table, hue, r)
+
+
+def _capacity_at_response(table, hue, r):
     d = r / (r + .5) - .5
     a = abs(d)
     y = 16. + np.sign(d) * np.minimum(96.*a, np.minimum(4. + 32.*a, 8. + 16.*a))
@@ -69,8 +73,19 @@ def _compress_chart(q, settings, space):
         return np.zeros(len(q), dtype=bool)
     table = TABLE[GAMUTS.index(space)].astype(np.float64)
     ja, a, b = q.T
-    hue, c = np.degrees(np.arctan2(b, a)), np.hypot(a, b)
-    base = _capacity(table, hue, abs(ja))
+    c = np.hypot(a, b)
+    r = spec.WHITE_RESPONSE * (.01 * abs(ja))**(1. / spec.GAMMA)
+    # The reciprocal radius interpolates four positive table values. Even
+    # the largest entry gives a lower bound on capacity at every hue.
+    # Leave a roundoff margin and run the full shoulder near the bound.
+    upper = table[:, 3:].max() * (1. + 1.e-12)
+    candidates = np.flatnonzero(c > settings.protection * (r / upper))
+    active = np.zeros(len(q), dtype=bool)
+    if not candidates.size:
+        return active
+    hue = np.degrees(np.arctan2(b[candidates], a[candidates]))
+    base = _capacity_at_response(table, hue, r[candidates])
+    c = c[candidates]
     start = settings.protection * base
     excess, width = np.maximum(0., c - start), (1. - settings.protection) * base
     # Invert the ratio outside capacity so neither fractional power sees a large argument.
@@ -80,19 +95,24 @@ def _compress_chart(q, settings, space):
     out = start + small / divisor**(1. / spec.COMPRESSION_POWER)
     if coefficient == 1.:
         np.minimum(out, base, out=out)
-    active = (c > start) & (out < c)
-    if not active.any():
+    changed = (c > start) & (out < c)
+    indices = candidates[changed]
+    if not indices.size:
         return active
+    active[indices] = True
     # Zero capacity maps to black for every positive travel.
-    gain = np.divide(out, c, out=np.ones_like(c), where=active)
+    x, y = c[changed], out[changed]
+    gain = y / x
     if settings.compression_density:
-        moved = active & (base > 0.)
-        x, y, limit = c[moved], out[moved], base[moved]
+        limit = base[changed]
+        moved = limit > 0.
+        x, y, limit = x[moved], y[moved], limit[moved]
         # Stable difference y/(y+limit) - x/(x+limit).
         delta = ((y - x) / (x + limit)) * (limit / (y + limit))
-        q[moved, 0] *= np.exp2(4. * settings.compression_density * delta)
-        gain[moved] *= _capacity(table, hue[moved], abs(q[moved, 0])) / limit
-    q[active, 1:] *= gain[active, None]
+        rows = indices[moved]
+        q[rows, 0] *= np.exp2(4. * settings.compression_density * delta)
+        gain[moved] *= _capacity(table, hue[changed][moved], abs(q[rows, 0])) / limit
+    q[indices, 1:] *= gain[:, None]
     return active
 
 

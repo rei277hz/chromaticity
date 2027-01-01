@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--session", required=True)
     parser.add_argument("--profile", choices=("smoke", "full"), required=True)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--other-editor", choices=("node", "text"), required=True)
     args = parser.parse_args()
     node, shading = args.session.split("_")
     resources = files(__package__)
@@ -39,6 +40,7 @@ def main():
             settings, blender_binary(resources / "blender"), runner,
             Path(str(resources / "xvfb")).resolve(), repository, root / "native", 0,
             options={"fixture": str(fixture), "scenario": args.session, "with_stack": node == "stack",
+                     "other_editor": args.other_editor,
                      "shading": shading.upper(), "smoke": smoke, "iterations": settings.samples},
         )
     if not result["completed"]:

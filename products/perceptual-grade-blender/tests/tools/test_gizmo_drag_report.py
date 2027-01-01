@@ -3,7 +3,8 @@
 import unittest
 
 from tools.perceptual_grade.reports.gizmo_drag_report import (
-    _partition, cadence, dispatch_metrics, observations, pipeline, screen_updates, stats, summarize, summarize_paths,
+    _partition, _region_spans, cadence, dispatch_metrics, observations, pipeline, redraw_metrics,
+    overview, screen_updates, stats, summarize, summarize_paths, verify_current,
 )
 
 
@@ -20,6 +21,7 @@ def drag():
     return dict(
         start=10*MS, deadline=90*MS, release=110*MS,
         initial=dict(generation=1, source=1, capture="abc", analysis="old"),
+        initial_demand=dict(generation=1, source=1, capture="abc", analysis="old"),
         final=dict(generation=7, source=1, capture="abc", analysis="final"), timings=[],
         accepted=[{"start": 11*MS}, {"start": 33*MS}], moves=[[], []],
         plots=["appearance", "histogram"],
@@ -82,6 +84,36 @@ class GizmoDragReportTests(unittest.TestCase):
         t["draws"][0]["held"] = 2
         self.assertEqual(cadence(t, "warp")["confirmed"], 1)
 
+    def test_screen_reversal_needs_two_observed_generations(self):
+        t = drag()
+        t["draws"][3] = draw(70, "a", 3, status="updating")
+        self.assertEqual(cadence(t, "appearance")["screen_reversals"], 1)
+        self.assertEqual(cadence(t, "histogram")["screen_reversals"], 0)
+
+    def test_overview_uses_whole_drag_time_and_counts_tone_once(self):
+        sessions = []
+        results = {}
+        for scene, duration in (("grade_solid", 1.), ("stack_solid", 3.), ("grade_material", 5.)):
+            t = dict(workload(), start=0, control="tone", detailed=True)
+            sessions.append(dict(session=scene, trials=[t]))
+            data = dict(runs=[dict(seconds=duration, inputs=10, confirmed=8, screen_reversals=1)])
+            plots = dict(appearance=data, histogram=data)
+            results[scene] = dict(controls=dict(tone=dict(plots=plots), output=dict(plots=dict(output=data))))
+        row = overview(sessions, results, "solid", False)
+        self.assertEqual((row["seconds"], row["edits"], row["fps"], row["reversals"]), (4., 5., 4., 2))
+
+    def test_current_draw_needs_equivalent_full_receipt(self):
+        t = drag()
+        t["initial_demand"] = t["final"]
+        t["draws"] = [dict(t["draws"][-1], appearance_producer=1)]
+        t["initial"]["analysis"] = "final"
+        verify_current(t, "appearance")
+        for field in ("source", "capture", "analysis"):
+            with self.assertRaisesRegex(ValueError, "Unverified"):
+                verify_current(dict(t, initial={**t["initial"], field: "other"}), "appearance")
+        with self.assertRaisesRegex(ValueError, "Unverified"):
+            verify_current(dict(t, draws=[dict(t["draws"][0], reduced=True)]), "appearance")
+
     def test_release_disk_can_match_before_collection_and_reversed_producers_are_counted(self):
         t = drag()
         t["plots"] = ["warp"]
@@ -119,6 +151,11 @@ class GizmoDragReportTests(unittest.TestCase):
         for key in ("analysis", "source", "capture"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "never converged"):
                 cadence(dict(t, final={**t["final"], key: "changed"}), "appearance")
+        t["timings"][0]["derived"] = True
+        with self.assertRaisesRegex(ValueError, "never converged"):
+            cadence(t, "appearance")
+        t["initial_demand"] = dict(t["final"], generation=7)
+        self.assertEqual(cadence(t, "appearance")["settle_demand"], 7)
 
     def test_join_uses_earlier_producer_and_additive_intervals(self):
         t = workload()
@@ -258,6 +295,34 @@ class GizmoDragReportTests(unittest.TestCase):
         self.assertEqual(spans["task_retirement"]["mean"], 1)
         self.assertEqual(spans["task_preview"]["mean"], 1)
         self.assertEqual(spans["turns_wall"]["mean"], 3)
+
+    def test_retry_collection_is_attributed_to_output(self):
+        t = workload()
+        t["turns"][-1].update(selected="output_retry", plot_check=dict(start=40*MS, end=41*MS))
+        summary = summarize_paths(pipeline(t, "appearance")["paths"])
+        self.assertEqual(summary["poll"]["paired_with"], {"output_retry": 1})
+
+    def test_viewport_subintervals_never_replace_parent_or_bridge_edits(self):
+        t = dict(workload(), start=0, regions=[
+            ("depsgraph", "post", 2*MS), ("viewport", "PRE_VIEW", 4*MS),
+            ("viewport", "POST_VIEW", 7*MS), ("viewport", "POST_PIXEL", 9*MS),
+            ("depsgraph", "post", 18*MS), ("viewport", "PRE_VIEW", 22*MS),
+            ("viewport", "POST_PIXEL", 26*MS), ("depsgraph", "post", 27*MS),
+            ("depsgraph", "pre", 28*MS), ("viewport", "PRE_VIEW", 29*MS),
+        ], compilation=[[0, True], [MS, False], [57*MS, True]], invalidations=[[MS, 2, 3, []]],
+            bake_modes=[[MS, "stack", False, False, False], [MS, "stack", False, True, True]],
+            gate_blocks=[[2*MS, "job"], [55*MS, "job"]])
+        self.assertEqual(list(_region_spans(t["regions"])),
+                         [("viewport", 4*MS, 9*MS), ("viewport", 22*MS, 26*MS)])
+        metrics = redraw_metrics(t)
+        self.assertEqual(metrics["gate_blocks"], {"job": 1})
+        self.assertEqual((metrics["invalidations"], metrics["bake_mode_changes"]), (1, 1))
+        self.assertEqual((metrics["compilation_samples"], metrics["compilation_active"]), (2, 1))
+        spans = metrics["spans_ms"]
+        self.assertEqual(spans["graph_to_view"], stats([2]))
+        self.assertEqual(spans["view"], stats([3]))
+        self.assertEqual(spans["pixels"], stats([2]))
+        self.assertEqual(spans["viewport"], stats([5, 4]))
 
     def test_an_earlier_check_without_publication_is_not_a_paired_poll(self):
         t = workload()

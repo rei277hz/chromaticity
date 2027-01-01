@@ -449,6 +449,8 @@ _GIZMO_SESSIONS = [node + "_" + view for node in ("grade", "stack") for view in 
             read_root_config("gizmo_drag_timing", "profile", "full"),
             "--run-id",
             read_root_config("gizmo_drag_timing", "run_id", "default"),
+            "--other-editor",
+            read_root_config("gizmo_drag_timing", "other_editor", "node"),
         ],
         outputs = {"json": "session.json"},
         tool = ":gizmo_drag_tool",

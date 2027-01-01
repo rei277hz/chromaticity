@@ -30,14 +30,15 @@ class WorkPriority:
 
 def is_task_kind(kind: str) -> bool:
     return (kind == "render" or kind == "lifecycle" or kind == "frame" or kind == "plot"
-            or kind == "consistency" or kind == "bake" or kind == "retirement")
+            or kind == "consistency" or kind == "bake" or kind == "retirement"
+            or kind == "output_retry")
 
 
 def rank(kind: str, promoted: bool, preview_turn: bool = False) -> int:
     """Return the effective priority class without a mutable rank table."""
     if kind == "render":
         return PRIORITY_RENDER
-    if kind == "lifecycle":
+    if kind in ("lifecycle", "output_retry"):
         return PRIORITY_LIFECYCLE
     if kind == "retirement":
         return PRIORITY_RETIREMENT
@@ -192,6 +193,11 @@ def independent_service(kind: str, preview: bool, cached: bool,
             and (kind == "consistency" and preview or kind == "plot" and cached))
 
 
+def allows_cached_start(kind: str, in_backoff: bool) -> bool:
+    """A deferred socket write can coexist with analysis of immutable samples."""
+    return kind == "output_retry" and not in_backoff
+
+
 def _choose(state: State, event: Event) -> Effects:
     if event.mode == "render":
         if _phase_admits("render", state.phase):
@@ -294,7 +300,7 @@ def new() -> State:
 def _phase_admits(kind: str, phase: str) -> bool:
     if phase == "closed" or phase == "changing":
         return False
-    return (phase == "ready" or kind == "render" or kind == "lifecycle" or kind == "retirement"
+    return (phase == "ready" or kind in ("render", "lifecycle", "output_retry", "retirement")
             or phase == "starting" and kind == "consistency")
 
 
@@ -320,10 +326,11 @@ def step(state: State, event: Event) -> tuple[State, Effects]:
             return state, Effects("dispatch", event.plot_id, "cached_plot")
         return state, Effects()
     if event.kind == "served":
-        # A preview may check the plot that was runnable alongside it.
+        # A preview or Output retry may check the plot runnable alongside it.
         # Collection is not a second service turn. Preserve the next choice.
         after = _served(state, event)
-        if event.task_kind == "preview" and not event.boundary and _live_plot(state, event):
+        if (event.task_kind in ("preview", "output_retry") and not event.boundary
+                and _live_plot(state, event)):
             return after, Effects("check_plot", event.plot_id)
         return after, Effects()
     if event.kind == "pin":

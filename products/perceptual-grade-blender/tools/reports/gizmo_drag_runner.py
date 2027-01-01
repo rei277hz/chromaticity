@@ -252,6 +252,10 @@ def run(config, report):
                     and not nodes._lifecycle.reset_pending, "Shading workspace")
     area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
     viewport = next(a for a in window.screen.areas if a.type not in ("VIEW_3D", "NODE_EDITOR"))
+    other, = (a for a in window.screen.areas if a.type == "NODE_EDITOR")
+    if config["other_editor"] == "text":
+        other.type = "TEXT_EDITOR"
+        other.spaces.active.text = None
     area.type = "NODE_EDITOR"
     area.ui_type = nodes.SHADER_TREE
     viewport.type = "VIEW_3D"
@@ -274,7 +278,13 @@ def run(config, report):
     region = ui.editor.view_regions(area)[0]
     key = ui.editor.key(window, area)
     gpu.init()
+    expected = "TEXT_EDITOR" if config["other_editor"] == "text" else "NODE_EDITOR"
+    if other.type != expected or (expected == "TEXT_EDITOR" and other.spaces.active.text is not None):
+        raise RuntimeError("Unexpected second editor in Shading workspace")
     report.update(blender=bpy.app.version_string, renderer=gpu.platform.renderer_get(),
+                  other_editor=config["other_editor"],
+                  layout=dict(gizmo=[region.width, region.height], other=[other.width, other.height],
+                              viewport=[viewport.width, viewport.height]),
                   shading=viewport.spaces.active.shading.type, trials=[], legacy=[])
     yield from wait(lambda: nodes._node_kernel_current(grade)
                     and nodes._gesture_observer_token(key[0]) is not None, "initial Grade", 90.)

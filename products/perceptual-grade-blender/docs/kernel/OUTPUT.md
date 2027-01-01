@@ -23,6 +23,14 @@ The table's precision measurements cover positive J through 10,000 nits
 of neutral equivalent lightness. Higher values have no precision guarantee.
 Negative J uses the same radius at its magnitude and retains its sign.
 
+The CPU evaluator skips the hue lookup for points certainly below
+Protection. Let `U` be the largest of the table's positive ratios, increased
+by a relative `1e-12` margin for rounding. Both interpolation weights lie
+in [0, 1], so the interpolated ratio is at most `U`. The capacity is at
+least `r/U`. Only points with `c > k × r/U` need the full lookup. This
+preserves the zero-capacity case, where any nonzero chroma goes through
+the shoulder.
+
 ## Gamut compression
 
 Let `k` be Protection (default 0.85), `s` be Compression Reach (default 1)

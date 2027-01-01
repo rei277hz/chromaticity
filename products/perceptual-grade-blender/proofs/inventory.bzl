@@ -416,6 +416,9 @@ POLICY_REQUIREMENTS = {
             "retirement_sharing_respects_live_barriers",
             "continuous_retirement_preserves_cpu_turns",
             "only_the_offered_plot_may_share_preview",
+            "only_deferred_output_can_yield_a_cached_start",
+            "output_retry_preserves_turns_and_checks_the_live_plot",
+            "repeated_output_retries_allow_cached_drag_progress",
             "collecting_a_result_preserves_the_next_drag_turn",
             "cached_dispatch_requires_the_live_interactive_offer",
             "collected_plot_can_restart_once_before_next_preview",
@@ -453,6 +456,8 @@ POLICY_REQUIREMENTS = {
         ],
         "mutations": [
             "admit_gpu_work_during_retirement",
+            "share_after_failed_output",
+            "starve_plot_during_output_retry",
             "ignore_class_order",
             "recovery_admits_bake",
             "interactive_priority_cannot_bypass_preview",

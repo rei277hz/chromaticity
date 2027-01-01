@@ -109,12 +109,20 @@ submission after withdrawal starts a new turn. A task has one due time.
 A wake or a frame boundary can bypass an ordinary polling delay. Failed work
 keeps its backoff until the deadline, with retries capped at 3.2 seconds.
 
-An ordinary image preview can share its timer callback with one completed
-plot analysis. Selection retains the runnable plot submission until preview
-returns. The scheduler checks that the submission is still live and ready,
+An ordinary image preview or a deferred Output socket retry can share its
+timer callback with one completed plot analysis. Selection retains the
+runnable plot submission until the host callback returns. The scheduler
+checks that the submission is still live and ready,
 with no pending render, lifecycle or frame work and no playback pin. A
 replacement cannot inherit this opportunity. The check spends no plot turn
 and leaves the preview deadline and the next service decision intact.
+
+An Output retry keeps lifecycle priority. Both a successful final write
+and a normal deferral permit the check. Withdrawal, replacement, a failed
+observation or an exception cancels the offer. While a write is deferred,
+an editor refresh can still request a cached drag start against the latest
+authored settings. An Output task in error backoff blocks this exception.
+The host gate still controls the actual socket write.
 
 The plot callback can only poll a finished CPU analysis of cached samples
 belonging to its editor and uninterrupted source, outside playback. It
@@ -141,9 +149,10 @@ one draw before the scheduler collects it. The editor, frame, stage, working
 space, settings, source epoch, revision, active worker and exact request
 must still match. The worker must own the plot task outside playback and
 lifecycle transitions. Tone borrows the histogram and distribution together
-only when the distribution requests that same source and analysis. Warp
-requires all five slices and the full disk. An incomplete, cancelled or
-failed job leaves the ordinary readout in place.
+only when the distribution requests that same source and analysis. During
+a Warp drag the disk and the requested ring, if any, suffice for a preview.
+Current Warp results require all five slices and the disk. An incomplete,
+cancelled or failed job leaves the ordinary readout in place.
 
 The borrowed data carries `preview` status and the existing clock. It can
 follow the controls one frame ahead of the viewport. Drawing never waits,

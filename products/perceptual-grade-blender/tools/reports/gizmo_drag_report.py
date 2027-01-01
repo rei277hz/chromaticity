@@ -114,6 +114,14 @@ def screen_updates(trial, plot):
     return delivered, unmatched, ambiguous
 
 
+def _input_tickets(trial):
+    # The demand can already have been reissued when observation starts.
+    # The Appearance consumer has its own independent generation counter.
+    yield trial["initial"]
+    yield trial["initial_demand"]
+    yield from (t for t in trial["timings"] if t["stage"] == "request" and not t.get("derived"))
+
+
 def cadence(trial, plot):
     start, end = trial["start"], trial["release"]
     if not start < trial["deadline"] <= end:
@@ -132,8 +140,7 @@ def cadence(trial, plot):
     # the demand against the authored endpoint, independently of that reissue.
     final = trial["final"]
     equivalent = {final["generation"]}
-    requests = [t for t in trial["timings"] if t["stage"] == "request"]
-    for ticket in [trial["initial"], *requests]:
+    for ticket in _input_tickets(trial):
         if all(ticket[k] == final[k] for k in ("analysis", "source", "capture")):
             equivalent.add(ticket["generation"])
     settled = next((row for row in trial["draws"]
@@ -166,6 +173,7 @@ def cadence(trial, plot):
                 first_ms=(stamps[0]-start)/1e6 if stamps else None,
                 longest_stall_ms=max((b-a)/1e6 for a, b in pairwise([start, *stamps, end])),
                 producer_reversals=sum(a > b for a, b in pairwise(producers)),
+                screen_reversals=sum(a["generation"] > b["generation"] for a, b in pairwise(updates)),
                 release_matches_final=released[plot] == settled[plot],
                 release_draw_ms=(released["end"]-end)/1e6,
                 settle_demand=settled["demand"], settle_draw_ms=(settled["end"]-end)/1e6)
@@ -173,7 +181,7 @@ def cadence(trial, plot):
 
 def _turns_between(turns, start, stop, *, immediate=False):
     """Partition a wait at actual scheduler entries, without charging gaps as task CPU."""
-    # The CPU worker can finish inside the preview that collects it.
+    # The CPU worker can finish inside the host task that collects it.
     entries = [t for t in turns if start <= t["start"] <= stop or t["start"] < start <= stop <= t["end"]]
     # A refresh dispatch has no selecting timer entry. Its own work starts
     # at the request unless another callback intervened.
@@ -182,13 +190,14 @@ def _turns_between(turns, start, stop, *, immediate=False):
     selecting = entries[-1] if entries and not immediate else None
     selected = max(start, selecting["start"]) if selecting else fallback
     check = selecting.get("plot_check") if selecting else None
+    paired = check is not None and check["start"] <= stop <= check["end"]
     skipped = entries if immediate else entries[:-1]
     return dict(
         until_turn=(first-start)/1e6,
         deferred=(selected-first)/1e6,
         dispatch=(stop-selected)/1e6,
         skipped=[(t["plot"], t["selected"], t["owed"]) for t in skipped],
-        paired=check is not None and check["start"] <= stop <= check["end"],
+        paired=paired, paired_with=selecting["selected"] if paired else None,
         task_ms=(sum(t["task_end"]-t["task_start"] for t in skipped if t["selected"])
                  + sum(t["retirement"]["task_end"]-t["retirement"]["task_start"]
                        for t in skipped if "retirement" in t)
@@ -367,6 +376,7 @@ def summarize_paths(paths):
                                  for state, selected, owed in w["skipped"])),
             deferred_count=sum(bool(w["skipped"]) for w in waits),
             paired_count=sum(w["paired"] for w in waits),
+            paired_with=dict(Counter(w["paired_with"] for w in waits if w["paired"])),
         )
     return report
 
@@ -376,8 +386,46 @@ def _region_spans(markers):
     for name, event, ns in markers:
         if event in ("PRE_VIEW", "pre"):
             starts[name] = ns
-        elif name in starts:
+        elif event in ("POST_PIXEL", "post") and name in starts:
             yield name, starts.pop(name), ns
+
+
+def _viewport_spans(trial):
+    """Split a single viewport draw. Never bridge another edit or graph update."""
+    graph = pre = post = None
+    edits = [e["start"] for e in trial["accepted"]]
+    for area, stage, stamp in trial["regions"]:
+        if not trial["start"] <= stamp < trial["release"]:
+            continue
+        if area == "depsgraph":
+            graph = stamp if stage == "post" else None
+        elif area == "viewport":
+            if stage == "PRE_VIEW":
+                if graph is not None and not any(graph < e <= stamp for e in edits):
+                    yield "graph_to_view", (stamp-graph)/1e6
+                graph, pre, post = None, stamp, None
+            elif stage == "POST_VIEW":
+                post = stamp
+            elif stage == "POST_PIXEL" and pre is not None:
+                yield "viewport", (stamp-pre)/1e6
+                if post is not None:
+                    yield "view", (post-pre)/1e6
+                    yield "pixels", (stamp-post)/1e6
+                pre = post = None
+
+
+def redraw_metrics(trial):
+    start, stop = trial["start"], trial["release"]
+    jobs = [running for ns, running in trial["compilation"] if start <= ns < stop]
+    return dict(
+        spans_ms=_grouped(_viewport_spans(trial)),
+        invalidations=sum(start <= ns < stop for ns, *_ in trial["invalidations"]),
+        bake_mode_changes=sum(start <= ns < stop and old != new
+                              for ns, _, old, _, new in trial["bake_modes"]),
+        compilation_samples=len(jobs), compilation_active=sum(jobs),
+        gate_blocks=dict(Counter(reason for ns, reason in trial["gate_blocks"] if start <= ns < stop)),
+        calls=dict(Counter(name for name, a, _ in trial["host"] if start <= a < stop)),
+    )
 
 
 def observations(trials):
@@ -500,6 +548,19 @@ def dispatch_metrics(trials):
                 duration_ms=duration/1e6, worker_percent=100*busy/duration if duration else None)
 
 
+def verify_current(trial, plot):
+    """A reissued generation can match by content, including the source capture."""
+    tickets = {t["generation"]: t for t in _input_tickets(trial)}
+    for row in trial["draws"]:
+        if plot not in row or _status(row, plot) != "current":
+            continue
+        demand = tickets.get(row["demand"])
+        receipt = tickets.get(_producer(row, plot))
+        if (row.get("preview") or row.get("reduced") or demand is None or receipt is None
+                or any(demand[k] != receipt[k] for k in ("source", "capture", "analysis"))):
+            raise ValueError(f"Unverified current {plot} result")
+
+
 def summarize_session(session):
     detailed = (True,) if session["profile"] == "smoke" else (True, False, True)
     controls = ("tone", "linear", "warp", "ring", "output")
@@ -527,6 +588,7 @@ def summarize_session(session):
                         or any(digest not in session["palettes"]
                                for c in trial["captures"] for digest in c[2:])):
                     raise ValueError("Missing screen data or changed plot source")
+                verify_current(trial, plot)
                 run = cadence(trial, plot)
                 run["detailed"] = trial["detailed"]
                 if trial["detailed"]:
@@ -545,6 +607,7 @@ def summarize_session(session):
                 light_fps=next((r["fps"] for r in runs if not r["detailed"]), None),
             )
         by_control[name] = dict(plots=plots, spans_ms=observations(trials),
+                                redraw=[redraw_metrics(t) for t in trials if t["detailed"]],
                                 dispatch=dispatch_metrics(trials))
     legacy = {"stream" if t["stream"] else "isolated": _legacy(t) for t in session["legacy"]}
     return dict(controls=by_control, legacy=legacy,
@@ -556,7 +619,7 @@ def summarize(sessions):
     expected = {n+"_"+v for n in ("grade", "stack") for v in ("material", "solid")}
     if len(sessions) != 4 or {s["session"] for s in sessions} != expected:
         raise ValueError("Expected four different Shading scenarios")
-    for key in ("extension_sha256", "profile", "run_id", "blender", "renderer"):
+    for key in ("extension_sha256", "profile", "run_id", "blender", "renderer", "other_editor"):
         if len({s[key] for s in sessions}) != 1:
             raise ValueError(f"Different {key} in the same report")
     return {s["session"]: summarize_session(s) for s in sessions}
@@ -591,15 +654,47 @@ def _plots(results):
             yield scenario, name, plot, data
 
 
+def overview(sessions, results, view, output):
+    """Pool elapsed time and eligible jobs across both scenes, once per gesture."""
+    trials = [t for s in sessions if s["session"].endswith("_"+view) for t in s["trials"]
+              if (t["control"] == "output") == output]
+    runs = [r for s, name, plot, data in _plots(results)
+            if s.endswith("_"+view) and (name == "output") == output and plot != "histogram"
+            for r in data["runs"]]
+    seconds = sum(r["seconds"] for r in runs)
+    dispatch = dispatch_metrics(trials)
+    return dict(seconds=seconds, edits=sum(r["inputs"] for r in runs)/seconds,
+                fps=sum(r["confirmed"] for r in runs)/seconds,
+                reversals=sum(r["screen_reversals"] for r in runs),
+                eligible=dispatch["eligible"], misses=dispatch["eligible"]-dispatch["next_draw"],
+                job_ms=dispatch["eligible_ms"])
+
+
 def markdown(sessions, results):
     first = sessions[0]
     lines = [
         "# Shading Gizmo drag timing", "",
         f"Blender {first['blender']} on {first['renderer']}. Profile {first['profile']}, "
         f"run `{first['run_id']}`. Extension SHA-256 `{first['extension_sha256']}`.", "",
+        f"The second Shading area uses the {'Shader' if first['other_editor'] == 'node' else 'blank Text'} "
+        "Editor. The installed extension never changes that layout.", "",
         "Each gesture moved an actual control in the installed extension. Grade and Stack refer "
         "to editing the same Grade alone or with a dependent Stack. Material uses Material Preview. "
         "The ring gesture holds the Midtones Toning slice. All timings are wall milliseconds.", "",
+        "## Visible plot updates during motion", "",
+        "FPS pools confirmed changes over the full drag time in both scenes. Grade counts Linear, "
+        "Tone distribution, Warp Red and Warp Midtones. The separate histogram shares the Tone job. "
+        "Misses and job times use the instrumented submissions eligible for the next draw.", "",
+    ]
+    rows = []
+    for view in ("solid", "material"):
+        for output in (False, True):
+            data = overview(sessions, results, view, output)
+            rows.append((view, "Output" if output else "Grade", _number(data["edits"]),
+                         _number(data["fps"]), _value(data, "job_ms", "p50"),
+                         f"{data['misses']}/{data['eligible']}", data["reversals"]))
+    _table(lines, ("View", "Gestures", "Edits/s", "FPS", "Job p50", "Missed next draw", "Screen reversals"), rows)
+    lines.extend([
         "## Changed plot delivery", "",
         "FPS counts distinct plot data followed by a change in 48 sampled X11 regions per plot, "
         "divided by elapsed time from first simulated move to release handling. These conservative "
@@ -612,9 +707,10 @@ def markdown(sessions, results):
         "Early and Current count confirmed changes by status at the time of drawing. "
         "Overtaken counts distinct published results a newer early draw replaced before they "
         "could appear during motion. Reversals count transitions to an older producer, "
-        "including cases where the data was identical. Release match compares the first "
+        "including cases where the data was identical. Screen reversals count only backward "
+        "steps between confirmed X11 changes. Release match compares the first "
         "post-release plot with the final plot by data digest, regardless of status.", "",
-    ]
+    ])
     rows = []
     for scenario, name, plot, data in _plots(results):
         m = data["medians"]
@@ -627,12 +723,13 @@ def markdown(sessions, results):
                      sum(r["status"].get("current", 0) for r in runs),
                      sum(len(r["overtaken_plots"]) for r in runs),
                      sum(r["producer_reversals"] for r in runs),
+                     sum(r["screen_reversals"] for r in runs),
                      f"{sum(r['release_matches_final'] for r in runs)}/{len(runs)}",
                      sum(r["confirmed"] for r in runs), sum(r["distinct_draws"] for r in runs),
                      sum(r["ambiguous"] for r in runs), sum(r["unmatched"] for r in runs)))
     _table(lines, ("Scene", "Control", "Plot", "Edits/s", "Draw FPS", "FPS", "Light", "Detailed",
                    "Gap p50", "Gap p95", "Stall max", "Settle", "Early", "Current", "Overtaken",
-                   "Reversals", "Release match", "Confirmed", "Draws", "Ambiguous", "Unmatched"), rows)
+                   "Reversals", "Screen reversals", "Release match", "Confirmed", "Draws", "Ambiguous", "Unmatched"), rows)
     lines.extend(["## Input and first delivery", "",
                   "The first change is timed from motion start. The last columns show mean "
                   "latencies for first draws during instrumented gestures. Simulated moves "
@@ -731,7 +828,8 @@ def markdown(sessions, results):
     lines.extend(["## Where the worker-to-poll interval went", "",
                   "Mean milliseconds inside the poll wait for results with an observed ready poll. "
                   "This interval can include the early draw. Deferred counts paths that passed over "
-                  "a scheduler turn. Paired counts results polled in the same turn as viewport preview. "
+                  "a scheduler turn. Paired counts results polled in the same turn as a viewport "
+                  "preview or Output retry. The JSON separates the two. "
                   "The unobserved remainder includes time outside the measured Python callbacks "
                   "and draw markers. It cannot be assigned to a particular Blender subsystem. "
                   "Only one row per gesture is needed because the Tone plots share one job.", ""])
@@ -758,22 +856,47 @@ def markdown(sessions, results):
     workloads.extend((s, label, item["spans_ms"]) for s, cases_for_scene in cases
                      for label, item in cases_for_scene.items())
     columns = ("turns_requested", "turns_interval", "turns_wall", "refresh_interval",
-               "refresh_wall", "task_retirement", "task_preview", "task_plot", "plot_check", "depsgraph",
+               "refresh_wall", "task_retirement", "task_preview", "task_output_retry", "task_plot", "plot_check", "depsgraph",
                "viewport", "editor", "other_editor", "draws_wall", "upload_trace", "texture")
     _table(lines, ("Scene", "Control", "Requested", "Actual", "advance", "Refresh interval",
-                   "Refresh", "Retirement", "Preview", "Plot", "Plot check", "Depsgraph", "3D view",
+                   "Refresh", "Retirement", "Preview", "Retry", "Plot", "Plot check", "Depsgraph", "3D view",
                    "Node editor", "Other editor", "Overlay", "Trace", "Texture"),
            ((s, n, *(_value(spans, k) for k in columns)) for s, n, spans in workloads))
+    lines.extend(["## Viewport and publication", "",
+                  "First and repeat are the instrumented drags in order. The gap runs from a "
+                  "dependency graph update to PRE_VIEW with no intervening edit or graph update. "
+                  "View and Pixels split the 3D view at POST_VIEW. These are nested wall times. "
+                  "Compilation counts positive samples at viewport markers. Blocks count positive "
+                  "checks by the publication gate. Either can miss activity between samples. "
+                  "The last columns count calls during motion.", ""])
+    rows = []
+    for scenario, name, control in _controls(results):
+        for i, metrics in enumerate(control["redraw"]):
+            spans = metrics["spans_ms"]
+            rows.append((scenario, name, "repeat" if i else "first",
+                         *(_value(spans, k, "p50") for k in ("graph_to_view", "view", "pixels", "viewport")),
+                         _value(spans, "viewport", "maximum"),
+                         f"{metrics['compilation_active']}/{metrics['compilation_samples']}",
+                         sum(metrics["gate_blocks"].values()), metrics["invalidations"],
+                         metrics["bake_mode_changes"],
+                         *(metrics["calls"].get(k, 0) for k in (
+                             "_schedule_preparation", "_publish_grade_parameters", "_write_output_sockets",
+                             "redraw_headers", "redraw_all"))))
+    _table(lines, ("Scene", "Control", "Trial", "Gap p50", "View p50", "Pixels p50", "3D p50", "3D max",
+                   "Compilation", "Blocks", "Invalidations", "Bake changes",
+                   "Prepare", "Publish", "Sockets", "Headers", "Full redraw"), rows)
     lines.extend(["## Numerical work", "",
                   "Mean cached worker times. Transform includes RGB conversion and Grade evaluation. "
                   "Individual functions nest inside the worker stages. The histogram includes feature "
                   "extraction shared with Appearance. Function times sum repeated calls in each "
                   "worker that used them. Additional per-call timings are in the JSON.", ""])
     columns = ("cached_density", "grade_prepare", "grade_transform", "_encode", "apply_warp",
-               "apply", "_decode", "appearance_from_rgb", "tone_histogram", "appearance_distribution",
+               "apply", "_mapped_chart", "output_rgb", "_decode", "appearance_from_rgb",
+               "tone_histogram", "appearance_distribution",
                "result_vectorscope", "warp_density", "output_chromaticity")
     _table(lines, ("Scene", "Control", "Total", "Prepare", "Transform", "Encode", "Warp", "Tone",
-                   "Decode", "Appearance from RGB", "Histogram", "Distribution", "Scope", "Warp bins", "Output"),
+                   "Chart Output", "RGB Output", "Decode", "Appearance from RGB", "Histogram", "Distribution",
+                   "Scope", "Warp bins", "Output"),
            ((s, n, *(_value(spans, k) for k in columns)) for s, n, spans in workloads))
     columns = ("_plot_samples", "select", "saturation_coordinates", "bin_colors", "_splat_components",
                "trace_rgba", "features", "_trace")

@@ -17,6 +17,10 @@ The default profile uses three six-second gestures per control. The first and th
 
 The target writes `report.md` and `report.json`. Each session also has a separate target such as `gizmo_drag_grade_material[json]`. Changes to the report renderer can reuse those sessions. All observers live in the benchmark process. The extension ZIP contains no extra instrumentation.
 
+To isolate the cost of the second Shader Editor, repeat the command with a fresh run ID and `-c gizmo_drag_timing.other_editor=text`. This replaces just that area with a blank Text Editor inside the benchmark. The default is `node`. Compare the recorded editor and viewport dimensions, source digests and capture dimensions before comparing rates.
+
+The viewport table splits each complete PRE_VIEW to POST_PIXEL interval at POST_VIEW. It reports the gap from the last dependency graph update only when no new edit or graph update intervened. Shader compilation samples at the viewport markers and reasons returned by the publication gate are separate observations. A long draw can occur between negative samples. These measurements do not identify GPU execution time.
+
 ## Workload
 
 Blender runs under Xvfb with Mesa software rendering. Each session uses the installed extension, the Appearance timing scene and a pinned Shader Editor. The viewport uses either Solid or Material Preview. The Grade is edited both alone and with another object using a Stack that references it. Compare viewport modes within a scene after checking the source hashes. Adding the second object can change the sampled image.
@@ -49,13 +53,13 @@ FPS uses the whole interval from the first move to the release callback. The JSO
 * A native drag can show a completed analysis before the scheduler polls it. Both Tone plots use the worker's input ticket. Early paths measure worker exit to that draw directly. The report records the later poll and publication separately, even when the same data appears again. A result first drawn after publication retains the original breakdown through collection and redraw. The direct RNA workload always measures published results.
 * The isolated interval ends when the matching Appearance trace returns. Native draw latency ends at the end of the whole Gizmo overlay. Native screen latency uses the end of the first qualifying X11 capture and includes sampling delay. Only matched paths enter that mean. The report keeps skipped paths, cached publications and per-trial distributions in JSON.
 * The submissions table also includes jobs with no visible result. A refresh start happens in the editor callback. An overtaken job already had a newer accepted edit when the host submitted it. Queue time starts at the producing request, and edit age starts at its accepted pointer edit. Worker utilization counts only execution inside the measured drag window, including partial jobs at either end.
-* Scheduler wait begins at worker exit. The report splits it into time until the next scheduler call, elapsed time across intervening turns, and dispatch inside the polling turn. A paired poll occurs in the same callback as preview. Its dispatch interval includes any preview time after worker exit. A worker finishing mid-preview can therefore have zero wait until the polling turn. The separate plot check timing includes unsuccessful checks. Only an actual ready poll joined to a displayed result counts as paired.
+* Scheduler wait begins at worker exit. The report splits it into time until the next scheduler call, elapsed time across intervening turns, and dispatch inside the polling turn. A paired poll occurs in the same callback as a viewport preview or an Output retry. Its dispatch interval includes any host work in that callback after worker exit. A worker finishing mid-preview can therefore have zero wait until the polling turn. The separate plot check timing includes unsuccessful checks. Only an actual ready poll joined to a displayed result counts as paired.
 * Time spent in a competing task on an earlier turn is part of the intervening interval. The rest can include Blender's event loop, rendering and further input. Adding worker, editor and viewport spans together would double-count overlapping work.
 * The numerical breakdown uses original worker timestamps. The cost of a repeated function is summed per job that calls it. Warp bins five regions. The `warp_rasters` counts show how many traces each job actually smoothed and encoded. Shader viewport FPS, Grade parameter preparations per second and timer callback frequency each measure different events.
 * The next-draw count tests whether the first overlay starting after submission shows the job's result. A submission is eligible only if that overlay starts before release with the same demand and no intervening accepted edit. This measures delivery to the overlay. The separate X11 count requires a visible change.
 * Detailed traces record the editor's cached dispatch offers, selected task keys, resource reservations and the phase of any retiring Stack writer. A turn that polls a writer and runs independent work lists the poll under `retirement` and the ordinary task under `selected`. Draws in other node editors have their own `other_editor` spans.
 
-A session fails if it loses its warmed source, cannot finish a gesture, or ends with settings that differ from the authored Grade. There is no machine-specific pass threshold for FPS.
+A session fails if it loses its warmed source, cannot finish a gesture, or ends with settings that differ from the authored Grade. Every plot marked current must have a full result matching the demand's source, capture and analysis. The report records both the initial result and the initial demand because Blender can reissue an equivalent request before the drag. There is no machine-specific pass threshold for FPS.
 
 ## Measured baseline
 
@@ -355,3 +359,72 @@ All 120 gestures settled without recapture. All 528 plot observations marked cur
 * **Material Preview** accepted 5.17 Red edits per second on the Grade alone and delivered 4.96 visible changes per second. Despite a 46.5 ms median job, mean refresh intervals were 179 and 181 ms across the two runs. The other node editor took about 17 ms per measured draw. Region times can overlap the worker and do not account for the entire interval.
 * **Other plots** still have some delays. Stack Solid Tone delivered 86 of 177 eligible jobs on the next draw, close to the previous 93 of 187. Stack Material Output delivered 4.72 FPS compared with 4.90 before, with a longest stall of 1.42 seconds. Grade Solid Linear delivered 7.59 FPS compared with 7.95 before.
 * **Viewport response** was measured on the intermediate build (`4b358fbc313697a33e2802ea02b75a046de42eb26a4b0e0fc63feeb230181abe`) before changing the final Stack poll. This single-Grade workload has no Stack writer. Run `warp-white-1798803809451641673` used the same 3840 × 2160 Linear Rec.2020 EXR and 16 threads. Median whole-drag delivery over five ten-second white-point drags was 6.30 FPS compared with 6.00 before. Median edit-to-preview p50 changed from 285 to 272 ms, p95 from 321 to 290 ms, and release to final preview from 288 to 270 ms. These observations apply to software rendering on this host.
+
+## PG 0.1.4 with compression enabled
+
+The previous measurements predate the change to enable compression by default. Fresh baseline runs `next-1798813673544942597` and `next-repeat-1798813970526755668` used revision `c341e29598e4`, ZIP SHA-256 `708f96a925365d3a0ba7dbc231972e17c2f89098ada960e5031e3399ddc59faf`. In Solid, median Output processing alone took 19.8 ms across the four Grade gestures. The scope decoded the open Grade back to RGB, encoded it again for compression and then encoded the final RGB once more for Tone and Warp.
+
+The [scope worker](../../src/features/vectorscope/runtime.py) now reuses the signed JMh coordinates already computed by the Grade. Compression writes into a private copy. Tone takes its histogram and Appearance Distribution directly from this result. Warp decodes once for the disk tint and Linear decodes once for the vectorscope and white target. Identity Grades, RGB clipping, Output inspection and captured final pixels retain their RGB semantics. The [capacity bound](../kernel/OUTPUT.md) also avoids looking up the exact hue boundary of samples guaranteed to be protected. Sample counts, trace resolution and the cache budget are unchanged.
+
+### Deferred Output writes
+
+On the first Material Preview Output drag, each baseline session showed an early plot followed by an older one. The host deferred a socket write, so a sequence of high-priority retries prevented collection of the finished plot. The next edit invalidated the early view and exposed the previous published result. The deferred writes still take priority. After a successful retry callback the scheduler can now collect an already finished analysis, including on the last retry. A held drag can then start the next cached analysis while the host write waits. See the [policy](../../POLICY.md), [proof](../../proofs/scheduler_proof.py) and [sequenced drag test](../../tests/runtime/test_vectorscope.py).
+
+### Stack dependency updates
+
+The shorter worker time exposed another delay in Solid with a dependent Stack. In a two-second Tone drag (`stack-before-1798816916101417334`), 17 edits prompted 37 requests to set Use Bake to its existing value of false. Assigning the same value still tagged Blender data for an update. The trace recorded 19 invalidations and no early draws. The [Bake controller](../../src/features/bake/controller.py) now skips that assignment when the value agrees. It still checks the native branch whenever reconciliation is requested.
+
+The repeat (`stack-mode-1798817088172927723`) had 16 edits, 35 equal requests, one invalidation and 16 early draws. These counts include initialization and release within the observation window. The [regression test](../../tests/runtime/test_bake_manager.py) checks both the assignment count and the native branch reconciliation. Genuine dependency changes still invalidate the capture.
+
+### Comparing layouts and revisions
+
+The benchmark used Blender 5.3.1 on an AMD EPYC 7763 with Mesa llvmpipe under Xvfb. All captures were 156 × 512. Grade input digest `be688bba453cd4fcd2bfd375` and dependent Stack input digest `eae545922bdd35751b143eb2` matched across runs within each scene. The new layout probe recorded an 853 × 426 Gizmo region, an 853 × 453 second area and a 225 × 740 viewport. Only the benchmark switches the second area to a blank Text Editor.
+
+Each full run has 60 six-second drags. The four Grade gestures are Tone, Linear, Warp Red and Warp Midtones. Tone counts the Appearance Distribution once. The histogram shares its job. Output has a separate row because dragging Compression Reach can reuse the opened RGB. Rates divide total confirmed changes or accepted edits by total elapsed time. Job times and misses use first-draw eligibility in instrumented gestures. Edit to sample is the mean for matched changes, and release to current is the median across gestures.
+
+The two runs with a second Shader Editor (`pg014-chart-a-1798817207439908673` and `pg014-chart-b-1798817627949469945`) bracketed the Text Editor run (`pg014-chart-text-1798817438330873699`). All three used extension SHA-256 `0559ea4eab0c689dcd474d17cf724f4625566fca29256c150c058e86703d12e4`. The table compares the two baseline runs with the two new Shader Editor runs.
+
+| View | Gesture | Visible FPS | Edits/s | Job p50 (ms) | Missed next draw | Edit to sample (ms) | Release to current (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solid | Tone | 6.94 → 7.28 | 7.73 → 7.66 | 58.0 → 27.1 | 18/364 → 0/372 | 138.2 → 135.1 | 103.7 → 111.9 |
+| Solid | Linear | 6.66 → 7.10 | 7.41 → 7.29 | 70.3 → 52.3 | 27/354 → 0/357 | 133.1 → 132.0 | 116.2 → 119.6 |
+| Solid | Warp Red | 6.50 → 7.15 | 7.59 → 7.49 | 71.2 → 42.4 | 42/349 → 1/361 | 141.9 → 132.4 | 282.5 → 269.2 |
+| Solid | Warp Midtones | 6.44 → 7.03 | 7.93 → 7.85 | 71.3 → 42.4 | 36/356 → 0/365 | 142.2 → 134.2 | 308.3 → 293.4 |
+| Solid | Four Grade gestures | 6.63 → 7.14 | 7.66 → 7.57 | 69.1 → 42.5 | 123/1423 → 1/1455 | 138.8 → 133.4 | 198.9 → 194.5 |
+| Solid | Output | 9.30 → 9.19 | 9.65 → 9.62 | 33.6 → 23.9 | 0/465 → 0/460 | 108.0 → 108.5 | 57.5 → 61.5 |
+| Material | Four Grade gestures | 4.71 → 4.72 | 4.99 → 5.02 | 62.3 → 40.6 | 2/982 → 0/989 | 198.1 → 195.7 | 286.3 → 266.2 |
+| Material | Output | 5.14 → 5.15 | 5.53 → 5.47 | 33.9 → 25.6 | 0/254 → 0/267 | 179.6 → 193.9 | 73.5 → 73.6 |
+
+For the four Solid gestures, the median time inside Output fell from 19.8 to 3.0 ms. The median worker finished 43.3 ms before the next overlay, up from 16.9 ms. The 55 ms job target and the 3% missed-draw target were met. Visible FPS was 6.92 in the first run and 7.37 in the repeat. The pooled 7.14 falls short of the 7.3 goal. The overlay drew 7.30 changed results per second and X11 confirmed 7.14. Counting every plot including the histogram and Output, pooled FPS rose from 5.83 to 6.04.
+
+All 120 gestures settled without recapture, and all 531 current plot observations matched their requests. The first draw after release matched the final data in all 144 plot windows. There were no backward producer steps or confirmed screen reversals, compared with four of each at baseline. The two Material Preview sessions in each run collected a total of 14 finished Output results during retries.
+
+### What still limits delivery
+
+| View | Second editor | Visible FPS | Edits/s | Job p50 (ms) | Graph update to PRE_VIEW p50 (ms) | Viewport p50 (ms) | Viewport end to Gizmo editor start p50 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solid | Shader | 7.14 | 7.57 | 42.5 | 5.2 | 12.5 | 42.1 |
+| Solid | Text | 8.64 | 9.28 | 41.6 | 5.1 | 11.7 | 22.1 |
+| Material | Shader | 4.72 | 5.02 | 40.6 | 67.8 | 24.7 | 37.9 |
+| Material | Text | 5.19 | 5.46 | 40.7 | 67.3 | 24.9 | 21.4 |
+
+These rows use the four Grade gestures. The last column requires a complete viewport and Gizmo editor sequence between two edits. The other Shader Editor itself drew in a median 18.7 ms in Solid and 17.2 ms in Material Preview. The Grade host requested no full redraw of all node editors during instrumented motion. It requested header redraws, and the Gizmo refreshed its own area. Closing an unused Shader Editor can help on this software renderer. Layout changes remain the user's choice.
+
+In Material Preview, the worker was already finished a median 115.7 ms before the overlay. Changing the second editor barely affected the roughly 68 ms from dependency update to PRE_VIEW. The benchmark cannot attribute that gap to a specific Blender subsystem.
+
+On the first Material Preview Output drag in each Shader Editor session, the longest PRE_VIEW to POST_VIEW interval was 970–1007 ms. The publication gate reported 20 shader compilation blocks across those four drags. They preceded the long intervals. The job samples at the draw markers were negative, so the trace cannot establish that compilation consumed those intervals. The Text Editor run also had two such stalls. The longest gap between visible Output changes fell from 1.48 to 1.39 seconds. Four matched changes crossed the long draws, raising mean edit-to-sample time despite a similar median (179.2 → 180.7 ms). Stack Material also spent 895–952 ms inside a viewport draw before the first Tone edit in the two Shader Editor runs.
+
+### 4K white-point viewport check
+
+The separate `white_drag_timing` runs `pg014-before-1798814661312960399` and `pg014-chart-white-1798817819030003832` measured the Material Preview image during a white-point drag. Both used the 3840 × 2160 Linear Rec.2020 EXR, 16 threads and the same extension builds as the plot comparison. Each completed five ten-second native drags, two traces and four replays.
+
+| Median across native drags | Baseline | New |
+| --- | ---: | ---: |
+| Visible updates per second over the full drag | 6.20 | 6.30 |
+| First visible update (ms) | 1505 | 679 |
+| FPS between first and last visible updates | 7.26 | 6.64 |
+| Gap between updates, p50 (ms) | 138.2 | 137.4 |
+| Accepted edit to visible update, p50 (ms) | 269.1 | 268.0 |
+| Release to final pixels (ms) | 260 | 259 |
+
+The interval rate excludes the wait before the first update. All five baseline drags waited about 1.5 seconds for that update. In four new drags, the first update appeared earlier and a 937–1043 ms gap followed it. The interval rate now includes that gap. The full-drag ranges overlapped at 6.10–6.20 and 6.10–6.40 FPS. The traces put median scope analysis at 81.6 ms compared with 98.1 and 99.3 ms before. In paired replays, opening the Gizmo still cost about 1.9 visible viewport updates per second. These timings describe software rendering on this host.

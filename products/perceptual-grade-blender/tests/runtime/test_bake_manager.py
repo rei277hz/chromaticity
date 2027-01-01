@@ -1031,6 +1031,42 @@ class BakeManagerTests(unittest.TestCase):
             self.assertFalse(controller.cancel(node, second.request_id))
             self.assertNotIn("publish", self.events)
 
+    def test_unchanged_bake_mode_reconciles_without_writing_rna_again(self):
+        controller = self.controller_for(None, None)
+        controller.image_valid = Mock(return_value=True)
+        controller.live_error = Mock(return_value=None)
+        controller.gate = lambda: SimpleNamespace(graph_commit=self.admission)
+        controller.synchronize_output = Mock()
+        writes = []
+
+        class Reader:
+            selected = False
+
+            def as_pointer(self):
+                return 1
+
+            @property
+            def pg_use_bake(self):
+                return self.selected
+
+            @pg_use_bake.setter
+            def pg_use_bake(self, value):
+                writes.append((value, self.as_pointer() in controller.mode_updates))
+                self.selected = value
+
+        reader = Reader()
+        for _ in range(3):
+            self.assertFalse(controller.set_mode(reader, False, reconcile=False))
+        self.assertEqual(writes, [])
+        self.assertTrue(controller.set_mode(reader, True, admitted=True))
+        controller.synchronize_output.reset_mock()
+        self.assertTrue(controller.set_mode(reader, True, admitted=True))
+        controller.synchronize_output.assert_called_once_with(reader, use_bake=True)
+        controller.live_error.return_value = "kernel failed"
+        self.assertFalse(controller.set_mode(reader, True, admitted=True))
+        self.assertEqual(writes, [(True, True), (False, True)])
+        self.assertFalse(controller.mode_updates)
+
     def test_missing_reader_requires_a_complete_inventory(self):
         controller = self.controller_for(None, None)
         controller.pending_invalidations.add(1)
