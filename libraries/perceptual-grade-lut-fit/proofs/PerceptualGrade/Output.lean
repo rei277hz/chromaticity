@@ -3,7 +3,8 @@ import PGDependencies
 namespace PerceptualGrade
 noncomputable section
 
--- A forward-only bound on the fixed half-power shoulder. It bounds the
+-- Historical PG 0.1.3 half-power shoulder. See Compression.lean for PG 0.1.4.
+-- This forward-only bound describes the
 -- retained excess against the calibrated capacity, not an exact RGB cone.
 def retained (e w : ℝ) :=
   min e w / (1 + Real.sqrt (min e w / max e w))^2
