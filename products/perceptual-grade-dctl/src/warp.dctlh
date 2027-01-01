@@ -13,7 +13,7 @@ __DEVICE__ PGWarp pg_wheel(PGSettings s) {
     wheel.rotate = 0;
     wheel.changeDensity = 0;
     wheel.expose = 0;
-    wheel.valid = pg_inside(s.protection, PG_MIN_PROTECTION, PG_MAX_PROTECTION);
+    wheel.valid = pg_inside(s.warpProtection, PG_WARP_PROTECTION_MIN, PG_WARP_PROTECTION_MAX);
     int wraps = 0;
     for (int i = 0; i < 6; ++i) {
         PGAnchor a = s.anchors[i];
@@ -119,7 +119,7 @@ __DEVICE__ float3 pg_expose(float3 q, PGSettings s) {
     float t = (degrees - 60.0f*(float)i) / 60.0f;
     float ev = s.anchors[i].ev + (s.anchors[(i+1)%6].ev - s.anchors[i].ev) * t;
     float3 n = q / pg_maximum(q);
-    float h = n.x*s.protection;
+    float h = n.x*s.warpProtection;
     float c2 = n.y*n.y + n.z*n.z;
     float w = c2 / (c2 + h*h);
     return q * _exp2f((s.mode == 1 ? -ev : ev) * w);

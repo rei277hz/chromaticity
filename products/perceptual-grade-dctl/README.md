@@ -1,6 +1,6 @@
 # Perceptual Grade for DaVinci Resolve
 
-Use **PG 0.1.3** in a single Resolve DCTL node. This is the grading model
+Use **PG 0.1.4** in a single Resolve DCTL node. This is the grading model
 in product version **0.2.0**. The node accepts signed scene-linear XYZ D65
 and HDR values, with 203-nit reference white at Y = 1, and returns linear
 XYZ D65. Apply any display transform separately.
@@ -20,10 +20,13 @@ XYZ D65. Apply any display transform separately.
 4. Start in **Open Forward**. At reset, the grade passes finite input
    through unchanged. **Open Inverse** reverses the open Grade with
    matching, invertible settings. Both open modes ignore Output.
-5. To compress for a specific gamut, select **Forward ACEScg AP1**,
-   **Forward Rec.2020** or **Forward Rec.709** and raise **Compression
-   Strength**. Output runs once after Warp Exposure. Only the open Grade
-   has an inverse.
+5. To repair colors for a specific gamut, select **Forward ACEScg AP1**,
+   **Forward Rec.2020** or **Forward Rec.709**. This activates full repair
+   at the default settings. Output runs once after Warp Exposure. Only the
+   open Grade has an inverse.
+
+The open Grade matches PG 0.1.3. The new Output replaces Strength and
+Knee. Keep the earlier DCTL installed separately to reproduce older renders.
 
 ## Open Grade
 
@@ -116,9 +119,7 @@ Midtones (−2 EV), White (203 nits) and Highlights (1,000 nits). The EV
 positions are relative to reference white. Toning fades to neutral at
 black and extends the last interval above Highlights.
 
-PG 0.1.3 moves the peak of the Shadows tint to 0.280 nits. When reusing
-earlier settings, check the tint below Low Midtones. Both Shadows and
-Low Midtones contribute differently there.
+The Shadows tint peaks at 0.280 nits, as in PG 0.1.3.
 
 **Saturation Contrast** uses the fixed raw pivot `M / |J| = 0.54`. Raising
 contrast above 1 increases saturation above the pivot and decreases it below.
@@ -156,51 +157,47 @@ anchor. Midpoint sliders name both neighboring hues.
 
 ## Output
 
-To try it on a saturated image, choose **Forward Rec.709**, set Strength
-to 0.72 and Knee to 0.55. For a firmer shoulder, raise Knee and lower
-Strength. For a softer result, lower Knee and raise Strength. Then try
-Density at +0.35 and −0.35. Leave **Clip Negative** off to see the signed
-results before any downstream clipping.
+On a saturated image, choose **Forward Rec.709**. Toggle **Repair Through**
+between 0 and 1 to compare the original colors with full repair. Lower
+**Protection** to start compressing more gradually, or raise it to leave
+more of the original colors alone. Try **Compression Density** at +0.35
+and −0.35. Leave **Clip Negative** off while comparing.
 
 | Output slider | Default | Range and effect |
 |---|---:|---|
-| Compression Strength | 0 | 0 to 1. Blend between the input and compressed relative chroma. Zero bypasses compression. |
-| Compression Knee | 0.65 | 0 to 0.99999. Start compression at this fraction of the incoming gamut capacity. |
+| Protection | 0.85 | 0 to 0.99. Preserve colors up to this fraction of the estimated chroma limit. |
+| Repair Through | 1 | 0 to 1. Set how far beyond the boundary the repair reaches. Zero bypasses repair. |
 | Compression Density | 0 | −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 
 **Relative Chroma** is the fraction of the selected gamut's estimated
 chroma capacity at the current hue and `|J|`. Output uses the same
 curve for both signs of `J` without a peak ceiling.
 
-The fixed shoulder leaves chroma below Knee unchanged. Above Knee,
-measure excess chroma in units of the
-remaining span to the boundary. Full Strength maps this value `x` to
-`x / (1 + √x)²`. An input at the boundary keeps one quarter of that span,
-or 73.75% of total boundary chroma at the default Knee. Partial Strength
-can leave colors outside the gamut. The boundary is approximate even at
-full Strength.
+At **Repair Through 0.5**, an input at 120% of capacity lands on the
+boundary. At **0.8**, the reach is 180%. More saturated inputs can still
+fall outside the gamut. At **1**, the fixed 1.2-power curve approaches
+the estimated boundary as chroma increases. With the default Protection,
+an input on the boundary maps to 93.42% of capacity.
 
-With Density and Knee held fixed, raising Strength cannot increase
-relative or absolute chroma before clipping in the current capacity
-table model. The −0.6 limit keeps brightening from offsetting the
-chroma reduction. Float32 rounding can affect very small changes.
+The table estimates the RGB cone for positive J through 10,000 neutral
+equivalent nits. Interpolation can leave small negative channels. Above
+that range the transform continues without a precision guarantee.
 
 Moving Density itself changes the magnitude of `J` while preserving its
-sign, the knee and the compressed relative chroma. Lowering Density can
+sign, the protected region and the compressed relative chroma. Lowering Density can
 therefore increase absolute chroma. The DCTL looks up capacity once at the input
 lightness. When Density moves a compressed color, a second lookup at the
 new lightness converts its relative chroma back to absolute chroma.
-At zero capacity, Strength scales chroma toward zero and leaves lightness
-unchanged.
+At zero J any positive Repair Through maps the color to black.
 
 **Clip Negative** applies a hard RGB floor after compression, including
-when Strength is zero. It defaults to off. Inspect strongly saturated
+when Repair Through is zero. It defaults to off. Inspect strongly saturated
 highlights before enabling clipping.
 
 ### Signed lightness and saturated blues
 
 At negative `J`, preserving the sign leaves the result outside the
-nonnegative RGB gamut, even at full Strength. Clipping or display
+nonnegative RGB gamut, even at full repair. Clipping or display
 rendering can turn saturated blue highlights very dark or black.
 Open Forward and Open Inverse ignore Output,
 so changing compression cannot correct a brightness shift caused by
@@ -231,7 +228,7 @@ The `:dctl[en]` and `:dctl[zh_HANS]` subtargets each contain one standalone
 file. Buck2 validates and embeds the shared frozen capacity table.
 The installed files require no JAX or private grades. Numerical tests
 and the quality report compare the compiled float32 transform with
-live FP64 JAX evaluations of the fitter’s PG 0.1.3 model on synthetic colors.
+live FP64 JAX evaluations of the fitter’s PG 0.1.4 model on synthetic colors.
 
 For the FP32 DCTL, the maximum absolute XYZ error per pixel must stay
 within 0.1% of the largest absolute expected channel, with an absolute

@@ -1,9 +1,9 @@
-"""Check the PG 0.1.3 model and the three public Output sliders."""
+"""Check the PG 0.1.4 model and the three public Output sliders."""
 from collections import Counter
 import re
 import unittest
 
-from color_tools.perceptual_grade_lut_fit import pg013_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg014_spec as spec
 from tests.support import oracle
 from tests.support.dctl import LOCALES, body, entry, filename
 
@@ -25,6 +25,10 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             self.assertIn("pg_output_chart(", source)
             self.assertNotIn("#include", source)
             self.assertNotIn("compression_shape", source)
+            self.assertNotIn("ui_compression_knee", source)
+            self.assertNotIn("ui_compression_strength", source)
+            self.assertNotIn("pg_half_power_excess", source)
+            self.assertIn("120%", source)
             self.assertNotIn("shoulder.shape", source)
             self.assertNotIn("pg_ray_position", source)
             self.assertNotIn("PG_RAY_STEPS", source)
@@ -62,7 +66,7 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             "ui_merged_black_level", "ui_toe_lift_ev", "ui_input_midtones_ev",
             "ui_midtone_contrast", "ui_white_contrast", "ui_input_highlights_ev",
         ]
-        self.assertEqual(names[-5:-2], ["ui_compression_" + k for k in ("strength", "knee", "density")])
+        self.assertEqual(names[-5:-2], ["ui_protection", "ui_repair_through", "ui_compression_density"])
         self.assertEqual(names[-2:], ["ui_clip_negative", "ui_tone_curve_overlay"])
         for locale in LOCALES:
             rows = oracle.ui(locale)
@@ -77,6 +81,8 @@ class FixedOutputInterfaceTests(unittest.TestCase):
                 self.assertEqual((slider["min"], slider["max"]), (-2., 2.))
                 self.assertIn("stops" if locale == "en" else "档", slider["label"])
             self.assertEqual([r["name"] for r in rows], sliders)
+            self.assertEqual([r["default"] for r in rows[-5:-2]], [.85, 1., 0.])
+            self.assertEqual((rows[-5]["min"], rows[-5]["max"]), (0., .99))
             self.assertEqual((rows[-3]["min"], rows[-3]["max"]), (-.6, 1.))
             self.assertEqual(re.findall(r"\bui_\w+", entry(oracle.source(locale))), names)
             self.assertEqual(Counter(r["type"] for r in rows), {

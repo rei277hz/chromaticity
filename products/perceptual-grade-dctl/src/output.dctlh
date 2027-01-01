@@ -1,20 +1,25 @@
 __DEVICE__ float3 pg_output_chart(float3 q, PGSettings s) {
     float chroma = pg_hypot(q.y, q.z);
-    float strength = s.shoulder.strength;
-    if (chroma == 0.0f || strength == 0.0f) return q;
+    if (chroma == 0.0f || s.repairThrough == 0.0f) return q;
     int gamut = s.mode-2;
     float hue = 57.2957795131f*_atan2f(q.z, q.y);
     float height = _fabs(q.x);
     float b = pg_gamut_capacity(gamut, hue, height);
-    if (b == 0.0f)
-        return make_float3(q.x, (1.0f-strength)*q.y, (1.0f-strength)*q.z);
-
-    // Apply the shoulder relative to the incoming capacity at every Density.
-    float knee = s.shoulder.knee;
-    float start = knee*b;
+    if (b == 0.0f) return color_zero3();
+    float start = s.protection*b;
     if (chroma <= start) return q;
-    float retained = pg_half_power_excess(chroma-start, (1.0f-knee)*b);
-    float compressed = (1.0f-strength)*chroma + strength*_fminf(b, start+retained);
+
+    // Half travel repairs through 120% of capacity. Full has infinite reach.
+    float w = (1.0f-s.protection)*(1.0f-s.repairThrough);
+    float a = 1.0f - _powf(w/(w+PG_REACH_SCALE*s.repairThrough), PG_REPAIR_POWER);
+    if (a == 0.0f) return q;
+    // Flip the ratio above the boundary to avoid large powers near black.
+    float width = (1.0f-s.protection)*b, excess = chroma-start;
+    float small = _fminf(width, excess);
+    float t = _powf(small/_fmaxf(width, excess), PG_REPAIR_POWER);
+    float base = excess <= width ? 1.0f+a*t : t+a;
+    float compressed = start + small/_powf(base, 1.0f/PG_REPAIR_POWER);
+    if (s.repairThrough == 1.0f) compressed = _fminf(compressed, b);
     if (compressed >= chroma) return q;
     float gain = compressed/chroma;
     if (s.density != 0.0f) {

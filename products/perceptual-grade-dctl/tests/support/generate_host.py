@@ -28,16 +28,26 @@ float3 shadow_probe(float3 q) {{
     return ui_mode == 1 ? pg_tone(pg_regional(q, s, 1), s, 1)
                         : pg_regional(pg_tone(q, s, 0), s, 0);
 }}
+float3 output_probe(float3 q) {{
+    PGSettings s = {{}};
+    s.mode = ui_mode;
+    s.protection = ui_protection;
+    s.repairThrough = ui_repair_through;
+    s.density = ui_compression_density;
+    return pg_output_chart(q, s);
+}}
 int main(int argc, char **argv) {{
     bool enter_only = argc == 2 && strcmp(argv[1], "--enter") == 0;
     bool shadow_only = argc == 2 && strcmp(argv[1], "--shadow") == 0;
-    if (argc != 1 && !enter_only && !shadow_only) return 2;
+    bool output_only = argc == 2 && strcmp(argv[1], "--output") == 0;
+    if (argc != 1 && !enter_only && !shadow_only && !output_only) return 2;
     if (scanf("{"".join(formats)}", {", ".join(addresses)}) != {len(addresses)}) return 2;
     float red, green, blue;
     int width, height, x, y;
     int fields;
     while ((fields = scanf("%f%f%f%d%d%d%d", &red, &green, &blue, &width, &height, &x, &y)) == 7) {{
-        float3 pixel = shadow_only ? shadow_probe(make_float3(red, green, blue))
+        float3 pixel = output_only ? output_probe(make_float3(red, green, blue))
+                       : shadow_only ? shadow_probe(make_float3(red, green, blue))
                        : enter_only ? pg_enter(make_float3(red, green, blue))
                                   : transform(width, height, x, y, red, green, blue);
         printf("%.9g %.9g %.9g\\n", pixel.x, pixel.y, pixel.z);

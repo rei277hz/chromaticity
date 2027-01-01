@@ -6,7 +6,7 @@ from pathlib import Path
 import tomllib
 
 from color_tools.color_core import linear
-from color_tools.perceptual_grade_lut_fit import pg01_linear, pg013_spec as spec
+from color_tools.perceptual_grade_lut_fit import pg01_linear, pg014_spec as spec
 
 
 # Resolve expects the complete entry-point declaration on one physical line.
@@ -30,11 +30,11 @@ def constants():
     values = {k: getattr(spec, k) for k in (
         "FL", "WHITE_RESPONSE", "GAMMA", "OPPONENT_GAIN", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT",
         "MIN_HUE_GAP", "MIN_TONE_GAP", "BLACK_START", "BLACK_ENDPOINT", "REGIONAL_PEAK",
-        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK")}
-    values.update(MAX_COMPRESSION_KNEE=spec.KNEE_MAX, TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
+        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK", "PROTECTION_MAX", "REPAIR_POWER", "REACH_SCALE")}
+    values.update(TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
     values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
     values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})
-    values["MIN_PROTECTION"], values["MAX_PROTECTION"] = spec.LIMITS["warp_neutral_protection"]
+    values["WARP_PROTECTION_MIN"], values["WARP_PROTECTION_MAX"] = spec.LIMITS["warp_neutral_protection"]
     values["WARP_EV"] = spec.WARP_FIELDS["exposure_stops"][1]
     keys = ("SHADOW", "MID", "HIGH")
     for name, key, j, nits in zip(TONE_INPUTS, keys, spec.TONE_J, spec.TONE_NITS, strict=True):
@@ -207,8 +207,7 @@ def entry_point():
             {anchors}
         }},
         ui_warp_neutral_protection,
-        pg_shoulder(ui_compression_strength, ui_compression_knee),
-        ui_compression_density, ui_clip_negative
+        ui_protection, ui_repair_through, ui_compression_density, ui_clip_negative
     }};
     PGGradeResult result = pg_grade(make_float3(p_R, p_G, p_B), s);
     float3 output = result.xyz;

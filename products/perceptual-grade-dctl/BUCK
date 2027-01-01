@@ -22,7 +22,7 @@ python_tool(
     deps = [
         "//libraries/color-core:runtime",
         "//libraries/perceptual-grade-lut-fit:pg01_linear",
-        "//libraries/perceptual-grade-lut-fit:pg013_spec",
+        "//libraries/perceptual-grade-lut-fit:pg014_spec",
         "//third_party:numpy",
     ],
 )
