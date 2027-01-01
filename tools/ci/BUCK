@@ -1,4 +1,5 @@
 load("//third_party:blender_pins.bzl", "BLENDER_ARCHIVES", "BPY_WHEELS")
+load("//tools/release:perceptual_grade.bzl", "RELEASE_TEMPLATE")
 load(":debian_package_urls.bzl", "DEBIAN_PACKAGE_URL_PINS")
 
 BUILDIFIER_URL = "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-linux-amd64"
@@ -13,10 +14,10 @@ DEBIAN_PACKAGE_URL_TARGETS = {
     for index, key in enumerate(sorted(DEBIAN_PACKAGE_URL_PINS))
 }
 
-# Check both hosts' downloads without selecting a host or unpacking a DMG.
+# Check both hosts and the pinned release library without unpacking a DMG.
 BLENDER_URL_PINS = {
     pin["url"] + "\n" + pin["sha256"]: pin
-    for pin in BLENDER_ARCHIVES.values() + BPY_WHEELS.values()
+    for pin in BLENDER_ARCHIVES.values() + BPY_WHEELS.values() + [RELEASE_TEMPLATE]
 }
 BLENDER_URL_TARGETS = {
     "blender_url_" + str(index) + "_" + BLENDER_URL_PINS[key]["url"].split("/")[-1]: BLENDER_URL_PINS[key]

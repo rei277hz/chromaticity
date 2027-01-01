@@ -26,6 +26,7 @@ class PublishExtensionTests(unittest.TestCase):
         self.git_file.write_bytes(b"keep git metadata")
         self.registry_version = "0.2.0"
         self.archive_version = "0.2.0"
+        self.template_files = {"kernel/node_templates.blend": b"graphs", "kernel/node_templates.json": b"{}\n"}
         self.origin = "git@github.com:rei277hz/perceptual-grade.git"
         self.worktree_root = self.destination
         self.buck_build_fails = False
@@ -69,8 +70,9 @@ class PublishExtensionTests(unittest.TestCase):
                 ("rev-parse", "--show-toplevel"): str(self.worktree_root),
                 ("config", "--local", "--get", "remote.origin.url"): self.origin,
                 ("rev-parse", "HEAD"): self.commit,
+                ("show", "-s", "--format=%ct", "HEAD"): "1798822407",
             }
-            if args[3:] == ["rev-parse", "HEAD"]:
+            if args[-1] == "HEAD":
                 self.assertEqual(Path(args[2]), self.checkout)
             else:
                 self.assertEqual(Path(args[2]), self.destination)
@@ -91,6 +93,8 @@ class PublishExtensionTests(unittest.TestCase):
                 with zipfile.ZipFile(archive, "w") as bundle:
                     bundle.writestr("__init__.py", b"# extension\n")
                     bundle.writestr("blender_manifest.toml", self.manifest(self.archive_version))
+                    for name, contents in self.template_files.items():
+                        bundle.writestr(name, contents)
                 self.digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             else:
                 self.assertEqual(args[3:], ["kill"])
@@ -108,7 +112,7 @@ class PublishExtensionTests(unittest.TestCase):
         publish_extension.publish_latest(self.destination)
 
         self.assertEqual({path.name for path in self.destination.iterdir()}, {
-            ".git", "__init__.py", "blender_manifest.toml",
+            ".git", "__init__.py", "blender_manifest.toml", "kernel",
         })
         self.assertEqual(self.git_file.read_bytes(), b"keep git metadata")
         self.assertEqual((self.destination / "__init__.py").read_bytes(), b"# extension\n")
@@ -118,6 +122,16 @@ class PublishExtensionTests(unittest.TestCase):
         self.assertEqual([command[3] for command in self.buck_commands], ["build", "kill"])
         self.assertIn(self.commit, self.output.getvalue())
         self.assertIn(self.digest, self.output.getvalue())
+        self.assertIn("Source epoch: 1798822407", self.output.getvalue())
+        for name in self.template_files:
+            digest = hashlib.sha256((self.destination / name).read_bytes()).hexdigest()
+            self.assertIn(f"{name} SHA-256: {digest}", self.output.getvalue())
+
+    def test_missing_release_input_preserves_worktree(self):
+        del self.template_files["kernel/node_templates.json"]
+        with self.assertRaisesRegex(ValueError, "node_templates.json"):
+            publish_extension.publish_latest(self.destination)
+        self.assertTrue(self.old_file.exists())
 
     def test_rejects_different_origin_and_nested_worktree_before_clone(self):
         self.origin = "https://github.com/rei277hz/chromaticity.git"

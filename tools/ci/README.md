@@ -31,6 +31,9 @@ after individual failures and cleans up on exit.
   Blender 5.3.1 and 5.2.6 LTS, plus the two platform wheels for `bpy` 5.3.1.
   The check downloads both platforms' files on Linux without mounting a DMG,
   unpacking an archive, or running Blender.
+- The [Perceptual Grade release record](../release/perceptual_grade.bzl)
+  pins the Blender node library from the signed downstream sync. Preflight
+  checks the same download and SHA-256 as the release build.
 
 Rust dependency versions are centralized in [`third_party/rust`](../../third_party/rust/README.md).
 There is not yet a safe live crates.io freshness check. Buck's current download
@@ -75,6 +78,12 @@ proofs for the same policy source. The selected tests cover Grade preparation,
 CPU and GPU behavior, packaging and installation. Native Blender tests
 exercise render preflight, continuous slider dragging, undo, image saving
 and Stack preparation.
+
+`:release_bundle` exercises the release archiver with the current development
+packages. It checks that different Blender serializations of the same graphs
+produce identical ZIPs and that changed graphs or incorrect hashes stop the
+export. The [release target](../release/README.md) additionally requires both
+archives to match the recorded release hashes.
 
 `:preparation` and `:stack_cpu` use synthetic colors and controls evaluated
 by the [PG 0.1.4 reference](../../libraries/perceptual-grade-lut-fit/src/pg014_reference.py).

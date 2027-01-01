@@ -85,39 +85,24 @@ physical-device acceptance require separate evidence. See the
 
 ### Perceptual Grade release attachments
 
-Build from a clean working copy whose revision matches `remote/main`. The
-committer timestamp for that exact revision is used for the attachment files and
-their ZIP members. Set the exported ZIP file mtimes after Buck copies them out.
+From the revision containing the [release record](tools/release/perceptual_grade.bzl)
+and its matching product sources, run
 
-```bash
-(
-  set -eu
-  status=$(sl status)
-  test -z "$status"
-  source_commit=$(sl log -r remote/main -T '{node} {get(extras, "committer_date")}\n')
-  IFS=' ' read -r source_revision source_epoch _ <<< "$source_commit"
-  test "$(sl log -r . -T '{node}')" = "$source_revision"
-  release_dir="buck-out/releases"
-
-  buck2 build --remote-only //:perceptual_grade_release \
-    -c "perceptual_grade_release.source_epoch=$source_epoch" \
-    --out "$release_dir"
-  for attachment in "$release_dir"/*.zip; do
-    touch -cm -d "@$source_epoch" "$attachment"
-    test "$(stat -c %Y "$attachment")" = "$source_epoch"
-  done
-)
+```sh
+buck2 build --remote-only //:perceptual_grade_release --out buck-out/releases
 ```
 
-The version comes from `products/versions.toml`. Both product archives use the
-same `v<version>-alpha` release tag in their filenames. The directory contains
-`perceptual_grade-<tag>.zip` for Blender and
-`perceptual_grade_dctl-<tag>.zip` for DaVinci Resolve. The DCTL archive contains
-`en/Perceptual-Grade.dctl` and `zh-Hans/Perceptual-Grade-zh-HANS.dctl`, with both
-license files at the root. Install one language edition. Each archive member uses the commit's UTC calendar
-time in its DOS timestamp. The timestamp has no timezone field, and odd seconds
-round down to the previous even second. The tag labels the attachments, and
-both product metadata versions come from the shared registry.
+The target verifies both SHA-256 hashes before exporting either attachment.
+
+- `perceptual_grade-v0.2.0-beta.zip` installs in Blender.
+- `perceptual_grade_dctl-v0.2.0-beta.zip` contains both licenses and the
+  English and Simplified Chinese DCTL files. Install one language edition.
+
+ZIP members use the recorded source commit time in UTC, rounded down to an
+even second. Buck pins the Blender node library from the matching signed
+downstream sync because Blender can serialize the same graphs differently.
+For filesystem dates, uncached rebuilds and future releases, see the
+[release guide](tools/release/README.md).
 
 ## Development documentation
 

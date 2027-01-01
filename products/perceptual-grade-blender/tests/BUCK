@@ -1,5 +1,4 @@
 load("//build_defs:artifacts.bzl", "source_tree")
-load("//build_defs:perceptual_grade_release.bzl", "perceptual_grade_release")
 
 source_tree(
     name = "technical_report_audit_tests",
@@ -800,26 +799,20 @@ python_test(
     ],
 )
 
-RELEASE_SOURCE_EPOCH = read_root_config("perceptual_grade_release", "source_epoch", "1796105417")
-
-perceptual_grade_release(
-    name = "release_bundle_fixture",
-    source_epoch = RELEASE_SOURCE_EPOCH,
-)
-
 python_test(
     name = "release_bundle",
     srcs = ["packaging/test_release_bundle.py"],
     base_module = "tests.perceptual_grade_blender",
-    env = {"PG_RELEASE_SOURCE_EPOCH": RELEASE_SOURCE_EPOCH},
     resources = {
-        "release": ":release_bundle_fixture",
+        "release.json": "//:perceptual_grade_release[record]",
         "extension.zip": "//products/perceptual-grade-blender:extension[zip]",
         "dctl": "//products/perceptual-grade-dctl:dctl",
+        "dctl.zip": "//products/perceptual-grade-dctl:release_archive[zip]",
         "versions.toml": "//:product_versions",
         "LICENSE-MIT": "//:license_mit",
         "LICENSE-APACHE": "//:license_apache",
     },
+    deps = ["//:perceptual_grade_release_archiver_lib"],
 )
 
 python_test(

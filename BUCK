@@ -1,5 +1,6 @@
 load("//build_defs:artifacts.bzl", "generate", "python_tool", "verification_group")
 load("//build_defs:perceptual_grade_release.bzl", "perceptual_grade_release")
+load("//tools/release:perceptual_grade.bzl", "RELEASE_TEMPLATE")
 
 export_file(
     name = "product_versions",
@@ -63,17 +64,25 @@ python_library(
     name = "perceptual_grade_release_archiver_lib",
     srcs = {"perceptual_grade_release.py": "build_defs/perceptual_grade_release.py"},
     base_module = "",
+    visibility = ["//products/perceptual-grade-blender/tests:release_bundle"],
 )
 
 python_binary(
     name = "perceptual_grade_release_archiver",
     main_module = "perceptual_grade_release",
     deps = [":perceptual_grade_release_archiver_lib"],
-    visibility = ["//products/perceptual-grade-blender/tests:release_bundle_fixture"],
+)
+
+http_file(
+    name = "perceptual_grade_release_template",
+    out = "node_templates.blend",
+    urls = [RELEASE_TEMPLATE["url"]],
+    sha256 = RELEASE_TEMPLATE["sha256"],
 )
 
 perceptual_grade_release(
     name = "perceptual_grade_release",
+    template = ":perceptual_grade_release_template",
     visibility = ["PUBLIC"],
 )
 

@@ -107,6 +107,7 @@ def publish_latest(destination, *, source_commit=None):
             raise ValueError(
                 f"Checked out source commit is {commit}, expected {source_commit}"
             )
+        source_epoch = _git_output(checkout, "show", "-s", "--format=%ct", "HEAD")
         version = _source_version(checkout / VERSIONS_PATH)
         print(f"Building Perceptual Grade {version} from upstream commit {commit}", flush=True)
         # The temporary root has its own Buck daemon. Use the standard isolation
@@ -122,10 +123,21 @@ def publish_latest(destination, *, source_commit=None):
             subprocess.run([*buck, "kill"], cwd=checkout, capture_output=True)
         with archive.open("rb") as bundle:
             digest = hashlib.file_digest(bundle, "sha256").hexdigest()
+        # Capture the exact pair installed by this sync. Blender can serialize
+        # the same graphs differently on a subsequent build.
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                template_digest = hashlib.sha256(bundle.read("kernel/node_templates.blend")).hexdigest()
+                index_digest = hashlib.sha256(bundle.read("kernel/node_templates.json")).hexdigest()
+        except KeyError as error:
+            raise ValueError(f"Missing release input in the extension ZIP: {error}") from error
         file_count = install_archive(archive, _destination(destination), expected_version=version)
 
     print(f"Published Perceptual Grade {version}")
     print(f"Source commit: {commit}")
+    print(f"Source epoch: {source_epoch}")
+    print(f"kernel/node_templates.blend SHA-256: {template_digest}")
+    print(f"kernel/node_templates.json SHA-256: {index_digest}")
     print(f"ZIP SHA-256: {digest}")
     print(f"Files installed: {file_count}")
     print(f"Destination: {destination}")
