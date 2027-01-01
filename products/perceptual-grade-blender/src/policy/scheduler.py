@@ -9,11 +9,12 @@ from typing import Literal, Optional
 # Lower ranks run first. A promoted prerequisite inherits the plot's rank.
 PRIORITY_RENDER = 0
 PRIORITY_LIFECYCLE = 1
-PRIORITY_FRAME = 2
-PRIORITY_PREVIEW = 3
-PRIORITY_PLOT = 4
-PRIORITY_CONSISTENCY = 5
-PRIORITY_BAKE = 6
+PRIORITY_RETIREMENT = 2
+PRIORITY_FRAME = 3
+PRIORITY_PREVIEW = 4
+PRIORITY_PLOT = 5
+PRIORITY_CONSISTENCY = 6
+PRIORITY_BAKE = 7
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class WorkPriority:
 
 def is_task_kind(kind: str) -> bool:
     return (kind == "render" or kind == "lifecycle" or kind == "frame" or kind == "plot"
-            or kind == "consistency" or kind == "bake")
+            or kind == "consistency" or kind == "bake" or kind == "retirement")
 
 
 def rank(kind: str, promoted: bool, preview_turn: bool = False) -> int:
@@ -38,6 +39,8 @@ def rank(kind: str, promoted: bool, preview_turn: bool = False) -> int:
         return PRIORITY_RENDER
     if kind == "lifecycle":
         return PRIORITY_LIFECYCLE
+    if kind == "retirement":
+        return PRIORITY_RETIREMENT
     if kind == "frame":
         return PRIORITY_FRAME
     if preview_turn:
@@ -113,7 +116,7 @@ class Event:
         "settle", "release", "yield_preview",
     ]
     task_kind: Optional[str] = None
-    mode: Literal["ordinary", "playback_capture", "render"] = "ordinary"
+    mode: Literal["ordinary", "playback_capture", "render", "alongside_retirement"] = "ordinary"
     now_ns: int = 0
     # For a preview yield this identifies the currently running preview.
     # After a preview or editor refresh it names the live plot submission.
@@ -182,6 +185,13 @@ def _dispatch(task_id: Optional[int], kind: str) -> Effects:
     return Effects() if task_id is None else Effects("dispatch", task_id, kind)
 
 
+def independent_service(kind: str, preview: bool, cached: bool,
+                        resource: bool, prerequisite: bool, playback: bool) -> bool:
+    """Only independent CPU work may run alongside a retiring Stack writer."""
+    return (not resource and not prerequisite and not playback
+            and (kind == "consistency" and preview or kind == "plot" and cached))
+
+
 def _choose(state: State, event: Event) -> Effects:
     if event.mode == "render":
         if _phase_admits("render", state.phase):
@@ -198,6 +208,10 @@ def _choose(state: State, event: Event) -> Effects:
         return Effects()
     if state.phase != "ready":
         return Effects()
+    if event.mode == "alongside_retirement":
+        if (event.critical_id is not None or event.frame_id is not None
+                or event.boundary or state.playback_scope_id is not None):
+            return Effects()
     if event.mode == "playback_capture":
         if (event.critical_id is not None or event.frame_id is not None
                 or event.playback_id is not None or event.receipt_id is not None):
@@ -230,6 +244,8 @@ def _choose(state: State, event: Event) -> Effects:
         return _dispatch(event.preview_id, "preview")
     if event.plot_id is not None:
         return _dispatch(event.plot_id, "plot")
+    if event.mode == "alongside_retirement":
+        return Effects()
     return _dispatch(event.fallback_id, "fallback")
 
 
@@ -278,7 +294,7 @@ def new() -> State:
 def _phase_admits(kind: str, phase: str) -> bool:
     if phase == "closed" or phase == "changing":
         return False
-    return (phase == "ready" or kind == "render" or kind == "lifecycle"
+    return (phase == "ready" or kind == "render" or kind == "lifecycle" or kind == "retirement"
             or phase == "starting" and kind == "consistency")
 
 

@@ -8,12 +8,13 @@ import time
 from ..policy.application import service
 from ..policy.scheduler import (
     Event, Effects, State, WorkPriority, admitted, is_task_kind, new, preempt_effect, precedes,
-    next_retry_attempt, prefer_group_turn, retry_delay_ms, service_identity, step,
+    independent_service, next_retry_attempt, prefer_group_turn, retry_delay_ms, service_identity, step,
 )
 
 
 _IDLE_INTERVAL = 0.008
 _CORRECTNESS_KINDS = ("render", "lifecycle")
+_CRITICAL_KINDS = (*_CORRECTNESS_KINDS, "retirement")
 _LOG = logging.getLogger(__name__)
 
 
@@ -204,7 +205,7 @@ class WorkScheduler:
     def discard_ordinary(self):
         """Withdraw work whose demand will be replaced after lifecycle recovery."""
         for key, task in tuple(self._tasks.items()):
-            if task.kind not in _CORRECTNESS_KINDS and self._tasks.get(key) is task:
+            if task.kind not in _CRITICAL_KINDS and self._tasks.get(key) is task:
                 self.withdraw(key)
 
     def wake(self, key):
@@ -447,7 +448,7 @@ class WorkScheduler:
 
     def _matches_dispatch_kind(self, task, kind, mode):
         if kind == "critical":
-            return task.kind in _CORRECTNESS_KINDS
+            return task.kind in _CRITICAL_KINDS
         if kind == "frame":
             return task.kind == "frame"
         if kind == "playback":
@@ -462,21 +463,30 @@ class WorkScheduler:
             return task.image_preview
         return kind == "fallback"
 
+    def _independent(self, task):
+        return (independent_service(
+            task.kind, task.image_preview, task.collect_plot is not None,
+            bool(task.resources), bool(task.prerequisites),
+            task.playback_scope or task.playback_capture,
+        ) and self._group_owners.get(task.pause_group, task) is task)
+
     def _choice(self, now, *, boundary=False, mode="ordinary",
                 playback_capture_id=None, observation_failed=False):
+        independent = mode == "alongside_retirement"
         tasks = tuple(task for task in self._tasks.values()
                       if admitted(task.kind, self.phase) and service(
-                          self.phase, observation_failed, task.kind in _CORRECTNESS_KINDS))
+                          self.phase, observation_failed, task.kind in _CRITICAL_KINDS)
+                      and (not independent or self._independent(task)))
         promoted = self._plot_prerequisites(tasks)
         runnable = tuple(task for task in tasks
-                         if (not boundary or task.kind in _CORRECTNESS_KINDS
+                         if (not boundary or task.kind in _CRITICAL_KINDS
                              or task.kind == "frame" or task.image_preview
                              or task.serial == self._state.playback_scope_id)
                          and self._runnable(
                              task, now, frame_boundary=boundary and (
                                  task.kind == "frame" or task.image_preview)))
         critical, priority = self._best_task(
-            (task for task in runnable if task.kind in _CORRECTNESS_KINDS),
+            (task for task in runnable if task.kind in _CRITICAL_KINDS),
             promoted, check_conflicts=True,
         )
         frame, priority = self._best_task(
@@ -506,6 +516,11 @@ class WorkScheduler:
         if (playback_capture is None or playback_capture not in runnable
                 or not playback_capture.playback_capture):
             playback_capture = None
+        if independent:
+            # Check the live queue after readiness callbacks, including work
+            # that arrived during the poll and tasks waiting for their retry.
+            critical = next((t for t in self._tasks.values() if t.kind in _CORRECTNESS_KINDS), None)
+            frame = next((t for t in self._tasks.values() if t.kind == "frame"), None)
         transition = step(self._state, Event(
             "select", mode=mode, boundary=boundary,
             now_ns=int(now * 1_000_000_000),
@@ -524,7 +539,7 @@ class WorkScheduler:
         self._state = transition[0]
         selected = (self._task_for_serial(transition[1].task_id)
                     if transition[1].action == "dispatch" else None)
-        if (selected is None
+        if (selected is None or independent and not self._independent(selected)
                 or not self._matches_dispatch_kind(
                     selected, transition[1].dispatch_kind, mode,
                 )):
@@ -661,7 +676,7 @@ class WorkScheduler:
             self._running = None
 
     def advance(self, *, observation_failed=False):
-        """Run one phase and at most one nonblocking plot completion."""
+        """Run one service turn, optionally preceded by an independent writer poll."""
         if self._running is not None or self._selecting:
             return _IDLE_INTERVAL
         now = self._clock()
@@ -674,6 +689,18 @@ class WorkScheduler:
             return self._next_delay(now)
 
         effects = self._run_task(task, offered)
+        if (task.kind == "retirement" and effects is not None
+                and not observation_failed and self.phase == "ready"):
+            # Even the final poll must leave time to collect an already drawn
+            # plot before the next edit. A pending writer keeps the GPU.
+            writer = self._tasks.get(task.key)
+            self._selecting = True
+            try:
+                other, _, _, offered = self._choice(self._clock(), mode="alongside_retirement")
+            finally:
+                self._selecting = False
+            if other is not None and self._tasks.get(task.key) is writer:
+                effects = self._run_task(other, offered)
         if offered is not None and effects == Effects("check_plot", offered.serial):
             self._collect_plot(offered)
         return self._next_delay(self._clock())
@@ -702,6 +729,10 @@ class WorkScheduler:
                 self._resource_owners[resource] = task
             try:
                 delay = task.advance()
+                if task.kind == "retirement" and not self._admission_current(task):
+                    # Withdrawal or replacement during a poll is different
+                    # from a successful close settled by this submission.
+                    return None
                 self._settle_phase(task, delay)
                 return self._after_advance(task, offered)
             except Exception as error:
@@ -710,7 +741,7 @@ class WorkScheduler:
                 if task.pause_group is not None:
                     self._group_last[task.pause_group] = task.key
                 self._running = None
-        return Effects()
+        return None
 
     def _can_dispatch_direct(self):
         return (threading.current_thread() is threading.main_thread()
@@ -731,7 +762,8 @@ class WorkScheduler:
             except Exception:
                 _LOG.exception("Could not observe Grade work before cached plot dispatch")
                 return False
-            task, _, _, _ = self._choice(self._clock())
+            mode = "alongside_retirement" if self.has_kind("retirement") else "ordinary"
+            task, _, _, _ = self._choice(self._clock(), mode=mode)
             if task is None or task.kind != "plot" or task.key not in offered:
                 return False
             original = offered[task.key]

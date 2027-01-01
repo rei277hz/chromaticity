@@ -215,6 +215,89 @@ class SchedulerTests(unittest.TestCase):
             self.advance(1)
         self.assertEqual(self.events, ["scope", "grade"] * 5)
 
+    def test_retirement_keeps_gpu_and_allows_cached_refresh_without_spending_preview(self):
+        self.submit("retire", "retirement", resources=("gpu",),
+                    action=lambda: self.events.append("retire") or .01)
+        self.submit("grade", "consistency", image_preview=True,
+                    action=lambda: self.events.append("grade") or .01)
+        self.submit("scope", "plot", pause_group="capture",
+                    collect_plot=lambda: self.events.append("collect"))
+        self.scheduler.prioritize_plot("scope")
+        self.submit("capture", "plot", resources=("gpu",), playback_capture=True)
+
+        def offer():
+            return self.scheduler.dispatch_cached_plot(
+                {"scope": 1}, lambda: None, lambda _ticket: self.events.append("start") or .01,
+            )
+
+        self.assertTrue(offer())
+        self.now += .1
+        self.assertFalse(offer())
+        self.advance(1)
+        self.assertEqual(self.events, ["start", "retire", "grade", "collect"])
+        self.assertEqual(self.scheduler._resource_owners["gpu"].key, "retire")
+        self.now += .1
+        self.assertTrue(offer())
+        self.assertEqual(self.scheduler._resource_owners["gpu"].key, "retire")
+        self.assertFalse(self.scheduler.dispatch_playback_capture("capture"))
+
+    def test_retirement_shares_only_unreserved_cpu_service(self):
+        for options in (dict(resources=("gpu",)), dict(resources=("other",)),
+                        dict(prerequisites=("completed",)), dict(playback_capture=True),
+                        dict(playback_scope=True), dict(collect_plot=None)):
+            with self.subTest(options=options):
+                self.scheduler = WorkScheduler(clock=lambda: self.now)
+                self.events.clear()
+                self.submit("retire", "retirement", resources=("gpu",),
+                            action=lambda: self.events.append("retire") or .01)
+                self.submit("other", "consistency")
+                self.submit("scope", "plot", **{"collect_plot": lambda: None, **options})
+                self.advance(1)
+                self.assertEqual(self.events, ["retire"])
+
+    def test_final_writer_poll_still_collects_the_offered_plot_before_the_next_edit(self):
+        self.submit("retire", "retirement", resources=("gpu",))
+        self.submit("grade", "consistency", image_preview=True)
+        self.submit("scope", "plot", collect_plot=lambda: self.events.append("collect"))
+        self.advance(1)
+        self.assertEqual(self.events, ["retire", "grade", "collect"])
+        self.assertFalse(self.scheduler.has("retire"))
+        self.assertNotIn("gpu", self.scheduler._resource_owners)
+
+    def test_failing_retirement_does_not_share_the_turn(self):
+        def fail():
+            raise RuntimeError("poll failed")
+
+        self.submit("retire", "retirement", action=fail, resources=("gpu",),
+                    on_error=lambda exc: self.events.append(str(exc)))
+        self.submit("scope", "plot", collect_plot=lambda: None)
+        self.advance(1)
+        self.assertEqual(self.events, ["poll failed"])
+
+    def test_retirement_rechecks_live_safety_barriers_and_its_own_submission(self):
+        for barrier in ("render", "lifecycle", "frame", "recovering", "replaced", "withdrawn",
+                        "failed_observation"):
+            with self.subTest(barrier=barrier):
+                self.scheduler = WorkScheduler(clock=lambda: self.now)
+                self.events.clear()
+
+                def poll():
+                    self.events.append("poll")
+                    if barrier == "recovering":
+                        self.scheduler.set_phase("recovering")
+                    elif barrier == "replaced":
+                        self.submit("retire", "retirement", resources=("gpu",))
+                    elif barrier == "withdrawn":
+                        self.scheduler.withdraw("retire")
+                    elif barrier != "failed_observation":
+                        self.submit("barrier", barrier, ready=lambda: False)
+                    return .01
+
+                self.submit("retire", "retirement", action=poll, resources=("gpu",))
+                self.submit("scope", "plot", collect_plot=lambda: None)
+                self.scheduler.advance(observation_failed=barrier == "failed_observation")
+                self.assertEqual(self.events, ["poll"])
+
     def test_preview_checks_one_plot_without_spending_the_next_dispatch(self):
         def collect():
             self.events.append(("collect", self.scheduler.active))

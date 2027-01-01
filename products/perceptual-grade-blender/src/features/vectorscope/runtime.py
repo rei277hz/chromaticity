@@ -41,15 +41,17 @@ class _InputAnalysis:
     tone_histogram: np.ndarray | None
     appearance: appearance_scope.AppearanceScope | None
     white_target: WhiteTarget | None = None
-    warp: tuple[np.ndarray, ...] | None = None
+    warp: tuple[np.ndarray, ...] | warp_scope.Preview | None = None
     output: output_scope.OutputScope | None = None
 
-    def complete_for(self, stage):
+    def complete_for(self, stage, warp_drag=None):
         if stage == "TONE":
             return self.tone_histogram is not None and self.appearance is not None
         if stage == "LINEAR":
             return self.vectorscope is not None
         if stage == "WARP":
+            if isinstance(self.warp, warp_scope.Preview):
+                return self.warp.covers(warp_drag)
             return (self.warp is not None and len(self.warp) == len(warp_scope.TONING_J) + 1
                     and all(trace is not None for trace in self.warp))
         return stage == "OUTPUT" and self.output is not None
@@ -72,6 +74,7 @@ class _Payload:
     stage: str
     affected_only: bool = False
     output_settings: OutputSettings = OutputSettings()
+    warp_drag: warp_scope.Drag | None = None
 
     @property
     def space(self):
@@ -82,7 +85,7 @@ class _Payload:
                                affected_only=self.affected_only, output_settings=self.output_settings,
                                muted=bool(self.route.get("muted")), stage=self.stage,
                                cache=cache, source_identity=source_identity,
-                               cancel_event=cancel_event)
+                               cancel_event=cancel_event, warp_drag=self.warp_drag)
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,7 @@ def _prepared_grade_rgb(settings, pixels, cache=None, source_identity=None, grad
 
 def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=False, muted=False,
                     output_settings=OutputSettings(), cache=None,
-                    source_identity=None, cancel_event=None):
+                    source_identity=None, cancel_event=None, warp_drag=None):
     """Apply the prepared Grade and derive only the requested plot stage."""
     _check_cancelled(cancel_event)
     if stage not in {"LINEAR", "TONE", "WARP", "OUTPUT"}:
@@ -309,7 +312,7 @@ def _analyze_pixels(settings, rgba, *, stage, final_pixels=False, affected_only=
     elif stage == "WARP":
         reduction = "warp_density"
         warp = warp_scope.analyze(final_rgb[..., :3], final_appearance,
-                                  settings.space)
+                                  settings.space, drag=warp_drag)
     else:
         reduction = "output_chromaticity"
         output = output_scope.analyze(final_rgb, settings.space, affected)
@@ -349,7 +352,7 @@ class DisplayState:
     appearance: appearance_scope.AppearanceScope | None = None
     appearance_status: str | None = None
     appearance_error: str | None = None
-    warp: tuple[np.ndarray, ...] | None = None
+    warp: tuple[np.ndarray, ...] | warp_scope.Preview | None = None
     output: output_scope.OutputScope | None = None
     preview_ticket: _CaptureTicket | None = None
 
@@ -423,6 +426,7 @@ class ScopeRuntime:
         self.on_display = None
         self.payloads = {}
         self._input_analyses = {}
+        self._warp_previews = {}
         self.appearance_plots = {}
         self.playing_scenes = set()
         self._playback_offer = None
@@ -549,7 +553,7 @@ class ScopeRuntime:
             renew=replaced_capture,
         )
         if self.on_display is not None and (
-                effects.publish or effects.clear or previous.failure_error
+                effects.publish or effects.retain_preview or effects.clear or previous.failure_error
                 != transition.state.scope.failure_error):
             self.on_display((_editor_key(key),))
         return effects
@@ -559,6 +563,7 @@ class ScopeRuntime:
             self._release_playback_demand(key, error=self._scope_state(key).failure_error)
         if effects.clear:
             self._input_analyses.pop(key, None)
+            self._warp_previews.pop(key, None)
         if effects.remove_queue:
             self._remove_queued(key, event.ticket_generation)
         if effects.retain_samples and capture is not None:
@@ -579,12 +584,17 @@ class ScopeRuntime:
             ticket = self.demand(key)
             if ticket is not None:
                 self._enqueue(ticket)
-        if effects.publish:
+        if effects.publish or effects.retain_preview:
             started = self._clock()
             receipt = capture or self.demand(key)
-            if receipt is None or not isinstance(trace, _InputAnalysis):
-                raise RuntimeError("Input publication requires a complete analysis and receipt")
-            self._input_analyses[key] = (receipt, trace)
+            if (receipt is None or not isinstance(trace, _InputAnalysis)
+                    or effects.retain_preview != isinstance(trace.warp, warp_scope.Preview)):
+                raise RuntimeError("Input publication requires matching analysis and receipt")
+            if effects.retain_preview:
+                self._warp_previews[key] = (receipt, trace.warp)
+            else:
+                self._warp_previews.pop(key, None)
+                self._input_analyses[key] = (receipt, trace)
             if started is not None:
                 readout = policy.status(self._scope_state(key), self._revision(key), True)
                 self._record_timing("publish", started, self._clock(), receipt,
@@ -1122,7 +1132,8 @@ class ScopeRuntime:
             return key in self.editors
 
     def observe_editor(self, key, context, node, viewport=None, *, frame, stage,
-                       dragging, viewport_for=None, affected_only=False, capture_context=None):
+                       dragging, viewport_for=None, affected_only=False, capture_context=None,
+                       held_ring=None):
         """Reconcile one editor's input and appearance demands on the host timer."""
         if self._shutting_down or (self.coordinator is not None
                                   and not task_admitted("plot", self.coordinator.phase)):
@@ -1152,7 +1163,7 @@ class ScopeRuntime:
             if appearance_enabled:
                 self._unavailable(appearance, error, appearance_revision)
             return self.display_state(key, node, frame=frame, stage=stage)
-        source = self._observe(key, context, node, viewport, affected_only)
+        source = self._observe(key, context, node, viewport, affected_only, held_ring)
 
         if not appearance_enabled:
             appearance_state = self._scope_state(appearance)
@@ -1282,7 +1293,7 @@ class ScopeRuntime:
         return self._digest((route["capture_signature"], route["source_signature"],
                              selection, epoch, bool(affected_only) if route.get("stack") else False))
 
-    def _observe(self, key, context, node, viewport, affected_only):
+    def _observe(self, key, context, node, viewport, affected_only, held_ring=None):
         if threading.current_thread() is not self._main_thread:
             raise RuntimeError("Vectorscope observation must run on Blender's main thread")
         revision = self._revision(key)
@@ -1332,9 +1343,19 @@ class ScopeRuntime:
                                  else self._capture_signature(route, selection, epoch, affected_only))
             final_pixels = bool(getattr(node, "mute", False) or route.get("capture_output"))
             stage = self.editors[key].stage
+            warp_drag = None
+            if stage == "WARP":
+                previous_full = self._input_analyses.get(key)
+                warmed = (previous_full is not None and previous_full[1].complete_for("WARP")
+                          and previous_full[0].capture_signature == capture_signature
+                          and previous_full[0].source_signature == source_signature
+                          and previous_full[0].source_generation == self._scope_state(key).source_generation
+                          and capture_signature in self.samples)
+                if policy.warp_drag(self.editors[key].dragging, warmed, playing):
+                    warp_drag = warp_scope.Drag(held_ring)
             analysis_signature = self._analysis_signature(
                 capture_signature, settings, stage=stage, final_pixels=final_pixels,
-                affected_only=affected_only, output_settings=output_settings,
+                affected_only=affected_only, output_settings=output_settings, warp_drag=warp_drag,
             )
             signature_finished = self._clock()
             previous = self.demand(key)
@@ -1358,7 +1379,7 @@ class ScopeRuntime:
                      or self.upstream_ready is None or self.upstream_ready(grades))
             if changed:
                 payload = _Payload(route, settings, epoch, final_pixels, stage,
-                                   affected_only, output_settings)
+                                   affected_only, output_settings, warp_drag)
                 timings = ()
                 if route_started is not None:
                     timings = (
@@ -1390,9 +1411,9 @@ class ScopeRuntime:
             self._unavailable(key, error, revision)
 
     def _analysis_signature(self, capture_signature, settings, *, stage, output_settings,
-                            final_pixels=False, affected_only=False):
+                            final_pixels=False, affected_only=False, warp_drag=None):
         return self._digest((capture_signature, settings, stage, output_settings,
-                             final_pixels, affected_only))
+                             final_pixels, affected_only, warp_drag))
 
     def _white_drag_receipt(self, key, node, frame):
         demand = self.demand(key)
@@ -1440,7 +1461,7 @@ class ScopeRuntime:
                 and self._white_drag_receipt(receipt.editor, node, frame) == receipt)
 
     def _drag_preview(self, key, node, editor, payload, stage, context_matches,
-                      source_epoch, revision, appearance_revision):
+                      source_epoch, revision, appearance_revision, held_ring):
         """Inspect a finished Future only. Collection and errors stay with the scheduler."""
         active = self.analysis_active
         if (active is None or editor is None or not isinstance(payload, _Payload)
@@ -1472,7 +1493,9 @@ class ScopeRuntime:
                       and coordinator.has(self._task_key(key))),
             playback=(key in self.playback_inputs or editor.frame[0] in self.playing_scenes
                       or coordinator is not None and coordinator.playback_analysis_active),
-            complete=value.complete_for(stage), tone=stage == "TONE",
+            complete=(value.complete_for(stage, payload.warp_drag)
+                      and (payload.warp_drag is None or payload.warp_drag.band == held_ring)),
+            tone=stage == "TONE",
         )
         if not policy.preview_allowed(self._scope_state(key), self._scope_state(_AppearanceKey(key)),
                                       observation):
@@ -1483,7 +1506,7 @@ class ScopeRuntime:
             preview_ticket=active.ticket,
         )
 
-    def display_state(self, key, node, *, frame, stage, draw_drag=False):
+    def display_state(self, key, node, *, frame, stage, draw_drag=False, held_ring=None):
         """Read display receipts against live context without resolving a route."""
         key = self._key(key)
         appearance = _AppearanceKey(key)
@@ -1502,7 +1525,7 @@ class ScopeRuntime:
         if draw_drag:
             preview = self._drag_preview(key, node, editor, payload, stage,
                                          binding_matches and source_valid, source_epoch,
-                                         revision, appearance_revision)
+                                         revision, appearance_revision, held_ring)
             if preview is not None:
                 return preview
         tone = stage == "TONE"
@@ -1518,6 +1541,16 @@ class ScopeRuntime:
             plot = value.tone_histogram
         elif stage == "WARP":
             plot = value.warp
+            retained = self._warp_previews.get(key)
+            if retained is not None:
+                receipt, preview = retained
+                scope = self._scope_state(key)
+                same_source = (source_valid and frame[0] not in self.playing_scenes
+                               and receipt.source_generation == scope.source_generation
+                               and receipt.capture_signature == scope.capture_signature
+                               and receipt.generation == scope.published_capture_generation)
+                if policy.warp_trace(same_source, held_ring, preview.drag.band):
+                    plot = preview
         else:
             plot = value.output
         readout = policy.project(
@@ -1806,6 +1839,7 @@ class ScopeRuntime:
             error=failure, revision=self._revision(ticket.key),
             analysis_signature=ticket.analysis_signature,
             allow_lagging=result is not None,
+            provisional=result is not None and isinstance(result.warp, warp_scope.Preview),
             samples=active.samples,
             trace=result,
         )

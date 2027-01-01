@@ -46,9 +46,10 @@ def _host(stack, nodes, key, trace):
         stack.enter_context(patch.object(nodes, name, timed(name)))
 
     def mark(area, stage):
-        if area == "viewport" or nodes.vectorscope_ui.editor.key(
-                bpy.context.window, bpy.context.area) == key:
-            trace["regions"].append([area, stage, now()])
+        if area == "editor" and nodes.vectorscope_ui.editor.key(
+                bpy.context.window, bpy.context.area) != key:
+            area = "other_editor"
+        trace["regions"].append([area, stage, now()])
 
     for area, owner in (("viewport", bpy.types.SpaceView3D), ("editor", bpy.types.SpaceNodeEditor)):
         for stage in ("PRE_VIEW", "POST_PIXEL"):
@@ -68,8 +69,44 @@ def _host(stack, nodes, key, trace):
         stack.callback(group.remove, callback)
 
 
-def _scheduler(stack, ui, trace):
+def _scheduler(stack, nodes, trace):
+    ui = nodes.vectorscope_ui
     scheduler = ui._runtime.coordinator
+    trace["offers"] = []
+    dispatch = scheduler.dispatch_cached_plot
+
+    def task_label(task):
+        parts = task.key if isinstance(task.key, tuple) else (task.key,)
+        return "/".join(part for part in parts if isinstance(part, str)) or task.kind
+
+    choice = scheduler._choice
+    offer = None
+
+    def observed_choice(*args, **kwargs):
+        result = choice(*args, **kwargs)
+        if offer is not None:
+            offer["selected"] = None if result[0] is None else task_label(result[0])
+        return result
+
+    def observed_dispatch(offers, observe_work, start):
+        nonlocal offer
+        if not offers:
+            return dispatch(offers, observe_work, start)
+        offer = dict(ns=now(), phase=scheduler.phase, owed=scheduler._state.owed)
+
+        def attempt(ticket):
+            offer["attempt"] = ticket.generation
+            return start(ticket)
+
+        try:
+            offer["accepted"] = dispatch(offers, observe_work, attempt)
+            offer["pending"] = [task_label(t) for t in scheduler._tasks.values()
+                                if t.kind in ("render", "lifecycle", "frame", "retirement")]
+            trace["offers"].append(offer)
+            return offer["accepted"]
+        finally:
+            offer = None
+
     advance = scheduler.advance
     runnable = scheduler._runnable
     run = scheduler._run_task
@@ -110,13 +147,23 @@ def _scheduler(stack, ui, trace):
         return result
 
     def observed_run(task, offered=None):
-        if turn is not None:
-            turn.update(selected=_task_name(task), task_id=task.serial, task_start=now())
+        entry = turn
+        if entry is not None:
+            if entry["selected"] is not None:
+                # A retirement poll can precede the ordinary task in the same turn.
+                entry["retirement"] = {k: entry.pop(k) for k in tuple(entry)
+                                       if k.startswith("task_") or k == "selected"}
+            entry.update(selected=_task_name(task), task_id=task.serial, task_key=task_label(task),
+                         task_resources=task.resources, task_due=task.due)
+            if task.key == ("grade", "preparation-retirement"):
+                work = nodes._preparation_runtime._host_active
+                entry["task_phase"] = None if work is None else work.state.phase
+            entry["task_start"] = now()
         try:
             return run(task, offered)
         finally:
-            if turn is not None:
-                turn["task_end"] = now()
+            if entry is not None:
+                entry["task_end"] = now()
 
     def observed_collect(task):
         start = now()
@@ -127,6 +174,7 @@ def _scheduler(stack, ui, trace):
                 turn["plot_check"] = dict(task_id=task.serial, start=start, end=now())
 
     for owner, field, observer in (
+        (scheduler, "dispatch_cached_plot", observed_dispatch), (scheduler, "_choice", observed_choice),
         (scheduler, "advance", observed_advance), (scheduler, "_runnable", observed_runnable),
         (scheduler, "_collect_plot", observed_collect),
         (scheduler, "_run_task", observed_run), (ui, "_refresh_editors", observed_refresh),
@@ -275,6 +323,11 @@ def observe(nodes, grade, key, trace):
             info["end"] = now()
         finally:
             current_draw = None
+        if state.warp is not None and hasattr(state.warp, "drag"):
+            info["reduced"] = True
+            if (state.status == "current"
+                    or info["held"] is not None and info["held"] != state.warp.drag.band):
+                raise RuntimeError("Reduced Warp result presented as complete or for the wrong ring")
         if state.tone_histogram is not None:
             info["histogram"] = content("histogram", state.tone_histogram)
         ticket = state.preview_ticket
@@ -284,6 +337,9 @@ def observe(nodes, grade, key, trace):
             info["appearance_producer"] = ticket.generation if stage == "TONE" else None
         else:
             receipt = runtime._input_analyses.get(key)
+            retained = runtime._warp_previews.get(key)
+            if retained is not None and state.warp is retained[1]:
+                receipt = retained
             info["producer"] = None if receipt is None else receipt[0].generation
             info["appearance_producer"] = appearance_producer
         info["demand"] = runtime._scope_state(key).generation
@@ -359,7 +415,7 @@ def observe(nodes, grade, key, trace):
             stack.enter_context(patch.object(owner, field, observer))
         if trace["detailed"]:
             _host(stack, nodes, key, trace)
-            _scheduler(stack, ui, trace)
+            _scheduler(stack, nodes, trace)
             _analysis(stack, ui, trace)
         yield
         final = runtime.demand(key)

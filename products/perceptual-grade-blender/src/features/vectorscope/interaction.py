@@ -190,14 +190,20 @@ class Interaction:
             return output_geometry.control_at(box, point)
         return None
 
+    def held_ring(self, key, window, node):
+        # Show the slice from press, even before crossing the edit threshold.
+        drag = self.drags.get(key[0])
+        if (drag is not None and drag.key == key and drag.mode == "warp_center"
+                and self._drag_is_current(drag, window, node)):
+            return int(drag.fields[0].rsplit("_", 1)[1])
+        return None
+
     def toning_feedback(self, key, window, node, box, warp, toning):
         """Derive the highlighted band and slice directly from the pointer owner."""
-        drag = self.drags.get(key[0])
-        if drag is not None:
-            # The slice begins at press, before crossing the edit threshold.
-            if drag.key == key and drag.mode == "warp_center" and self._drag_is_current(drag, window, node):
-                return int(drag.fields[0].rsplit("_", 1)[1]), True
-        else:
+        held = self.held_ring(key, window, node)
+        if held is not None:
+            return held, True
+        if key[0] not in self.drags:
             point = self.hover_point(key)
             if point is not None and geometry.contains(box["scope"], point):
                 hit = warp_geometry.handle_at(box["scope"], warp, point, box["scale"], toning=toning)

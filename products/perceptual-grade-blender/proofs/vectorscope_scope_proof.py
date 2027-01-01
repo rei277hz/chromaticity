@@ -13,6 +13,8 @@ from src.features.vectorscope.policy.scope import (
     handoff,
     accept_pixels,
     appearance_generation,
+    warp_drag,
+    warp_trace,
     drag_binding,
     drag_action,
     cached_drag_matches,
@@ -262,6 +264,76 @@ def tone_plots_share_only_matching_analysis_generations(
     result = appearance_generation(latest.state.scope, generation, capture, source, epoch, analysis)
     valid = generation <= 2 and capture == "image" and source == "source" and epoch == 1
     assert result == ((2 if analysis == "latest" else generation) if valid else None)
+
+
+@claim
+def warp_reduces_only_warm_edits(dragging: bool, warmed: bool, playback: bool) -> None:
+    assert warp_drag(dragging, warmed, playback) == (dragging and warmed and not playback)
+    assert not warp_drag(False, warmed, playback)
+
+
+@claim
+def retained_warp_slice_matches_the_press(
+    source: bool, held: Optional[int], band: Optional[int]
+) -> None:
+    assert warp_trace(source, held, band) == (source and (held is None or band == held))
+
+
+@claim
+def warp_preview_cannot_replace_a_complete_publication(state: State, event: Event) -> None:
+    assume(event.kind == "capture_result" and event.provisional)
+    out = step(state, event)
+    assert not out.effects.publish
+    assert out.state.scope.published_for_demand == state.scope.published_for_demand
+    assert not out.effects.retain_preview or (
+        not event.playback_active
+        and event.success
+        and not state.scope.published_for_demand
+        and event.ticket_generation is not None
+        and event.ticket_generation == state.scope.active_generation
+        and belongs_to_source(event.ticket_generation, state.scope.source_generation)
+        and state.scope.capture_signature == state.scope.active_capture_signature
+        and (
+            state.scope.published_capture_generation is None
+            or state.scope.published_capture_generation <= event.ticket_generation
+        )
+    )
+
+
+@claim
+def warp_release_during_analysis_queues_complete_coverage() -> None:
+    drag = step(
+        initial_state(),
+        Event(
+            "request",
+            capture_signature="image",
+            source_signature="source",
+            analysis_signature="disk",
+        ),
+    )
+    active = step(drag.state, Event("schedule", ticket_generation=1))
+    released = step(
+        active.state,
+        Event(
+            "request",
+            capture_signature="image",
+            source_signature="source",
+            analysis_signature="all",
+        ),
+    )
+    result = step(
+        released.state,
+        Event(
+            "capture_result",
+            ticket_generation=1,
+            success=True,
+            provisional=True,
+            analysis_signature="disk",
+        ),
+    )
+    assert result.effects.retain_preview and result.effects.enqueue
+    assert not result.state.scope.published_for_demand
+    assert result.state.scope.analysis_signature == "all" and result.state.scope.queued
 
 
 @claim
@@ -981,6 +1053,13 @@ def duplicate_unavailable_does_not_replay_effects(
 
 
 @witness
+def held_ring_can_return_to_disk() -> None:
+    assert warp_drag(True, True, False)
+    assert warp_trace(True, 2, 2) and warp_trace(True, None, 2)
+    assert not warp_trace(True, 1, 2) and not warp_drag(False, True, False)
+
+
+@witness
 def admitted_pixels_can_reach_analysis() -> None:
     queued = step(
         initial_state(), Event("request", capture_signature="image", source_signature="input")
@@ -1067,6 +1146,16 @@ def analysis_worker_can_retire() -> None:
         ),
     )
     assert decision.poll_worker
+
+
+@mutation(warp_trace, detects=(retained_warp_slice_matches_the_press,))
+def show_another_ring(held: Optional[int], band: Optional[int]) -> None:
+    change(held == band, to=True)
+
+
+@mutation(step, detects=(warp_preview_cannot_replace_a_complete_publication,))
+def publish_provisional_warp(event: Event) -> None:
+    change(not event.provisional, to=True)
 
 
 @mutation(acquire, detects=(live_acquisition_requires_unchanged_inputs,))

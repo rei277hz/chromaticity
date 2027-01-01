@@ -4039,6 +4039,173 @@ class VectorscopeTests(unittest.TestCase):
         self.assertFalse(np.any(traces[1:5]))
         np.testing.assert_array_equal(traces[0], traces[5])
 
+    def test_warp_drag_builds_only_requested_rasters_with_identical_pixels(self):
+        anchors = np.asarray(self.warp_scope.TONING_J)
+        mid = (anchors[:-1] + anchors[1:]) / 2.
+        rng = np.random.default_rng(205)
+        rgb = rng.uniform(-.1, 2., (17, 11, 3))
+        cam = rng.uniform(-1., 1., (17, 11, 4))
+        cam[..., 0] *= anchors[-1]
+        cam[0, :4, 0] = mid
+        cam[0, 4:8, 0] = -mid
+        cam[0, :, 3] = .5
+        cam[1, 1, 0] = np.nan
+        rgb[1, 2, 2] = np.inf
+        for pixels in (cam, np.zeros_like(cam)):
+            args = rgb, pixels, "Linear Rec.709"
+            full = self.warp_scope.analyze(*args)
+            for band in (None, 0, 1, 2, 3, 4):
+                with patch.object(self.warp_scope, "_trace", wraps=self.warp_scope._trace) as raster:
+                    drag = self.warp_scope.Drag(band)
+                    preview = self.warp_scope.analyze(*args, drag=drag)
+                self.assertEqual(raster.call_count, (1 + (band is not None)) if pixels is cam else 0)
+                self.assertTrue(preview.covers(drag))
+                self.assertFalse(preview.covers(None))
+                self.assertFalse(preview.disk.flags.writeable)
+                np.testing.assert_array_equal(preview.disk, full[-1])
+                if band is None:
+                    self.assertIsNone(preview.ring)
+                else:
+                    self.assertFalse(preview.ring.flags.writeable)
+                    np.testing.assert_array_equal(preview.ring, full[band])
+
+    def warm_warp(self):
+        self.now = 0.
+        scheduler = self.scheduler(clock=lambda: self.now)
+        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        self.observe_warp(runtime, node)
+        scheduler.advance()
+        full = executor.complete().warp
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(self.observe_warp(runtime, node).warp, full)
+        self._grade_settings = replace(
+            self._grade_settings, linear=self.kernel.LinearSettings(exposure=1.),
+        )
+        self.now += .1
+        return scheduler, runtime, node, executor, capture, full
+
+    def test_warp_press_preview_release_and_rapid_ring_change(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+
+        def draw(band=None):
+            return runtime.display_state(1, node, frame=self.FRAME, stage="WARP",
+                                         held_ring=band, draw_drag=True)
+
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                               dragging=True, held_ring=2)
+        self.assertIs(draw(2).warp, full)
+        scheduler.advance()
+        value = executor.complete()
+        self.assertIsInstance(value.warp, self.warp_scope.Preview)
+        self.assertFalse(value.complete_for("WARP"))
+        self.assertTrue(value.complete_for("WARP", self.warp_scope.Drag(2)))
+        self.assertEqual(draw(2).status, "preview")
+        self.assertIs(draw(2).warp, value.warp)
+        self.assertIs(draw(0).warp, full)
+        self.assertIs(draw(4).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(draw(2).status, "updating")
+        self.assertIs(draw(2).warp, value.warp)
+        self.assertIs(draw(0).warp, full)
+        self.assertIsNone(runtime._cached_input_analysis(runtime.demand(1)))
+        self.assertFalse(runtime._scope_state(1).published_for_demand)
+
+        released = self.observe_warp(runtime, node)
+        self.assertEqual(released.status, "updating")
+        self.assertIs(released.warp.disk, value.warp.disk)
+        self.assertIs(draw(4).warp, full)
+        scheduler.advance()
+        final = executor.complete()
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(draw().status, "current")
+        self.assertIs(draw().warp, final.warp)
+        self.assertFalse(runtime._warp_previews)
+        np.testing.assert_array_equal(final.warp[-1], value.warp.disk)
+        np.testing.assert_array_equal(final.warp[2], value.warp.ring)
+        capture.assert_called_once()
+
+    def test_warp_release_before_worker_finishes_queues_full_from_same_capture(self):
+        scheduler, runtime, node, executor, capture, _full = self.warm_warp()
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP", dragging=True)
+        scheduler.advance()
+        ticket = runtime.analysis_active.ticket
+        self.observe_warp(runtime, node)
+        latest = runtime.demand(1)
+        self.assertEqual(latest.capture_signature, ticket.capture_signature)
+        self.assertNotEqual(latest.analysis_signature, ticket.analysis_signature)
+        partial = executor.complete()
+        self.assertIsNone(partial.warp.ring)
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(runtime.queued[1].ticket, latest)
+        self.assertIs(self.observe_warp(runtime, node).warp, partial.warp)
+        self.now += .1
+        scheduler.advance()
+        self.assertTrue(executor.complete().complete_for("WARP"))
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(self.observe_warp(runtime, node).status, "current")
+        capture.assert_called_once()
+
+    def test_warp_replaced_ring_and_playback_never_borrow_a_different_slice(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+
+        def edit(band):
+            runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                                   dragging=True, held_ring=band)
+            return runtime.display_state(1, node, frame=self.FRAME, stage="WARP",
+                                         held_ring=band, draw_drag=True)
+
+        edit(2)
+        scheduler.advance()
+        first = runtime.analysis_active.ticket
+        self.assertIs(edit(0).warp, full)
+        self.assertNotEqual(runtime.demand(1).analysis_signature, first.analysis_signature)
+        self.assertEqual(executor.complete().warp.drag.band, 2)
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        second = executor.complete().warp
+        self.assertEqual(second.drag.band, 0)
+        self.assertIs(edit(0).warp, second)
+        runtime.playback_begin(self.FRAME[0])
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertIs(edit(0).warp, full)
+        self.now += .1
+        scheduler.advance()
+        self.assertTrue(executor.complete().complete_for("WARP"))
+        self.now += .1
+        scheduler.advance()
+        self.assertFalse(runtime._warp_previews)
+        self.assertEqual(len(edit(0).warp), 6)
+        capture.assert_called_once()
+
+    def test_cancelled_warp_cannot_replace_restored_settings_or_another_editor(self):
+        scheduler, runtime, node, executor, capture, full = self.warm_warp()
+        runtime.observe_editor(1, None, node, frame=self.FRAME, stage="WARP",
+                               dragging=True, held_ring=0)
+        scheduler.advance()
+        self._grade_settings = self.kernel.Settings()
+        restored = self.observe_warp(runtime, node)
+        self.assertEqual(restored.status, "current")
+        self.assertIs(restored.warp, full)
+        self.observe_warp(runtime, node, key=2)
+        executor.complete()
+        self.now += .1
+        scheduler.advance()
+        self.assertEqual(self.observe_warp(runtime, node).status, "current")
+        self.assertIs(self.observe_warp(runtime, node).warp, full)
+        self.assertFalse(runtime._warp_previews)
+        self.assertIsNone(self.observe_warp(runtime, node, key=2).warp)
+        capture.assert_called_once()
+
     def test_warp_scope_reuses_capture_when_switching_stage_and_refreshes_current(self):
         pixels = np.array([[[.18, .04, .02, 1.], [.02, .1, .4, .5]]],
                           dtype=np.float32)

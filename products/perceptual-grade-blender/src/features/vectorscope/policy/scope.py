@@ -161,6 +161,16 @@ def appearance_generation(scope: ScopeState, generation: int, capture: str, sour
     return generation
 
 
+def warp_drag(dragging: bool, warmed: bool, playback: bool) -> bool:
+    """Only reduce coverage while we can already show every ring on press."""
+    return dragging and warmed and not playback
+
+
+def warp_trace(same_source: bool, held: Optional[int], band: Optional[int]) -> bool:
+    """Every drag carries the disk. A slice belongs to exactly one ring."""
+    return same_source and (held is None or held == band)
+
+
 def drag_binding(same_target: bool, same_stage: bool, same_frame: bool,
                  white_current: bool, output_space: Optional[str],
                  current_space: Optional[str]) -> bool:
@@ -329,6 +339,7 @@ class Event:
     playback_active: bool = False
     offered_generation: Optional[int] = None
     dragging: bool = False
+    provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -337,6 +348,7 @@ class Effects:
     remove_queue: bool = False
     start: bool = False
     publish: bool = False
+    retain_preview: bool = False
     retain_samples: bool = False
     clear: bool = False
     cancel: bool = False
@@ -513,9 +525,14 @@ def step(state: State, event: Event) -> Transition:
         decision = publication(event.success, active, same_source, exact, display_newer)
         if not active:
             return Transition(state, Effects())
-        publish = decision in ("current", "retained")
+        publish = decision in ("current", "retained") and not event.provisional
+        retain_preview = (
+            decision in ("current", "retained") and event.provisional and not display_newer
+            and not event.playback_active and not scope.published_for_demand
+            and scope.active_capture_signature == scope.capture_signature
+        )
         published_capture_generation = scope.published_capture_generation
-        if publish:
+        if publish or retain_preview:
             published_capture_generation = event.ticket_generation
         failure_error = scope.failure_error
         if decision == "failure":
@@ -555,6 +572,7 @@ def step(state: State, event: Event) -> Transition:
                 remove_queue=remove_queue,
                 enqueue=resume,
                 publish=publish,
+                retain_preview=retain_preview,
                 retain_samples=retain_samples,
                 release_playback=release_playback,
             ),

@@ -173,6 +173,14 @@ Toning anchor in final `|J|`, breaking ties toward the higher anchor.
 All six traces share a capture. Holding still previews the band without
 editing the Grade.
 
+After a Warp edit begins, the worker still bins all five bands and adds
+them in the same order. It smooths and colors only the full disk and, for
+a Toning edit, the held band. The disk lets the overlay switch back on
+release. A different ring can immediately use its last complete trace.
+The clock stays visible until a complete set matches the released Grade.
+The worker rebuilds that set from the same pixels. Cold starts and playback
+use all six traces throughout.
+
 A hexagon vertex edits one of Red, Yellow, Green, Cyan, Blue and Magenta. Drag it
 outward to increase Density or around the center to change Hue. Each hue
 must stay between its immediate neighbors. The edit stops before a sector

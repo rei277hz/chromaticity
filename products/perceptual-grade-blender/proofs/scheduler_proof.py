@@ -23,6 +23,7 @@ from src.policy.scheduler import (
     Effects,
     owner_action,
     prefer_group_turn,
+    independent_service,
     _choose,
     _dispatch,
     _served,
@@ -176,6 +177,52 @@ def continuous_interactive_drag_alternates_across_same_preview() -> None:
         preview_choice == Effects("dispatch", 4, "preview")
         and after_preview.owed == "plot"
         and next_choice == Effects("dispatch", 9, "plot")
+    )
+
+
+@claim
+def retirement_cannot_lend_its_gpu(
+    kind: str, preview: bool, cached: bool, resource: bool, prerequisite: bool, playback: bool
+) -> None:
+    writer = WorkPriority("retirement", 1)
+    assert independent_service(kind, preview, cached, resource, prerequisite, playback) == (
+        (kind == "plot" and cached or kind == "consistency" and preview)
+        and not (resource or prerequisite or playback)
+    )
+    assert not may_preempt(WorkPriority("plot", 2, foreground=True), writer)
+    assert not may_preempt(WorkPriority("consistency", 3, preview_turn=True), writer)
+    assert precedes(WorkPriority("lifecycle", 2), writer)
+
+
+@claim
+def retirement_sharing_respects_live_barriers(state: State, event: Event) -> None:
+    assume(event.kind == "select" and event.mode == "alongside_retirement")
+    after, effect = step(state, event)
+    assert after == state
+    assert effect == Effects() or (
+        state.phase == "ready"
+        and state.playback_scope_id is None
+        and event.critical_id is None
+        and event.frame_id is None
+        and not event.boundary
+        and effect.dispatch_kind in ("preview", "plot")
+    )
+
+
+@claim
+def continuous_retirement_preserves_cpu_turns(state: State) -> None:
+    assume(state.phase == "ready" and state.playback_scope_id is None)
+    poll = step(state, Event("select", critical_id=1, plot_id=2, preview_id=3))
+    settled = step(poll[0], Event("settle", task_id=1, completed=False))
+    select = Event(
+        "select", mode="alongside_retirement", plot_id=2, interactive_plot_id=2, preview_id=3
+    )
+    assert poll[1] == Effects("dispatch", 1, "critical")
+    assert settled == (state, Effects())
+    assert step(settled[0], select)[1] == (
+        Effects("dispatch", 3, "preview")
+        if state.owed == "preview"
+        else Effects("dispatch", 2, "plot")
     )
 
 
@@ -591,9 +638,25 @@ def close_effect_clears_scheduler_owners() -> None:
 
 
 @witness
+def plot_and_preview_can_progress_while_writer_retires() -> None:
+    choice = Event(
+        "select", mode="alongside_retirement", plot_id=2, interactive_plot_id=2, preview_id=3
+    )
+    first = step(new(), choice)
+    after = step(first[0], Event("served", task_kind="plot", service_key=3, interactive=True))[0]
+    assert first[1] == Effects("dispatch", 2, "plot")
+    assert step(after, choice)[1] == Effects("dispatch", 3, "preview")
+
+
+@witness
 def recovery_can_complete() -> None:
     started = step(new(), Event("recovering"))[0]
     assert step(started, Event("ready"))[0] == new()
+
+
+@mutation(independent_service, detects=(retirement_cannot_lend_its_gpu,))
+def admit_gpu_work_during_retirement(resource: bool) -> None:
+    change(not resource, to=True)
 
 
 @mutation(precedes, detects=(render_precedes_plot,))

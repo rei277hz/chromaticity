@@ -241,6 +241,7 @@ def _observe(key, window, area, region, node):
         _runtime.observe_editor(
             key, context, node, frame=editor.frame_key(context.scene),
             stage=stage, dragging=_interaction.dragging(key),
+            held_ring=_interaction.held_ring(key, window, node) if stage == "WARP" else None,
             affected_only=output is not None and bool(output[2]),
             viewport_for=(lambda: _viewport_descriptor(window, context)
                           if node.id_data.bl_idname == "ShaderNodeTree" else None),
@@ -356,10 +357,6 @@ def _draw():
     box = editor.layout(context.area, region, preferences)
     if box is None:
         return
-    state = _runtime.display_state(
-        key, node, frame=editor.frame_key(context.scene), stage=preferences.stage,
-        draw_drag=_interaction.dragging(key),
-    )
     callbacks = _interaction.callbacks
     output_only = editor.output_only(node)
     linear = None if output_only else callbacks.linear_settings(node)
@@ -377,6 +374,10 @@ def _draw():
         active_control = _interaction.active_tone_feedback(key, box, tone, appearance)
     elif warp is not None:
         active_ring, ring_held = _interaction.toning_feedback(key, context.window, node, box, warp, toning)
+    state = _runtime.display_state(
+        key, node, frame=editor.frame_key(context.scene), stage=preferences.stage,
+        draw_drag=_interaction.dragging(key), held_ring=active_ring if ring_held else None,
+    )
     display.draw(region, box, state, key, preferences.stage, linear, tone, appearance,
                  preferences.tone_anchor, active_control, warp, toning,
                  preferences.warp_anchor, preferences.warp_family,

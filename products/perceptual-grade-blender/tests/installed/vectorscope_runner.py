@@ -486,7 +486,17 @@ def exercise_warp_controls():
     yield from pointer.press_at(points[4], "warp_center", grade)
     pointer.event_at("MOUSEMOVE", "NOTHING", points[0])
     assert pointer.settings(grade).toning.targets[4] != before.toning.targets[4]
-    yield from wait_for(lambda: drawn(4), "Warp changed bands while dragging Highlights", 10.)
+    def drawn_highlights():
+        view = state()
+        runtime = vectorscope_ui._runtime
+        retained = runtime._warp_previews.get(key)
+        return (view is not None and view.status == "updating"
+                and retained is not None and retained[0] == runtime.demand(key)
+                and view.warp is retained[1] and view.warp.drag.band == 4
+                and view.warp.ring is not None and view.warp.disk is not None
+                and warp_draws and warp_draws[0] is view.warp.ring)
+
+    yield from wait_for(drawn_highlights, "Warp changed bands while dragging Highlights", 10.)
     pointer.reset_drag_at(points[0])
     assert pointer.settings(grade) == before
     pointer.event_at("LEFTMOUSE", "RELEASE", points[0])

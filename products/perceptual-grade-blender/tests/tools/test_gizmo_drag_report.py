@@ -82,6 +82,18 @@ class GizmoDragReportTests(unittest.TestCase):
         t["draws"][0]["held"] = 2
         self.assertEqual(cadence(t, "warp")["confirmed"], 1)
 
+    def test_release_disk_can_match_before_collection_and_reversed_producers_are_counted(self):
+        t = drag()
+        t["plots"] = ["warp"]
+        t["draws"].insert(-1, draw(117, "c", 5, status="updating"))
+        result = cadence(t, "warp")
+        self.assertEqual(result["producer_reversals"], 1)
+        self.assertTrue(result["release_matches_final"])
+        self.assertEqual(result["release_draw_ms"], 7)
+        self.assertEqual(result["settle_draw_ms"], 15)
+        t["draws"][-2]["warp"] = "b"
+        self.assertFalse(cadence(t, "warp")["release_matches_final"])
+
     def test_no_guess_when_multiple_changes_or_overlapping_capture(self):
         t = drag()
         t["captures"].pop(2)
@@ -200,6 +212,22 @@ class GizmoDragReportTests(unittest.TestCase):
         self.assertEqual(d["edit_age_ms"]["mean"], 14.5)
         self.assertEqual(d["queue_ms"]["mean"], 11)
 
+    def test_next_draw_excludes_superseded_edits_and_times_eligible_jobs(self):
+        t = dict(workload(), control="ring", start=5*MS, detailed=True)
+        t["jobs"][0].update(done=20*MS, components=[["trace_rgba", 0, 1], ["trace_rgba", 2, 3]])
+        t["draws"][0] = draw(25, "trace", 4, demand=4)
+        self.assertEqual(dispatch_metrics([t])["eligible"], 0)
+        t["draws"][0] = draw(23, "trace", 4, demand=7)
+        self.assertEqual(dispatch_metrics([t])["eligible"], 0)
+        t["draws"][0] = draw(23, "trace", 4, demand=4)
+        result = dispatch_metrics([t])
+        self.assertEqual((result["next_draw"], result["eligible"]), (1, 1))
+        self.assertEqual(result["warp_rasters"], {2: 1})
+        t["draws"][0]["producer"] = 3
+        result = dispatch_metrics([t])
+        self.assertEqual(result["next_draw"], 0)
+        self.assertEqual(result["eligible_ms"]["p50"], 10)
+
     def test_preview_and_poll_share_one_turn_even_if_worker_finishes_during_preview(self):
         for exit_ms, until_turn, dispatch in ((20, 5, 15), (35, 0, 5)):
             with self.subTest(exit_ms=exit_ms):
@@ -220,6 +248,16 @@ class GizmoDragReportTests(unittest.TestCase):
                 spans = observations([dict(t, detailed=True, start=0, accepted=[], timings=[])])
                 self.assertEqual(spans["task_preview"]["mean"], 13)
                 self.assertEqual(spans["plot_check"]["mean"], 4)
+
+    def test_paired_writer_poll_is_charged_once_and_keeps_its_own_timing(self):
+        t = workload()
+        t["turns"][1]["retirement"] = dict(task_start=25*MS, task_end=26*MS)
+        path, = pipeline(t, "appearance")["paths"]
+        self.assertEqual(path["poll"]["task_ms"], 2)
+        spans = observations([dict(t, detailed=True, start=0, accepted=[], timings=[])])
+        self.assertEqual(spans["task_retirement"]["mean"], 1)
+        self.assertEqual(spans["task_preview"]["mean"], 1)
+        self.assertEqual(spans["turns_wall"]["mean"], 3)
 
     def test_an_earlier_check_without_publication_is_not_a_paired_poll(self):
         t = workload()

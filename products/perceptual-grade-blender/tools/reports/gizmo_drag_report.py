@@ -142,6 +142,12 @@ def cadence(trial, plot):
                     and row["held"] is None and _status(row, plot) == "current" and plot in row), None)
     if settled is None:
         raise ValueError(f"Final {plot} never converged to the released settings")
+    # The disk from the last provisional Warp result can already be exact.
+    # Compare its data with the settled draw without changing its status.
+    released = next(row for row in trial["draws"] if row["start"] >= end
+                    and row["held"] is None and plot in row)
+    producers = [_producer(d, plot) for d in trial["draws"]
+                 if plot in d and _producer(d, plot) is not None]
     changes = [e["start"] for e in trial["accepted"] if start <= e["start"] < end]
     captures = [c for c in trial["captures"] if start <= c[0] and c[1] < end]
     gaps = [(b-a)/1e6 for a, b in pairwise(stamps)]
@@ -159,6 +165,9 @@ def cadence(trial, plot):
                 capture_gaps_ms=stats((b[0]-a[0])/1e6 for a, b in pairwise(captures)),
                 first_ms=(stamps[0]-start)/1e6 if stamps else None,
                 longest_stall_ms=max((b-a)/1e6 for a, b in pairwise([start, *stamps, end])),
+                producer_reversals=sum(a > b for a, b in pairwise(producers)),
+                release_matches_final=released[plot] == settled[plot],
+                release_draw_ms=(released["end"]-end)/1e6,
                 settle_demand=settled["demand"], settle_draw_ms=(settled["end"]-end)/1e6)
 
 
@@ -181,6 +190,8 @@ def _turns_between(turns, start, stop, *, immediate=False):
         skipped=[(t["plot"], t["selected"], t["owed"]) for t in skipped],
         paired=check is not None and check["start"] <= stop <= check["end"],
         task_ms=(sum(t["task_end"]-t["task_start"] for t in skipped if t["selected"])
+                 + sum(t["retirement"]["task_end"]-t["retirement"]["task_start"]
+                       for t in skipped if "retirement" in t)
                  + sum(t["plot_check"]["end"]-t["plot_check"]["start"]
                        for t in skipped if "plot_check" in t))/1e6,
     )
@@ -392,6 +403,9 @@ def observations(trials):
                 measure(field+"_wall", e["end"]-e["start"])
                 if e.get("selected"):
                     measure("task_"+e["selected"], e["task_end"]-e["task_start"])
+                if "retirement" in e:
+                    poll = e["retirement"]
+                    measure("task_retirement", poll["task_end"]-poll["task_start"])
                 if "plot_check" in e:
                     measure("plot_check", e["plot_check"]["end"]-e["plot_check"]["start"])
                 if e.get("upload"):
@@ -411,8 +425,7 @@ def observations(trials):
         for job in trial["jobs"]:
             if not start <= job["submit"] < stop or "exit" not in job:
                 continue
-            # Warp makes six traces per evaluation. Compare the sum of all
-            # calls per worker, keeping individual invocations in the raw trace.
+            # Sum repeated calls per job, including the disk and held Warp band.
             totals = Counter()
             for name, a, b in job.get("components", []):
                 totals[name] += b-a
@@ -443,6 +456,9 @@ def dispatch_metrics(trials):
     """Include every submission during native motion, even if it had no displayed result."""
     duration = busy = submitted = immediate = overtaken = 0
     queue, age = [], []
+    eligible = ready = 0
+    eligible_ms = []
+    rasters = Counter()
     for trial in trials:
         if not trial["detailed"]:
             continue
@@ -461,6 +477,15 @@ def dispatch_metrics(trials):
             task = tasks[job["generation"]]
             submitted += 1
             immediate += task.get("immediate", False)
+            if trial.get("control") in ("warp", "ring") and "exit" in job:
+                rasters[sum(name == "trace_rgba" for name, *_ in job.get("components", []))] += 1
+            draw = next((d for d in trial["draws"] if job["submit"] < d["start"] < stop), None)
+            if (draw is not None and draw.get("demand") == job["generation"]
+                    and not any(job["submit"] < e["start"] < draw["start"] for e in trial["accepted"])):
+                eligible += 1
+                ready += draw.get("producer") == job["generation"]
+                if job.get("done") is not None and not job.get("canceled"):
+                    eligible_ms.append((job["done"]-job["submit"])/1e6)
             request = requests.get(job["generation"])
             if request is None or request["edit"] < 0:
                 continue
@@ -469,6 +494,8 @@ def dispatch_metrics(trials):
             age.append((job["submit"]-trial["accepted"][edit]["start"])/1e6)
             overtaken += any(e["start"] <= job["submit"] for e in trial["accepted"][edit+1:])
     return dict(submitted=submitted, immediate=immediate, matched=len(age), overtaken=overtaken,
+                next_draw=ready, eligible=eligible, eligible_ms=stats(eligible_ms),
+                warp_rasters=dict(rasters),
                 queue_ms=stats(queue), edit_age_ms=stats(age), busy_ms=busy/1e6,
                 duration_ms=duration/1e6, worker_percent=100*busy/duration if duration else None)
 
@@ -584,7 +611,9 @@ def markdown(sessions, results):
         "within gestures only. Stall includes both edges. Counts are totals across trials. "
         "Early and Current count confirmed changes by status at the time of drawing. "
         "Overtaken counts distinct published results a newer early draw replaced before they "
-        "could appear during motion. It measures producer receipts independently of pixels.", "",
+        "could appear during motion. Reversals count transitions to an older producer, "
+        "including cases where the data was identical. Release match compares the first "
+        "post-release plot with the final plot by data digest, regardless of status.", "",
     ]
     rows = []
     for scenario, name, plot, data in _plots(results):
@@ -597,11 +626,13 @@ def markdown(sessions, results):
                      sum(r["status"].get("preview", 0) for r in runs),
                      sum(r["status"].get("current", 0) for r in runs),
                      sum(len(r["overtaken_plots"]) for r in runs),
+                     sum(r["producer_reversals"] for r in runs),
+                     f"{sum(r['release_matches_final'] for r in runs)}/{len(runs)}",
                      sum(r["confirmed"] for r in runs), sum(r["distinct_draws"] for r in runs),
                      sum(r["ambiguous"] for r in runs), sum(r["unmatched"] for r in runs)))
     _table(lines, ("Scene", "Control", "Plot", "Edits/s", "Draw FPS", "FPS", "Light", "Detailed",
-                   "Gap p50", "Gap p95", "Stall max", "Settle", "Early", "Current", "Overtaken", "Confirmed", "Draws",
-                   "Ambiguous", "Unmatched"), rows)
+                   "Gap p50", "Gap p95", "Stall max", "Settle", "Early", "Current", "Overtaken",
+                   "Reversals", "Release match", "Confirmed", "Draws", "Ambiguous", "Unmatched"), rows)
     lines.extend(["## Input and first delivery", "",
                   "The first change is timed from motion start. The last columns show mean "
                   "latencies for first draws during instrumented gestures. Simulated moves "
@@ -662,16 +693,21 @@ def markdown(sessions, results):
                   "Instrumented gestures include jobs submitted before release even when never drawn. "
                   "Refresh counts starts at the end of editor observation. Queue time runs from request to task "
                   "start. Age runs from the producing edit to submission. Overtaken counts submissions "
-                  "with a newer accepted edit already present. Both fractions use their own denominators. "
+                  "with a newer accepted edit already present. Next draw counts jobs shown at the first "
+                  "overlay before release with unchanged demand and no intervening accepted edit. "
+                  "Job p50 measures submission to completion for those eligible jobs, including misses. "
+                  "Warp lists job counts × rasters per job. "
                   "Worker busy is the share of the drag window spent executing analysis, clipped at both ends.", ""])
     rows = []
     for scene, name, control in _controls(results):
         d = control["dispatch"]
         rows.append((scene, name, f"{d['immediate']}/{d['submitted']}", _value(d, "queue_ms"),
                      _value(d, "queue_ms", "p95"), _value(d, "edit_age_ms"),
-                     f"{d['overtaken']}/{d['matched']}", _number(d["worker_percent"])))
+                     f"{d['overtaken']}/{d['matched']}", f"{d['next_draw']}/{d['eligible']}",
+                     _value(d, "eligible_ms", "p50"), _number(d["worker_percent"]),
+                     ", ".join(f"{count} × {n}" for n, count in sorted(d["warp_rasters"].items())) or "–"))
     _table(lines, ("Scene", "Control", "Refresh starts", "Mean queue", "Queue p95", "Mean age",
-                   "Overtaken", "Worker busy %"), rows)
+                   "Overtaken", "Next draw", "Job p50", "Worker busy %", "Warp"), rows)
     lines.extend(["## Native drag latency", "",
                   "Means follow each producing edit to its first overlay draw during a gesture. "
                   "Screen latency covers only unambiguous X11 matches. Early counts results drawn "
@@ -703,10 +739,11 @@ def markdown(sessions, results):
                  for s, n, c in _controls(results)]
     workloads.extend((s, label, item["pipeline"]) for s, cases_for_scene in cases
                      for label, item in cases_for_scene.items())
-    columns = ("turns", "timer_edges", "refresh", "events", "depsgraph", "viewport", "editor", "unobserved")
+    columns = ("turns", "timer_edges", "refresh", "events", "depsgraph", "viewport", "editor",
+               "other_editor", "unobserved")
     _table(lines, ("Scene", "Control", "Poll wait", "First turn", "Extra turns", "Deferred",
                    "Paired", "Scheduler", "Timer edges", "Refresh", "Pointer",
-                   "Depsgraph", "3D view", "Node editor", "Unobserved"),
+                   "Depsgraph", "3D view", "Node editor", "Other editor", "Unobserved"),
            ((s, n, _value(pipe, "worker_to_poll_ms"), _value(pipe["poll"]["ms"], "until_turn"),
              _value(pipe["poll"]["ms"], "deferred"),
              f"{pipe['poll']['deferred_count']}/{pipe['poll']['count']}",
@@ -721,10 +758,11 @@ def markdown(sessions, results):
     workloads.extend((s, label, item["spans_ms"]) for s, cases_for_scene in cases
                      for label, item in cases_for_scene.items())
     columns = ("turns_requested", "turns_interval", "turns_wall", "refresh_interval",
-               "refresh_wall", "task_preview", "task_plot", "plot_check", "depsgraph", "viewport", "editor", "draws_wall",
-               "upload_trace", "texture")
+               "refresh_wall", "task_retirement", "task_preview", "task_plot", "plot_check", "depsgraph",
+               "viewport", "editor", "other_editor", "draws_wall", "upload_trace", "texture")
     _table(lines, ("Scene", "Control", "Requested", "Actual", "advance", "Refresh interval",
-                   "Refresh", "Preview", "Plot", "Plot check", "Depsgraph", "3D view", "Node editor", "Overlay", "Trace", "Texture"),
+                   "Refresh", "Retirement", "Preview", "Plot", "Plot check", "Depsgraph", "3D view",
+                   "Node editor", "Other editor", "Overlay", "Trace", "Texture"),
            ((s, n, *(_value(spans, k) for k in columns)) for s, n, spans in workloads))
     lines.extend(["## Numerical work", "",
                   "Mean cached worker times. Transform includes RGB conversion and Grade evaluation. "

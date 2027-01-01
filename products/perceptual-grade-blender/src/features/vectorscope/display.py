@@ -11,7 +11,7 @@ from ...kernel.pg013_spec import HUES, LIMITS, TONING_NAMES
 from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
 from . import (appearance_scope, distribution_geometry, geometry, output_geometry,
-               output_scope, tone_geometry, warp_geometry)
+               output_scope, tone_geometry, warp_geometry, warp_scope)
 from .geometry import curve_point as _curve_point
 from .geometry import tone_anchor_levels as _tone_anchor_levels
 from .geometry import tone_model as _tone_model
@@ -640,7 +640,10 @@ def _draw_warp(box, state, key, warp, toning, anchor, family, *, active_ring=Non
     _lines(((x, center[1]), (x + side, center[1]), (center[0], y), (center[0], y + side)),
            _PALETTE["grid"], scale, cache=("warp axes", rect))
     if state is not None and state.warp is not None:
-        trace = state.warp[active_ring] if ring_held else state.warp[-1]
+        if isinstance(state.warp, warp_scope.Preview):
+            trace = state.warp.ring if ring_held else state.warp.disk
+        else:
+            trace = state.warp[active_ring] if ring_held else state.warp[-1]
         _draw_trace(rect, trace, (key, "warp"))
     _lines(segments(view.spokes), (*_PALETTE["reference"][:3], .43), .8 * scale)
     _lines(segments(view.edges), _PALETTE["orange"], scale)
