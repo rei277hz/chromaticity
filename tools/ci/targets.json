@@ -105,7 +105,7 @@
     "//products/perceptual-grade-blender/tests:handbook_audit": "Checks published handbook formats, source references, and browser rendering fixtures.",
     "//products/perceptual-grade-blender/tests:install_workspace": "Checks installation into a workspace and safe replacement of the existing extension.",
     "//products/perceptual-grade-blender/tests:publish_extension": "Checks the upstream release version and downstream worktree guards for extension publication.",
-    "//products/perceptual-grade-blender/tests:release_bundle": "Checks the product version registry and version-tagged Blender and bilingual DCTL release attachments.",
+    "//products/perceptual-grade-blender/tests:release_bundle": "Checks the version registry, reproducible Blender and bilingual DCTL release ZIPs, and rejection of changed graphs or incorrect hashes.",
     "//products/perceptual-grade-blender/tests:dctl_pg01_parity": "Checks both DCTL editions, all five modes against the PG 0.1.4 LUT fit model, and both open round trips.",
     "//products/perceptual-grade-blender/tests:bake_installed": "Exercises native Bake routes, artifact publication, and bake state transitions in Blender.",
     "//products/perceptual-grade-blender/tests:bake_workspace_installed": "Checks native Bake results in non-default working spaces.",
