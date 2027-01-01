@@ -16,6 +16,8 @@ load(":ok_study.bzl", "ok_study")
 load(":pg011_shadows.bzl", "pg011_shadows")
 load(":pg012_chart.bzl", "pg012_chart")
 load(":pg013_gamut.bzl", "pg013_gamut")
+load(":pg013_hue.bzl", "pg013_hue")
+load(":pg013_repair.bzl", "pg013_repair")
 load(":review.bzl", "review_libraries", "review_runner")
 load("//products/perceptual-grade-book/diagrams:native_packages.bzl", "BROWSER_PACKAGES")
 load("//products/perceptual-grade-book/print:native_packages.bzl", "NATIVE_PACKAGES")
@@ -44,6 +46,14 @@ python_library(
     name = "jmh_contract",
     srcs = {"jmh_contract.py": "src/jmh_contract.py"},
     base_module = _PACKAGE,
+)
+
+python_library(
+    name = "pg014_spec",
+    srcs = {"pg014_spec.py": "src/pg014_spec.py"},
+    base_module = _PACKAGE,
+    deps = [":pg013_spec"],
+    visibility = ["PUBLIC"],
 )
 
 python_library(
@@ -132,6 +142,14 @@ python_library(
 )
 
 export_file(name = "pg012_parity_controls", src = "pg01_jmh_toe_005.json", mode = "reference")
+
+python_test(
+    name = "pg014_reference_tests",
+    srcs = ["tests/pg014_reference_test.py"],
+    base_module = "",
+    env = _ORACLE_ENV,
+    deps = [":pg014_fixtures_code", ":pg012_fit", ":pg013-repair-model"],
+)
 
 python_test(
     name = "pg012_reference_tests",
@@ -308,6 +326,13 @@ python_library(
 
 python_binary(
     name = "evaluate",
+    main_module = _PACKAGE + ".pg014_reference",
+    visibility = ["PUBLIC"],
+    deps = [":pg014_reference"],
+)
+
+python_binary(
+    name = "pg013_evaluate",
     main_module = _PACKAGE + ".pg013_reference",
     visibility = ["PUBLIC"],
     deps = [":pg013_reference"],
@@ -397,7 +422,7 @@ python_library(
 
 python_library(
     name = "model",
-    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py", "src/b01_*.py", "src/b02_*.py", "src/b03_*.py", "src/b04_*.py", "src/b05_*.py", "src/b06_*.py", "src/b07_*.py", "src/b08_*.py", "src/b09_*.py", "src/b10_*.py", "src/b11_*.py", "src/b12_*.py", "src/b13_*.py", "src/b14_*.py", "src/b15_*.py", "src/b16_*.py", "src/b17_*.py", "src/b18_*.py", "src/b19_*.py", "src/b20_*.py", "src/b21_*.py", "src/b22_*.py", "src/b23_*.py", "src/b24_*.py", "src/b25_*.py", "src/b26_*.py", "src/b27_*.py", "src/pg01_*.py", "src/pg011_*.py", "src/pg012_*.py", "src/pg013_*.py", "src/pg_hk*.py", "src/ok_*.py", "src/jmh_*.py", "src/editor_contract.py", "src/review_render.py"])},
+    srcs = {p[len("src/"):]: p for p in glob(["src/*.py", "src/history/*.py"], exclude = _CHART_MODULES + ["src/appearance.py", "src/responses.py", "src/weights.py", "src/contribution_*.py", "src/control_*.py", "src/alt_*.py", "src/warp_*.py", "src/balance_*.py", "src/f9_*.py", "src/a02_*.py", "src/b01_*.py", "src/b02_*.py", "src/b03_*.py", "src/b04_*.py", "src/b05_*.py", "src/b06_*.py", "src/b07_*.py", "src/b08_*.py", "src/b09_*.py", "src/b10_*.py", "src/b11_*.py", "src/b12_*.py", "src/b13_*.py", "src/b14_*.py", "src/b15_*.py", "src/b16_*.py", "src/b17_*.py", "src/b18_*.py", "src/b19_*.py", "src/b20_*.py", "src/b21_*.py", "src/b22_*.py", "src/b23_*.py", "src/b24_*.py", "src/b25_*.py", "src/b26_*.py", "src/b27_*.py", "src/pg01_*.py", "src/pg011_*.py", "src/pg012_*.py", "src/pg013_*.py", "src/pg014_*.py", "src/pg_hk*.py", "src/pg_blind.py", "src/ok_*.py", "src/jmh_*.py", "src/editor_contract.py", "src/review_render.py"])},
     base_module = "color_tools.perceptual_grade_lut_fit",
     resources = {
         "photo_weights.npz": "photo_weights.npz",
@@ -2093,6 +2118,16 @@ b24_study()
 b22_fit(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART, read_config("lut_fit", "pg01_steps", ""), _B22_CORPUS)
 ok_study(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART, _B22_CORPUS)
 pg013_gamut()
+python_library(
+    name = "pg-blind",
+    base_module = _PACKAGE,
+    srcs = {"pg_blind.py": "src/pg_blind.py"},
+    resources = {"pg_blind.html": "src/pg_blind.html"},
+)
+
+pg013_hue(glob(["scores/PG-Hue-001-scores.json", "scores/PG-Hue-001-scores.csv"]))
+
+pg013_repair(_B22_CORPUS, glob(["scores/PG-Repair-001-scores.json", "scores/PG-Repair-001-scores.csv"]))
 pg011_shadows(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART)
 pg012_chart(_TONING_TARGETS, _SHADOW_CHART, _VALIDATION_CHART)
 jmh_scenes()

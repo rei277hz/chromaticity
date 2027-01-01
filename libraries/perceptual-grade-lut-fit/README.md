@@ -1,16 +1,89 @@
 # Perceptual Grade LUT fitter
 
-**PG 0.1.3** is the standard grading model for new fits, the
-[Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and the
-[Blender extension](../../products/perceptual-grade-blender/README.md).
-The product versions stay at 0.2.0. The LUT Editor remains on A02_1000.
+**PG 0.1.4** is the standard grading model for new fits and the
+[Resolve DCTL](../../products/perceptual-grade-dctl/README.md).
+The [Blender extension](../../products/perceptual-grade-blender/README.md)
+retains PG 0.1.3. The products stay at version 0.2.0. The LUT Editor remains on A02_1000.
 
-The [physical specification](src/pg013_spec.py) defines 60 open Grade
-sliders and three forward-only Output sliders. The [fitting model](src/pg013_model.py)
+The [physical specification](src/pg014_spec.py) defines 60 open Grade
+sliders and three forward-only Output sliders. The [fitting model](src/pg014_model.py)
 and [public evaluator](#evaluate-the-reference-grade) apply flat H–K
 compensation in Warp Density and place Toning Shadows at −9.5 EV.
 The evaluator, fixtures and product builds need no private charts or fits.
 For new training and replay see [Fit the standard model](#fit-the-standard-model).
+
+## PG 0.1.4 scene repair
+
+PG 0.1.4 keeps the PG 0.1.3 open Grade and all landmarks. Only the final
+forward Output changes. A selected AP1, Rec.2020 or Rec.709 gamut enables
+repair by default. Open grades have no Output and keep their inverse.
+
+| Physical slider | Range | Reset |
+|---|---|---:|
+| `protection` | 0 to 0.99 | 0.85 |
+| `repair_through` | 0 to 1 | 1 |
+| `compression_density` | −0.6 to +1 | 0 |
+
+Let B be the selected RGB cone capacity at the incoming hue and |J|,
+r = M/B, k = Protection and s = Repair Through. Preserve r ≤ k.
+For larger radii the fixed power p = 1.2 gives
+
+```text
+w = (1 − k)(1 − s)
+a = 1 − (w / (w + 0.2 s))^p
+f(r) = k + (r − k) / (1 + a ((r − k)/(1 − k))^p)^(1/p)
+u = B f(r)
+J′ = J × 2^(4 Density × (u − M) B / ((M + B) (u + B)))
+M′ = f(r) B(J′, h)
+```
+
+Zero travel is an exact bypass. For 0 < s < 1 the input ratio
+1 + 0.2 s/(1 − s) maps to the boundary. Half travel reaches 120%.
+Larger radii can still exceed capacity at partial travel. Full approaches
+capacity asymptotically and maps the boundary to 93.42% at reset.
+Positive travel maps J = 0 to black. Negative J keeps its sign and stays
+outside the positive RGB cone. Optional Clip Negative follows repair,
+including when repair is off. Capacity precision applies to positive J
+through 10,000 neutral equivalent nits. There is no channel peak.
+
+The [blind review](src/pg013_repair/README.md#review-findings) favored
+Repair 1.2 at matched Protection (about 86.65%) over High Knee in three
+ACES HDR pairs with one tie. The adopted 85% default is a design choice.
+The review did not test that exact setting. The earlier Lean proof about
+Strength covers the historical shoulder. PG 0.1.4 has numerical
+[repair checks](tests/pg014_reference_test.py) and compiled DCTL tests.
+
+### Nine-grade comparison
+
+The [matched replay](src/pg014_compare.py) uses the same charts, normalized
+three-metric objective and 100-scene profile for both models. It gives each
+grade equal weight. Two starts run 12 pilot and 25 main steps each, with
+the standard constrained Linear refit when needed. These numbers describe
+the regular fitting budget. The older landmark confirmation used a longer
+search. See [Fit the standard model](#fit-the-standard-model) to reproduce
+the per-grade errors and controls.
+
+| Grades | Model | Train | Holdout | Photo validation | Uniform validation |
+|---|---|---:|---:|---:|---:|
+| 2 open XYZ | Both | 0.0735942 | 0.0739190 | 0.0795178 | 7.1384020 |
+| 7 display | PG 0.1.3 | 0.0467303 | 0.0476717 | 0.0616615 | 0.6891049 |
+| 7 display | PG 0.1.4 | 0.0489607 | 0.0495745 | 0.0680402 | 0.8671110 |
+| All 9 | PG 0.1.3 | 0.0527001 | 0.0535044 | 0.0656296 | 2.1222820 |
+| All 9 | PG 0.1.4 | 0.0544348 | 0.0549844 | 0.0705908 | 2.2607312 |
+
+Four display grades improved on photographic validation. The other three
+raised the display mean by 10.34% overall. The largest relative regression
+was 5219 → 2383 at −1/+1 EV (+22.23%), where Density reached −0.6.
+That was the only slider endpoint in PG 0.1.4. In PG 0.1.3 Knee and Density
+each reached an endpoint once. All seven uniform display scores increased.
+The fits measure target matching. The blind review measured visual preference
+on visibility-selected HDR images.
+
+PG 0.1.4 had one open inverse miss among 2,949,120 probes. Validation
+pixel 253541 on 8547 → 2383 at −2/+2 EV has a negative AP1 red channel
+and zero photographic weight. Replaying that fitted open Grade produces
+the same 9.80 × 10⁻⁸ error in both versions, above the 2 × 10⁻⁸ threshold.
+PG 0.1.3's independently fitted controls had no misses.
 
 ## PG 0.1.3 landmarks and controls
 
@@ -3024,19 +3097,20 @@ The Grade uses native JMh saturation `s = M / |J|`. At each post-Tone
 The gain preserves hue and J, including the entire J = 0 plane. At
 zero lightness the full shadow gain applies directly to both opponent
 components. Neutrals stay neutral. The inverse negates the stops.
-Black Level and Toning follow. Saturation Contrast holds **s = 0.59**
-fixed, then global Saturation scales M in stops.
+Black Level and Toning follow. Saturation Contrast holds **s = 0.54**
+fixed in PG 0.1.3 and PG 0.1.4. Global Saturation then scales M in stops.
 
 Only the [Blender Gizmo](../../products/perceptual-grade-blender/docs/GIZMO_DESIGN.md)
 projects raw saturation onto a finite axis. The fitter, kernel parameters
-and DCTL use the raw contrast pivot directly. Output Knee remains a
-fraction of gamut capacity. Grades with previous regional or contrast
-edits can change appearance.
+and DCTL use the raw contrast pivot directly. Output Protection in
+PG 0.1.4 and Knee in PG 0.1.3 both measure a fraction of gamut capacity.
 
 ## Relative Chroma
 
-The shoulder starts at Knee times the incoming gamut capacity. Strength
-sets how much of the shoulder to apply. Density ranges from −0.6 to +1 and
+Through PG 0.1.3 the shoulder starts at Knee times the incoming gamut
+capacity and Strength sets how much of it to apply. PG 0.1.4 uses
+[scene repair](#pg-014-scene-repair). Both retain the Relative Chroma
+motion. Density ranges from −0.6 to +1 and
 defaults to zero. Positive values reduce the magnitude of signed lightness,
 negative values increase it. The compressed fraction of capacity follows the
 new lightness. The [offline calibration](src/pg012_capacity.py) builds
@@ -3049,6 +3123,25 @@ fit=//libraries/perceptual-grade-lut-fit
 buck2 build --remote-only --show-output "$fit:pg012_capacity[report]" "$fit:pg012_capacity[table]"
 buck2 test --remote-only "$fit:pg012_output_tests" "$fit:pg012_reference_tests"
 ```
+
+### PG-Hue-001 · Hue gradients through Output and display transforms
+
+The [blind study](src/pg013_hue/README.md) compares PG 0.1.3 Strength,
+Knee and Density on synthetic signed JMh ramps, then compares display
+transforms with identical AP1 input. The private audit follows the same
+gradients through the cone boundary, PG Output, the display transform
+and 16-bit PNG encoding. The review and diagnostics use LUT-fit’s own
+[PG 0.1.3 evaluator](src/pg013_model.py) and the shipping calibration.
+The [review findings](src/pg013_hue/README.md#review-findings) include a
+comparison on five public EXRs and a reproducible ACES 2.0 HDR transition
+on a positive AP1 ramp. Use the extreme ramps for stress testing only.
+
+### PG-Repair-001 · JMh scene repair
+
+The [private review](src/pg013_repair/README.md) compares **PG 0.1.3 High Knee**,
+**PG 0.1.3 Repair 1.2** and **PG 0.1.3 Repair 2** on photographs and public charts.
+The experimental Output evaluators share the standard open Grade. The viewer
+records whether either image is usable separately from which image is preferred.
 
 ### PG 0.1.3 practical-range gamut study
 
@@ -3137,15 +3230,16 @@ include AP1 Output and the OpenDRT v1.1.0 Standard view. Their historical
 the public scene-linear evaluator.
 
 ```sh
-buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg013-smoke --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg014-smoke --show-output
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:fit --show-output
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:score --show-output
+buck2 build --remote-only //libraries/perceptual-grade-lut-fit:pg014-comparison --out buck-out/pg-0.1.4/comparison
 ```
 
 The smoke target fits and replays one open and one display grade.
-`:fit` and `:score` select `:pg013-fit` and `:pg013-score`. For one grade,
-build a target such as `:pg013-score-ev0-2383fix[result]`. Keep
-`:pg012-fit` and `:pg012-score` for the previous model. Each format 7
+`:fit` and `:score` select `:pg014-fit` and `:pg014-score`. For one grade,
+build a target such as `:pg014-score-ev0-2383fix[result]`. Use
+`:pg013-fit` and `:pg013-score` for the previous model. Each format 8
 record names the model, solver, view, chart, corpus, profile, calibration
 and table digest. For each grade, divide each squared color error by
 that metric's ungraded photographic training MSE, then average the three
@@ -3156,7 +3250,13 @@ and open Grade inverse checks.
 
 The `controls.grade` object contains 60 named settings in physical units,
 including `toe_lift_ev`. For open XYZ, `controls.output` is null. For a
-display fit it contains Strength, Knee and Density. To evaluate one fitted
+display fit it contains Protection, Repair Through and Compression Density.
+The optimizer varies the shoulder coefficient a directly because the
+derivative with respect to Repair Through vanishes at Full. It starts at
+Full and at 0.55 slider travel. To export, set q = (1 − a)^(1/p) and
+recover s = (1 − k)(1 − q) / ((1 − k)(1 − q) + 0.2 q). Replay checks
+the physical controls against the fitted vector and rejects earlier
+Strength and Knee records. To evaluate one fitted
 Grade, pass the Grade settings to the [public evaluator](#evaluate-the-reference-grade).
 For a display fit, merge the Output settings into the same mapping and use
 `gamut="ap1"` before applying the view.
@@ -3196,7 +3296,7 @@ inverse safety and matrix reconstruction. Singular forward transforms
 can have valid slider settings without a unique inverse. If recovery fails,
 refit from the best feasible checkpoint and a projected seed. Keep the
 checkpoint as a candidate. The fitter never exports the projection based
-on the free matrix's loss. Both formats 6 and 7 keep the free matrix and
+on the free matrix's loss. Formats 6 through 8 keep the free matrix and
 selected physical Grade separate. The first nine entries of `fit.unit`
 encode independent Linear controls with a polygon parameterization of
 white. The following range study used PG 0.1.
@@ -4718,21 +4818,22 @@ Pivot Shape and the ergonomics of a linked adjustment open.
 
 ## Evaluate the reference grade
 
-The [PG 0.1.3 evaluator](src/pg013_reference.py) defines numerical behavior
-for the Blender extension and standard DCTL.
-It calls the same float64 grading functions as the fitter. It requires
-no chart, photographs or optimizer run.
-The [physical specification](src/pg013_spec.py) owns the control names, defaults,
+The [PG 0.1.4 evaluator](src/pg014_reference.py) defines numerical behavior
+for the standard DCTL. It calls the same float64 grading functions as
+the fitter and requires no chart, photographs or optimizer run.
+For Blender's PG 0.1.3 model, use the [PG 0.1.3 evaluator](src/pg013_reference.py)
+and its `:pg013_evaluate` and `:pg013-fixtures[json]` targets.
+The [physical specification](src/pg014_spec.py) owns the control names, defaults,
 ranges and fixed landmarks. Use `parameters` and `slider_values` to translate
 between physical settings and the fitter's internal vector.
 
-Depend on `//libraries/perceptual-grade-lut-fit:pg013_reference` and set
+Depend on `//libraries/perceptual-grade-lut-fit:pg014_reference` and set
 `JAX_ENABLE_X64=1` before importing JAX. Inputs and outputs are finite
 arrays of shape `(..., 3)`. The open grade preserves signed scene-linear
 colors with reference white at 203 nits.
 
 ```python
-from color_tools.perceptual_grade_lut_fit import pg013_reference as grade
+from color_tools.perceptual_grade_lut_fit import pg014_reference as grade
 
 settings = grade.Settings(toe_lift_ev=.5, input_highlights_ev=1., white_contrast=.5, toning_white_b=.25)
 forward = grade.evaluate_xyz([[.2, .18, .15]], settings)
@@ -4759,7 +4860,7 @@ The `:evaluate` binary reads one JSON object on stdin. It accepts `values`,
 `controls`, `inverse`, `space` (default `"XYZ D65"`) and `gamut`. Supply
 `grades`, optional `directions` and a separate `output` mapping for a stack,
 or `stage` for an isolated operation. This request returns graded `values`
-and model ID `PG 0.1.3`.
+and model ID `PG 0.1.4`.
 A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```json
@@ -4768,8 +4869,8 @@ A malformed request returns a JSON error on stderr and exits with code 2.
 
 ```sh
 buck2 build --remote-only //libraries/perceptual-grade-lut-fit:evaluate
-buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:pg013-fixtures[json]'
-buck2 test --remote-only //libraries/perceptual-grade-lut-fit:pg013_reference_tests
+buck2 build --remote-only '//libraries/perceptual-grade-lut-fit:pg014-fixtures[json]'
+buck2 test --remote-only //libraries/perceptual-grade-lut-fit:pg014_reference_tests
 ```
 
 For PG 0.1 use `:pg01_evaluate`, `:pg01_reference` and `:pg01_fixtures[json]`.
@@ -4815,8 +4916,11 @@ buck2 build --remote-only '//libraries/grading-image-study:validation_chart_512[
 
 | Mode | Returned EXR | Candidate |
 | --- | --- | --- |
-| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Open Grade with Limit to Gamut off |
-| `aces` | Display-linear XYZ D65 with white Y = 1 | Grade limited to AP1, then the ACES 2.0 SDR 100-nit Rec.709 BT.1886 view |
+| `xyz` | Scene-linear XYZ D65, including signed and above-one values | Open Grade |
+| `aces` | Display-linear XYZ D65 with white Y = 1 | Grade with AP1 Output, then OpenDRT v1.1.0 Standard for PG 0.1.3 and PG 0.1.4 |
+
+The `aces` key comes from the earlier ACES 2.0 SDR 100-nit Rec.709
+BT.1886 view. The display chart format is the same for both views.
 
 For display looks, decode normalized BT.1886 codes into linear light before
 converting linear Rec.709 to XYZ D65. The nine-look studies retain display
@@ -4829,8 +4933,9 @@ match the source, all RGB values must be finite and every channel must
 cover the full image. Stripped color tags are accepted. Conflicting tags
 produce a warning and never trigger conversion.
 
-The objective is mean squared Euclidean ΔE in modCAM16 UCS J′a′b′. Both
-modes use D65 with a 203-nit reference, full adaptation, dark surround,
+The [current objective](#fit-the-standard-model) averages three normalized
+metrics. Earlier studies used mean squared Euclidean ΔE in modCAM16 UCS
+J′a′b′ alone. Both modes use D65 with a 203-nit reference, full adaptation, dark surround,
 L_A = 20.3 and Y_b = 10. Lightness is compressed as
 `J′ = 1.7 J_A / (1 + 0.007 |J_A|)` and chroma as
 `C′ = (2.4 / 0.098) log1p(0.098 C)`, preserving hue.

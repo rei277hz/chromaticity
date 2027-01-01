@@ -29,38 +29,31 @@ def _fits(name, targets, common, space, lane, selection = None, slot = 0):
 def pg012_chart(targets, chart, validation):
     native.export_file(name = "pg012-modcam16-rounded", src = "pg012_modcam16_rounded.json", mode = "reference")
     native.export_file(name = "pg013-rounded", src = "pg013_rounded.json", mode = "reference")
-    native.python_library(
-        name = "pg013_model",
-        srcs = {"pg013_model.py": "src/pg013_model.py"},
-        base_module = _PACKAGE,
-        deps = [":pg012_chart", ":pg013_spec"],
-        visibility = ["PUBLIC"],
-    )
-    native.python_library(
-        name = "pg013_reference",
-        srcs = {"pg013_reference.py": "src/pg013_reference.py"},
-        base_module = _PACKAGE,
-        deps = [":pg013_model", ":pg012_reference"],
-        visibility = ["PUBLIC"],
-    )
-    native.python_library(
-        name = "pg013_fixtures_code",
-        srcs = {"pg013_fixtures.py": "src/pg013_fixtures.py"},
-        base_module = _PACKAGE,
-        deps = [":pg013_reference", ":pg012_fixtures_code"],
-        visibility = ["PUBLIC"],
-    )
-    native.python_binary(
-        name = "pg013_fixtures_runner",
-        main_module = _PACKAGE + ".pg013_fixtures",
-        deps = [":pg013_fixtures_code"],
-    )
-    generate(
-        name = "pg013-fixtures",
-        tool = ":pg013_fixtures_runner",
-        outputs = {"json": "fixtures.json"},
-        visibility = ["PUBLIC"],
-    )
+    for version in ["pg013", "pg014"]:
+        for suffix, deps in [
+            ("model", [":pg012_chart", ":" + version + "_spec"] + ([":pg013_model"] if version == "pg014" else [])),
+            ("reference", [":" + version + "_model", ":pg012_reference"]),
+            ("fixtures", [":" + version + "_reference", ":pg012_fixtures_code"]),
+        ]:
+            module = version + "_" + suffix
+            native.python_library(
+                name = module + "_code" if suffix == "fixtures" else module,
+                srcs = {module + ".py": "src/" + module + ".py"},
+                base_module = _PACKAGE,
+                deps = deps,
+                visibility = ["PUBLIC"],
+            )
+        native.python_binary(
+            name = version + "_fixtures_runner",
+            main_module = _PACKAGE + "." + version + "_fixtures",
+            deps = [":" + version + "_fixtures_code"],
+        )
+        generate(
+            name = version + "-fixtures",
+            tool = ":" + version + "_fixtures_runner",
+            outputs = {"json": "fixtures.json"},
+            visibility = ["PUBLIC"],
+        )
     native.python_test(
         name = "pg013_reference_tests",
         srcs = ["tests/pg013_reference_test.py"],

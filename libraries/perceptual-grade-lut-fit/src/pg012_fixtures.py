@@ -47,7 +47,7 @@ def mixed():
 OUTPUT = dict(compression_strength=.72, compression_knee=.55, compression_density=.35)
 
 
-def cases(ref=ref, spec=spec):
+def cases(ref=ref, spec=spec, output=OUTPUT):
     samples = np.array([[.25, .18, .04], [.15, .07, .42], [.5, .8, .2], [3., 1., .8],
                         [-.09, -.07, -.04], [-.16, .23, .63], [0., 0., 0.],
                         [1.e-6, 2.e-6, 5.e-6], [15., 24., 51.]])
@@ -82,17 +82,17 @@ def cases(ref=ref, spec=spec):
         dict(shadow_saturation=-.65, highlight_saturation=.45))
     add("exposure", seams, {k: v for k, v in warp.items() if "exposure" in k or "neutral" in k})
     for gamut in ap1_guard.GAMUTS:
-        add("output_" + gamut, samples, edits | OUTPUT, gamut=gamut)
+        add("output_" + gamut, samples, edits | output, gamut=gamut)
     return results
 
 
-def main(ref=ref, spec=spec):
+def main(ref=ref, spec=spec, output=OUTPUT):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     args.output_dir.mkdir(exist_ok=True, parents=True)
     data = dict(model=ref.CODE, xyz_relative_limit=ref.XYZ_RELATIVE_LIMIT,
-                xyz_absolute_floor=ref.XYZ_ABSOLUTE_FLOOR, cases=cases(ref, spec))
+                xyz_absolute_floor=ref.XYZ_ABSOLUTE_FLOOR, cases=cases(ref, spec, output))
     (args.output_dir / "fixtures.json").write_text(json.dumps(data, allow_nan=False) + "\n")
 
 

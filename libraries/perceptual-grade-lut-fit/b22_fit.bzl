@@ -116,7 +116,7 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
     )
     native.python_binary(name = "b22_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
     native.python_binary(name = "pg01_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit"])
-    review_runner("pg012_fit", [":pg012_reference", ":pg013_reference", ":ok_score"])
+    review_runner("pg012_fit", [":pg012_reference", ":pg013_reference", ":pg014_reference", ":ok_score"])
     # Only the experimental runner needs the HK table and audit.
     native.python_binary(name = "b24_fit_runner", main_module = _PACKAGE + ".b22_fit", deps = [":b22_fit", ":b24_model"])
     native.python_test(
@@ -143,6 +143,8 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
     if len(targets) == 9:
         _pivot_study(targets, chart, validation, external)
     for version, objective, smoke in [
+        ("pg014", "photo", False),
+        ("pg014", "photo", True),
         ("pg013", "photo", False),
         ("pg013", "photo", True),
         ("pg012", "photo", False),
@@ -158,7 +160,7 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
         ("b24", "photo", True),
     ]:
         prefix = version + ("-smoke" if smoke else "-uniform" if objective == "uniform" else "")
-        runner = "pg012" if version == "pg013" else "pg01" if version.startswith("pg01-") else version
+        runner = "pg012" if version in ("pg013", "pg014") else "pg01" if version.startswith("pg01-") else version
         steps = "2" if smoke else pg01_steps if runner in ("pg01", "pg012") else ""
         fits = {}
         scores = {}
@@ -203,13 +205,23 @@ def b22_fit(targets, chart, validation, pg01_steps, corpus):
             )
             scores[grade + ".json"] = ":" + score + "[result]"
         source_tree(name = prefix + "-fit", srcs = fits)
-        if prefix == "pg013":
-            native.alias(name = "fit", actual = ":pg013-fit")
+        if prefix == "pg014":
+            native.alias(name = "fit", actual = ":pg014-fit")
         if len(scores) == len(fits):
             source_tree(name = prefix if smoke else prefix + "-score", srcs = scores)
-            if prefix == "pg013":
-                native.alias(name = "score", actual = ":pg013-score")
+            if prefix == "pg014":
+                native.alias(name = "score", actual = ":pg014-score")
     if len(targets) == 9 and all(["grades/validation-512/" + grade + ".exr" in external for grade, _ in targets]):
+        review_runner("pg014_compare", [":pg013_reference", ":pg014_reference"])
+        generate(
+            name = "pg014-comparison",
+            tool = ":pg014_compare_runner",
+            args = [
+                "--pair", "$(location :pg013-fit)", "$(location :pg013-score)",
+                "--pair", "$(location :pg014-fit)", "$(location :pg014-score)",
+            ],
+            outputs = {"json": "comparison.json", "summary": "summary.md"},
+        )
         _linear_study(targets, chart, validation, corpus)
 
 def _linear_study(targets, chart, validation, corpus):

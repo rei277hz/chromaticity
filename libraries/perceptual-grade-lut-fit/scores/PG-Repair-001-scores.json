@@ -1,0 +1,125 @@
+{
+  "study_id": "a101e9fbbf00c7abd98918118e2f700f7880b312a78f82c8d4e9414767057236",
+  "scores": [
+    {
+      "pair": "001",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "002",
+      "usability": "Both",
+      "preference": "B",
+      "notes": ""
+    },
+    {
+      "pair": "003",
+      "usability": "Both",
+      "preference": "B",
+      "notes": ""
+    },
+    {
+      "pair": "004",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "005",
+      "usability": "Both",
+      "preference": "B",
+      "notes": "B has smoother transition"
+    },
+    {
+      "pair": "006",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "007",
+      "usability": "Both",
+      "preference": "B",
+      "notes": "B has 'weaker red' which is visually a bit softer"
+    },
+    {
+      "pair": "008",
+      "usability": "B",
+      "preference": "B",
+      "notes": "A saturated color too dim"
+    },
+    {
+      "pair": "009",
+      "usability": "Both",
+      "preference": "A",
+      "notes": ""
+    },
+    {
+      "pair": "010",
+      "usability": "Both",
+      "preference": "B",
+      "notes": ""
+    },
+    {
+      "pair": "011",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "012",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "013",
+      "usability": "Both",
+      "preference": "A",
+      "notes": ""
+    },
+    {
+      "pair": "014",
+      "usability": "Both",
+      "preference": "B",
+      "notes": ""
+    },
+    {
+      "pair": "015",
+      "usability": "Both",
+      "preference": "A",
+      "notes": "A has smoother transition"
+    },
+    {
+      "pair": "016",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "017",
+      "usability": "Both",
+      "preference": "B",
+      "notes": ""
+    },
+    {
+      "pair": "018",
+      "usability": "A",
+      "preference": "A",
+      "notes": ""
+    },
+    {
+      "pair": "019",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    },
+    {
+      "pair": "020",
+      "usability": "Both",
+      "preference": "Same",
+      "notes": ""
+    }
+  ]
+}

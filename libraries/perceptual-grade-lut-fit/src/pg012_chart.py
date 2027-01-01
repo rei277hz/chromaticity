@@ -48,6 +48,16 @@ class Design(ok_model.Design):
     def positions(self):
         return (*self.layout, self.black_start)
 
+    @property
+    def compress(self):
+        return cam.compress if self.space == "cam" else jmh.compress
+
+    def pack(self, values):
+        return ok_model.parameters(self, values)
+
+    def unpack(self, theta, mode):
+        return cam.controls(self, theta, mode)
+
     def mask(self, mode):
         active = super().mask(mode)
         active[alt_tone.SHADOW] = False
@@ -87,14 +97,14 @@ def parameters(d, settings):
         if isinstance(toe, bool):
             raise ValueError("Expected Toe Lift in EV")
         values[LOW] = -toe
-    return ok_model.parameters(d, values)
+    return d.pack(values)
 
 
 def controls(d, theta, mode):
-    physical = cam.controls(d, theta, mode)
+    physical = d.unpack(theta, mode)
     values = physical["grade"] | (physical["output"] or {})
     values[TOE] = -values.pop(LOW)
-    if set(values) != set(spec.GRADE_NAMES if mode == "xyz" else spec.CONTROL_NAMES):
+    if set(values) != set(spec.GRADE_NAMES if mode == "xyz" else d.sliders):
         raise ValueError("Unexpected active sliders")
     for name, value in values.items():
         lo, hi = d.sliders[name]
@@ -174,8 +184,7 @@ def grade(theta, scene, *, design, positions=None, inverse=False, display=False,
             trace[token] = points
         points = step(token, points, inverse=inverse)
     if display:
-        compress = cam.compress if use_cam else jmh.compress
-        points = compress(points, theta[cam.KNEE], theta[cam.DENSITY], theta[cam.STRENGTH], gamut)
+        points = design.compress(points, theta[cam.KNEE], theta[cam.DENSITY], theta[cam.STRENGTH], gamut)
     rgb = ap1_guard.decode(chart.close(points)) if use_cam else ok_jmh.leave(points)
     return warp_pipeline.undo_linear(theta, rgb, design.linear_axes) if inverse else rgb
 

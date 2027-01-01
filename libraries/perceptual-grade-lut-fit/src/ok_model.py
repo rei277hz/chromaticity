@@ -155,17 +155,18 @@ def controls(d, theta, mode):
     return pg.controls(d, theta, mode)
 
 
-def parameters(d, controls=None):
+def parameters(d, controls=None, *, extra_slots=None):
     """Pack a partial or complete set of physical sliders, using the current layout's limits."""
     edits = {} if controls is None else controls
-    if set(edits) - spec.DEFAULTS.keys():
+    indices = pg01_reference._INDEX if not extra_slots else pg01_reference._INDEX | extra_slots
+    if set(edits) - indices.keys() or set(edits) - d.limits.keys():
         raise ValueError("Unknown Grade or Output control")
     theta = d.reset.copy()
     for name, value in edits.items():
         low, high = d.limits[name]
         if isinstance(value, bool) or not isinstance(value, Real) or not low - 1.e-10 <= value <= high + 1.e-10:
             raise ValueError(f"{name} must be finite in [{low}, {high}]")
-        i = pg01_reference._INDEX[name]
+        i = indices[name]
         if name.endswith("_ev"):
             value = d.reset[i] * np.exp2(value)
         elif name.startswith("warp_exposure_stops_"):
@@ -198,11 +199,17 @@ def relative_chroma(points, knee, density, strength, boundary_at):
     start = knee * b
     retained = b22_capacity._shoulder(jnp.maximum(c - start, 0.), (1. - knee) * b)
     u = (1. - strength) * c + strength * jnp.minimum(b, start + retained)
+    return move_relative_chroma(points, hue, c, b, start, u, density, 1. - strength, boundary_at)
+
+
+def move_relative_chroma(points, hue, c, b, start, u, density, zero_gain, boundary_at):
+    """Move a mapped radius u along PG's signed Relative Chroma density path."""
+    light, ab = points[..., 0], points[..., 1:]
     safe = stages._denominator
     delta = -((c - u) / safe(c + b)) * (b / safe(u + b))
     moved = light * jnp.exp2(4. * density * delta)
     boundary = boundary_at(hue, moved)
-    gain = jnp.where(b > 0., (u / safe(c)) * (boundary / safe(b)), 1. - strength)
+    gain = jnp.where(b > 0., (u / safe(c)) * (boundary / safe(b)), zero_gain)
     result = jnp.concatenate((moved[..., None], ab * gain[..., None]), axis=-1)
     result += jax.lax.stop_gradient(jnp.where((u >= c)[..., None], points - result, 0.))
     return jnp.where((c > start)[..., None], result, points)

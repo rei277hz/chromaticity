@@ -72,18 +72,18 @@ def _mode(inverse, gamut, clip_negative):
         raise ValueError("Output is forward only and requires a known destination gamut")
 
 
-@partial(jax.jit, static_argnames=("gamut",))
-def _compress(scene, theta, gamut):
+@partial(jax.jit, static_argnames=("gamut", "compress"))
+def _compress(scene, theta, gamut, compress=output_model.compress):
     points = output_model.enter(scene)
-    mapped = output_model.compress(points, theta[output_model.KNEE], theta[output_model.DENSITY],
-                                   theta[output_model.STRENGTH], gamut)
+    mapped = compress(points, theta[output_model.KNEE], theta[output_model.DENSITY],
+                      theta[output_model.STRENGTH], gamut)
     changed = jax.numpy.any(points != mapped, axis=-1, keepdims=True)
     return jax.numpy.where(changed, output_model.leave(mapped), scene)
 
 
-def _output(scene, theta, gamut, clip_negative):
+def _output(scene, theta, gamut, clip_negative, *, compress=output_model.compress):
     if theta[output_model.STRENGTH]:
-        scene = np.asarray(_compress(scene, theta, gamut))
+        scene = np.asarray(_compress(scene, theta, gamut, compress))
     if clip_negative:
         matrix = ap1_guard.gamut_matrix(gamut) @ linear.AP1_TO_XYZ_D65
         scene = np.maximum(scene @ matrix.T, 0.) @ np.linalg.inv(matrix).T
@@ -93,11 +93,14 @@ def _output(scene, theta, gamut, clip_negative):
 class Evaluator:
     """Bind one physical contract to its Grade evaluator without changing process-wide defaults."""
 
-    def __init__(self, spec, model, module):
+    def __init__(self, spec, model, module, *, compress=output_model.compress, output_names=None, pack_output=None):
         self.spec = spec
         self.model = model
         self.design = model.design()
-        self.indices = indices(self.design)
+        self._output = partial(_output, compress=compress)
+        self._pack_output = pack_output
+        self._names = output_names or {}
+        self.indices = {self._names.get(k, k): v for k, v in indices(self.design).items()}
         self.stages = dict(zip(spec.ORDER[1:], self.design.order, strict=True))
         self.Settings = make_dataclass("Settings", [
             (name, float, field(default=value)) for name, value in spec.DEFAULTS.items()
@@ -127,13 +130,13 @@ class Evaluator:
             elif name == "merged_black_level":
                 value /= f9_model.lift_scale(self.design)
             theta[index] = value
-        return theta
+        return self._pack_output(theta) if self._pack_output else theta
 
     def slider_values(self, theta):
         """Unpack a fitted vector, including the three numerical Output controls."""
         _require_x64()
         values = self.model.controls(self.design, theta, "aces")
-        return values["grade"] | values["output"]
+        return values["grade"] | {self._names.get(k, k): v for k, v in values["output"].items()}
 
     def _linear(self, theta, inverse):
         matrix = np.asarray(linear.linear_matrix(theta[:9], self.design.linear_axes))
@@ -153,7 +156,7 @@ class Evaluator:
                 self._linear(theta, True)
             scene = _checked(self._grade(theta, scene, inverse=inverse))
         if gamut is not None:
-            scene = _output(scene, self.parameters(output_controls), gamut, clip_negative)
+            scene = self._output(scene, self.parameters(output_controls), gamut, clip_negative)
         return _checked(scene)[:len(flat)].reshape(pixels.shape)
 
     def evaluate_ap1(self, scene, controls=None, *, inverse=False, gamut=None, clip_negative=False):
@@ -182,7 +185,7 @@ class Evaluator:
         if stage == "output":
             if gamut is None:
                 raise ValueError("Output requires a destination gamut")
-            scene = _output(pixels @ linear.XYZ_D65_TO_AP1.T, theta, gamut, clip_negative)
+            scene = self._output(pixels @ linear.XYZ_D65_TO_AP1.T, theta, gamut, clip_negative)
             result = scene @ linear.AP1_TO_XYZ_D65.T
         elif gamut is not None:
             raise ValueError("Only Output accepts a gamut")

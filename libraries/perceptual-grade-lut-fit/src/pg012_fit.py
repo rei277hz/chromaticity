@@ -14,21 +14,25 @@ import jax
 import numpy as np
 
 from . import alt_order_run as run, b22_fit, linear, ok_jmh, ok_score, ok_train, pg01_matrix, pg01_solver
-from . import pg012_reference, pg013_reference
+from . import pg012_reference, pg013_reference, pg014_reference
+
+
+REFERENCES = {"pg012": pg012_reference, "pg013": pg013_reference, "pg014": pg014_reference}
 
 
 def reference(d):
-    if d.key == pg013_reference.CODE:
-        if d != pg013_reference.DESIGN:
-            raise ValueError("Expected the adopted PG 0.1.3 positions")
-        return pg013_reference
-    return pg012_reference
+    for ref in REFERENCES.values():
+        if d == ref.DESIGN:
+            return ref
+    raise ValueError("Expected an adopted JMh model with fixed positions")
 
 
 @dataclass(frozen=True)
 class Objective:
     mse: tuple
-    decode = staticmethod(pg012_reference.model.decode)
+
+    def decode(self, point, active, design):
+        return reference(design).model.decode(point, active, design)
 
     def predict(self, theta, scene, *, mode, design):
         rgb = reference(design).model.grade(theta, scene, design=design, display=mode == "aces")
@@ -40,13 +44,20 @@ def provenance(d, info, mse):
     ref = reference(d)
     spec, model = ref.spec, ref.model
     fields = d.fields()
-    if ref is pg013_reference:
+    if ref is not pg012_reference:
         fields.update(warp_hk=spec.WARP_HK)
-    return dict(format_version=7, code=d.key, inputs=info, design=fields,
+    if ref is pg014_reference:
+        output = dict(format_version=8, output_law="scene-repair-relative-chroma",
+                      power=spec.REPAIR_POWER, reach_scale=spec.REACH_SCALE,
+                      protection_max=spec.PROTECTION_MAX, repair_coordinate="coefficient",
+                      output_reset={k: spec.DEFAULTS[k] for k in spec.OUTPUT_NAMES})
+    else:
+        output = dict(format_version=7, output_law="relative-chroma", knee_max=spec.KNEE_MAX)
+    return dict(**output, code=d.key, inputs=info, design=fields,
                 calibration=ok_jmh.calibration(), black_start=spec.BLACK_START,
                 toe_law="lift", control_names=list(spec.CONTROL_NAMES),
-                output_law="relative-chroma", cone_sha256=model.calibration_sha256(),
-                density_range=[spec.DENSITY_MIN, spec.DENSITY_MAX], knee_max=spec.KNEE_MAX,
+                cone_sha256=model.calibration_sha256(),
+                density_range=[spec.DENSITY_MIN, spec.DENSITY_MAX],
                 linear_references="rec709-red-blue", solver=pg01_solver.SOLVER,
                 linear_units="independent-polygon", linear_travel_penalty=False,
                 view=model.VIEW if info["mode"] == "aces" else None,
@@ -111,7 +122,7 @@ def score(args, d, stamp, mse):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model", choices=("pg012", "pg013"), required=True)
+    p.add_argument("--model", choices=REFERENCES, required=True)
     for key in ("chart", "grade", "profile"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--mode", choices=("xyz", "aces"), required=True)
@@ -127,7 +138,7 @@ def main():
     args = p.parse_args()
     workers = run.pin(args.lane, 9)
     rows, mse, info = ok_train.training(args.chart, args.grade, args.profile, args.mode)
-    model = (pg013_reference if args.model == "pg013" else pg012_reference).model
+    model = REFERENCES[args.model].model
     d = model.design()
     stamp = provenance(d, info, mse)
     if args.command == "fit":
@@ -136,7 +147,10 @@ def main():
         starts = [d.origin.copy(), d.origin.copy()]
         starts[1][0] += .25 / (linear.UPPER[0] - linear.LOWER[0])
         if args.mode == "aces":
-            starts[1][model.STRENGTH] = .55
+            if args.model == "pg014":
+                starts[1][model.COEFFICIENT] = model.coefficient(d.reset[model.PROTECTION], .55)
+            else:
+                starts[1][model.STRENGTH] = .55
         result = pg01_solver.solve(d, args.mode, rows, workers, args.steps, starts, b22_fit.PILOT_STEPS,
                                    b22_fit.TRAVEL_WEIGHT, evaluator=Objective(mse))
         result.update(provenance=stamp, training_pixels=len(rows[0]))
