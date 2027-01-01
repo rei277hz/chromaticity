@@ -1,4 +1,4 @@
-"""Compare radial scene repair proposals without changing the PG evaluator."""
+"""Compare radial scene gamut compression proposals without changing the PG evaluator."""
 import argparse
 import json
 import os
@@ -17,7 +17,7 @@ def coefficient(k, reach, power=2.):
 
 
 # Keep the edge response of one retuned PG example identical to the proposed
-# full repair. This separates a cheaper repositioning of Knee from a law change.
+# full compression. This separates a cheaper repositioning of Knee from a law change.
 MATCHED = 1. - (1. - .8) * (1. - 2.**-.5) / .75
 CASES = {
     "PG 0.1.3": (.65, 1., .5),
@@ -29,7 +29,7 @@ CASES = {
 GAMUTS = {"rec709": "Rec.709", "rec2020": "Rec.2020", "ap1": "AP1"}
 
 
-def repair(r, k, amount, power=2.):
+def compress(r, k, amount, power=2.):
     """Output M/B at fixed positive J and hue. Amount is the shoulder coefficient."""
     excess = np.maximum(r - k, 0.)
     x = excess / (1. - k)
@@ -46,7 +46,7 @@ def evaluate(q, space):
     keep = ~outside & (m > .1 * q[:, 0])
     cases = {}
     for label, params in CASES.items():
-        new = repair(r, *params)
+        new = compress(r, *params)
         gain = np.divide(new, r, where=r > 0., out=np.ones_like(r))
         out = q.copy()
         out[:, 1:] *= gain[:, None]
@@ -69,16 +69,16 @@ def run(inputs, output, template):
     output.mkdir(parents=True, exist_ok=True)
     explorer(template, output)
     rows = {}
-    lines = ["# JMh scene repair · design comparison", "",
+    lines = ["# JMh scene gamut compression · design comparison", "",
              "Density is zero throughout. Each candidate uses the selected working RGB cone. "
              "The two PG rows use full Strength. The matched setting moves Knee to "
              f"{MATCHED:.6f} so its response at the cone edge matches the full p = 2 candidate. "
-             "The radial cases use 80% Protection and full repair except for the 120% case. "
+             "The radial cases use 80% Protection and full compression except for the 120% case. "
              "The p = 1.2 row uses the ACES exponent on one JMh radius. ACES RGC itself acts per RGB channel.", "",
              "| Curve | Protected through | 100% in | 110% in | 125% in | 200% in | Slope at 125% |",
              "|---|---:|---:|---:|---:|---:|---:|"]
     for label, (k, amount, p) in CASES.items():
-        samples = repair(np.array([1., 1.1, 1.25, 2.]), k, amount, p)
+        samples = compress(np.array([1., 1.1, 1.25, 2.]), k, amount, p)
         slope = (1. + amount * ((1.25-k)/(1.-k))**p)**(-1.-1./p)
         line = " | ".join(f"{v:.2%}" for v in samples)
         lines.append(f"| {label} | {k:.2%} | {line} | {slope:.4f} |")
@@ -96,7 +96,7 @@ def run(inputs, output, template):
     r = np.array([1., 1.25, 2.])
     for label, (k, amount, p) in CASES.items():
         slope = (1. + amount * ((r-k)/(1.-k))**p)**(-1.-1./p)
-        sensitivity = repair(r, k, amount, p) - r * slope
+        sensitivity = compress(r, k, amount, p) - r * slope
         lines.append(f"| {label} | " + " | ".join(f"{v:.4f}" for v in sensitivity) + " |")
     lines.append("")
     for name, path in inputs:

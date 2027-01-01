@@ -7,7 +7,7 @@ these measurements require an edit that prepares and publishes a Grade. Each cas
 one authored control and measures five edits from that same reference. The
 report includes the reference settings and edit values.
 
-## PG 0.1.3 native graphs
+## PG 0.1.4 native graphs
 
 The generated template report counts every live node, including Output
 and validity checks. Pixel operations count scalar work downstream of
@@ -16,8 +16,8 @@ are cost estimates. They do not measure rendering time.
 
 | Native Grade graph | Nodes | Pixel operations | CPU weight | GPU weight |
 | --- | ---: | ---: | ---: | ---: |
-| Compositor | 620 | 731 | 1,386 | 1,096 |
-| Shader | 647 | 770 | 1,433 | 1,159 |
+| Compositor | 620 | 732 | 1,430 | 1,112 |
+| Shader | 647 | 771 | 1,477 | 1,175 |
 
 The first signed JMh implementation used 698 and 726 nodes respectively.
 Reusing the post-Exposure coordinates at Output, evaluating the cone
@@ -26,7 +26,9 @@ existing parameter bank removed 91 nodes in each editor. Preserving
 `J² + 50 M` in Warp Density adds 12 nodes and 14 scalar operations
 in Shader. Compositor uses one more multiplication to keep HDR
 intermediates in range in Auto. The two capacity lookups still read
-six texels. The complete Stack
+six texels. PG 0.1.4 keeps the same node counts as PG 0.1.3. Gamut compression
+adds one scalar operation per pixel and raises the estimated CPU and GPU
+weights by 44 and 16 in each editor. The complete Stack
 graphs use 556 and 519 nodes. A Stack encodes its interpolated RGB
 before applying Output.
 

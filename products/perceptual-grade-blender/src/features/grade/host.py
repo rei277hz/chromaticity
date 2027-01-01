@@ -67,7 +67,7 @@ from ...kernel.grade_parameters import (
 from .stack.lut_gpu import PreparedStack as _PreparedStack
 from .stack.lut_helper import StackHelperBackend
 from ...kernel.lut import STACK_COMPOSITION_SCHEMA, STACK_INVERSE_SCHEMA
-from ...kernel.pg013_spec import HUES, TONE_SLIDER_ORDER, TONING_NAMES, LIMITS as MODEL_LIMITS
+from ...kernel.pg014_spec import HUES, TONE_SLIDER_ORDER, TONING_NAMES, LIMITS as MODEL_LIMITS
 from ...kernel.settings import D65, SPACES, StackEntrySettings, split_stack_entries, stack_directions
 from ...kernel.tone_ui import (
     TONE_SHAPE_LIMITS, TONE_DEFAULTS, TONE_FIELDS,
@@ -1074,8 +1074,8 @@ def _end_all_inspections():
 
 
 def _toggle_output(key, node, control):
-    if control == "clip_negative":
-        node.clip_negative = not node.clip_negative
+    if control in {"compression_enabled", "clip_negative"}:
+        setattr(node, control, not getattr(node, control))
         _push_gesture_undo(key[0])
     elif control == "affected_only":
         if _inspection_requested(node):
@@ -1158,7 +1158,7 @@ def _rna_bounded_float(value, limits):
 
 
 def _output_settings(settings):
-    return OutputSettings(clip_negative=bool(settings.clip_negative), **{
+    return OutputSettings(compression_enabled=bool(settings.compression_enabled), clip_negative=bool(settings.clip_negative), **{
         name: _rna_bounded_float(getattr(settings, name), (OUTPUT_DEFAULTS[name], *limits))
         for name, limits in OUTPUT_LIMITS.items()
     })
@@ -1958,19 +1958,26 @@ def _apply_output_kernel(node, mode):
     _replace_node_kernel(node, kernel, emergency=not keep_bake)
 
 
+def _output_socket_values(node):
+    """Match the native reader's binary32 values, including the derived shoulder."""
+    settings = _output_settings(node)
+    return {name: float(np.float32(getattr(settings, field))) for field, name in OUTPUT_INPUTS.items()}
+
+
 def _output_bound(node):
     """Compare the native reader with the node's authoritative float32 RNA."""
     try:
         return all((socket := node.inputs.get(name)) is not None
                    and socket.hide and not socket.is_linked
-                   and socket.default_value == float(getattr(node, field))
-                   for field, name in OUTPUT_INPUTS.items())
-    except (AttributeError, ReferenceError, RuntimeError):
+                   and socket.default_value == value
+                   for name, value in _output_socket_values(node).items())
+    except (AttributeError, ReferenceError, RuntimeError, ValueError):
         return False
 
 
 def _write_output_sockets(node, live):
-    for field, name in OUTPUT_INPUTS.items():
+    values = _output_socket_values(node) if live else {}
+    for name in OUTPUT_INPUTS.values():
         socket = node.inputs.get(name)
         if socket is None or socket.is_linked:
             if live:
@@ -1978,8 +1985,8 @@ def _write_output_sockets(node, live):
             continue
         if not socket.hide:
             socket.hide = True
-        if live and socket.default_value != float(getattr(node, field)):
-            socket.default_value = float(getattr(node, field))
+        if live and socket.default_value != values[name]:
+            socket.default_value = values[name]
 
 
 def _deliver_reader(record, owned, write, verify, *, changed=True):
@@ -4656,7 +4663,7 @@ def _begin_gizmo_gesture(window_key, node, fields):
     """Bind one supported Gizmo control to the current Grade owner."""
     fields = tuple(fields)
     if len(fields) == 1 and fields[0] in OUTPUT_LIMITS:
-        if not _is_output_node(node):
+        if not _is_output_node(node) or not node.compression_enabled:
             return None
         return _begin_pair_gesture(window_key, node, node, node, fields, related_nodes=(node,))
     if fields in {("source_x", "source_y"), ("exposure",),
@@ -4711,7 +4718,7 @@ def _color_gesture_matches(gesture, node):
         if gesture.stage in {"linear", "tone"}:
             return _linear_owner_for_node(node) == gesture.owner
         if gesture.stage == "output":
-            return node == gesture.owner
+            return node == gesture.owner and node.compression_enabled
         owner, _settings = _grade_settings_for_node(node)
         return owner == gesture.owner and _color_gesture_entry(node) == gesture.entry_identity
     except (AttributeError, ReferenceError, RuntimeError):
@@ -6624,17 +6631,18 @@ def _grade_setting_properties(*, animatable):
 
 
 def _output_properties():
-    clip = BoolProperty(
-        name=localization.native("property.clip_negative"),
-        translation_context=localization.CONTEXT,
-        description=localization.native("tooltip.clip_negative"),
-        default=False, update=_output_changed, options=set(),
-    )
-
-    fields = {"clip_negative": clip}
+    fields = {
+        name: BoolProperty(
+            name=localization.native("property." + name),
+            translation_context=localization.CONTEXT,
+            description=localization.native("tooltip." + name),
+            default=OUTPUT_DEFAULTS[name], update=_output_changed, options=set(),
+        )
+        for name in ("compression_enabled", "clip_negative")
+    }
     for name, (minimum, maximum) in OUTPUT_LIMITS.items():
         fields[name] = _float_setting(
-            "property." + name, OUTPUT_DEFAULTS[name], minimum, maximum, 5 if name == "compression_knee" else 3,
+            "property." + name, OUTPUT_DEFAULTS[name], minimum, maximum, 3,
             _output_changed, animatable=False,
         )
     return fields
@@ -6833,10 +6841,12 @@ def _draw_appearance_settings(node, layout):
 def _draw_output_settings(node, layout):
     settings, column = node, layout.column()
     column.label(text=_working_space(), translate=False)
-    column.prop(settings, "clip_negative")
+    column.prop(settings, "compression_enabled")
     controls = column.column(align=True)
+    controls.enabled = settings.compression_enabled
     for name in OUTPUT_LIMITS:
         controls.prop(settings, name, slider=True)
+    column.prop(settings, "clip_negative")
 
 
 def _grade_publication_gate():

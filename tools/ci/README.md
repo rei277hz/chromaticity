@@ -68,7 +68,7 @@ buck2 run //tools/ci:format -- --fix
 
 [The CI selection](targets.json) builds `:verify_policies`, `:pg01_proof`
 and `:extension`. The first two check the runtime policies and the Lean
-proofs for the PG 0.1.3 equations. The CI selection check requires every
+proofs for the PG 0.1.4 equations. The CI selection check requires every
 declared Grade proof in both `:verify_policies` and `:policy_evidence`, and
 requires the extension to consume that evidence bundle. This covers distinct
 proofs for the same policy source. The selected tests cover Grade preparation,
@@ -77,24 +77,27 @@ exercise render preflight, continuous slider dragging, undo, image saving
 and Stack preparation.
 
 `:preparation` and `:stack_cpu` use synthetic colors and controls evaluated
-by the [PG 0.1.3 reference](../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py).
+by the [PG 0.1.4 reference](../../libraries/perceptual-grade-lut-fit/src/pg014_reference.py).
 The prepared Grade checks cover the open forward and inverse transforms,
 all three Output gamuts and alpha preservation. The CPU Stack checks compare
 open forward and inverse results at LUT vertices. `:persistent` renders the
 same synthetic mixed Grade through both the native Compositor and Shader.
-It compares the open and AP1-limited results directly in XYZ and checks alpha.
+It compares open and compressed results in XYZ for ACEScg, Linear Rec.709
+and Linear Rec.2020, and checks alpha.
 
 `:package` counts nodes in the generated Shader and Compositor Grade graphs.
 It also counts scalar operations that depend on pixel data and applies
 separate CPU and GPU weights. Warp, forward Output and the rest of the
-graph have separate budgets. To preserve J² + 50 M, PG 0.1.3 adds 12
-Shader nodes and 13 Compositor nodes in Warp.
+graph have separate budgets. PG 0.1.4 retains the Warp invariant J² + 50 M.
+The new shoulder adds one scalar operation per pixel in each graph and
+preserves the node counts.
 These are static estimates before backend fusion. Run timing and benchmark
 reports on demand using the product's Buck targets.
 
-The Blender suite `:dctl_pg01_parity` checks the standard PG 0.1.3 DCTL.
-The release bundle uses the PG 0.1.3 DCTL. Buck generates the
-`:quality_report` fixture from the compiled FP32 PG 0.1.3 DCTL and the live FP64 LUT fitter's `PG 0.1.3`
+The Blender suite `:dctl_pg01_parity` checks the standard PG 0.1.4 DCTL.
+It compares Blender pixels directly with the compiled DCTL, including all
+three output gamuts, partial travel and independent clipping. Buck generates the
+`:quality_report` fixture from the compiled FP32 PG 0.1.4 DCTL and the live FP64 LUT fitter's `PG 0.1.4`
 model. The suite checks all five modes, both open round trips, and the
 reference round trip on 2,190 synthetic colors per case. It also checks
 that both localized files have the same numerical code and controls.

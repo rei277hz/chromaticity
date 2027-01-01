@@ -138,7 +138,7 @@ def markdown(summary):
              "Same means indistinguishable. Tie means visible difference without a preference. "
              "Rates use appearances of a setting as the denominator. Shared pairs count once. "
              "Selection favors visible differences, so these results describe the selected scenes.", "",
-             "High is High Knee, p2 is Repair 2, p12 is Repair 1.2 and p12_matched adjusts Protection "
+             "High is High Knee, p2 is Compression 2, p12 is Compression 1.2 and p12_matched adjusts Protection "
              "to match the cone edge. All settings use Full. The diagnostic flag marks a large step "
              "in a display probe with a much smaller step in the peer renderer. It cannot establish causation.", "",
              "| Group | Pairs | Usable / shown | Neither | Preferences |",

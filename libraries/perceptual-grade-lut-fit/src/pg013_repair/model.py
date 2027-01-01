@@ -1,4 +1,4 @@
-"""Named PG 0.1.3 scene repair evaluators, isolated from the standard model."""
+"""Named PG 0.1.3 scene gamut compression evaluators, isolated from the standard model."""
 from functools import lru_cache, partial
 import json
 import os
@@ -14,18 +14,18 @@ from .. import jmh_reference, ok_model, pg013_model as pg, pg013_spec as spec, s
 
 
 HIGH = "PG 0.1.3 High Knee"
-P12 = "PG 0.1.3 Repair 1.2"
-P2 = "PG 0.1.3 Repair 2"
+P12 = "PG 0.1.3 Compression 1.2"
+P2 = "PG 0.1.3 Compression 2"
 POWERS = {P12: 1.2, P2: 2.}
 PROTECTION = .8
 EDGE_LOSS = (1. - PROTECTION) * (1. - 2.**-.5)
 HIGH_KNEE = 1. - EDGE_LOSS / .75
 MATCHED_12 = 1. - EDGE_LOSS / (1. - 2.**(-1./1.2))
-RENAMES = {"compression_strength": "repair_through", "compression_knee": "protection"}
+RENAMES = {"compression_strength": "compression_reach", "compression_knee": "protection"}
 
 
 def shoulder(m, b, k, travel, power):
-    """Repair Through s corresponds to input M/B = 1 + 0.2 s/(1-s)."""
+    """Compression Reach s corresponds to input M/B = 1 + 0.2 s/(1-s)."""
     # Evaluate the coefficient without forming infinite reach at full travel.
     w = (1. - k) * (1. - travel)
     a = 1. - (w / (w + .2 * travel))**power
@@ -40,7 +40,7 @@ def shoulder(m, b, k, travel, power):
     return jnp.where((travel == 0.) | (m <= start), m, jnp.minimum(mapped, m))
 
 
-def repair(points, k, density, travel, gamut, *, power):
+def compress(points, k, density, travel, gamut, *, power):
     """Keep h and the input sign of J. Only positive J has a physical cone."""
     points = jnp.asarray(points, dtype=jnp.float64)
     j, ab = points[..., 0], points[..., 1:]
@@ -57,23 +57,23 @@ def repair(points, k, density, travel, gamut, *, power):
 def evaluator(name):
     """Use the standard physical Grade contract with a per-instance Output law."""
     if name not in (HIGH, P12, P2):
-        raise ValueError(f"Unknown repair model {name!r}")
+        raise ValueError(f"Unknown compression model {name!r}")
     names = {} if name == HIGH else RENAMES
     limits = {names.get(k, k): v for k, v in spec.LIMITS.items()}
     defaults = {names.get(k, k): v for k, v in spec.DEFAULTS.items()}
     if name == HIGH:
         defaults.update(compression_strength=1., compression_knee=HIGH_KNEE)
-        compress = pg.compress
+        output_fn = pg.compress
     else:
-        defaults.update(repair_through=1., protection=PROTECTION)
+        defaults.update(compression_reach=1., protection=PROTECTION)
         limits["protection"] = (0., .99)
-        compress = partial(repair, power=POWERS[name])
+        output_fn = partial(compress, power=POWERS[name])
     contract = SimpleNamespace(
         MODEL=name, DEFAULTS=defaults, LIMITS=limits,
         OUTPUT_NAMES=tuple(names.get(k, k) for k in spec.OUTPUT_NAMES),
         TONE_NITS=spec.TONE_NITS, MIN_TONE_GAP=spec.MIN_TONE_GAP, MIN_HUE_GAP=spec.MIN_HUE_GAP,
         neutral=spec.neutral, ORDER=spec.ORDER, HUES=spec.HUES)
-    return jmh_reference.Evaluator(contract, pg, __name__, compress=compress, output_names=names)
+    return jmh_reference.Evaluator(contract, pg, __name__, compress=output_fn, output_names=names)
 
 
 def request(*, model, **kwargs):

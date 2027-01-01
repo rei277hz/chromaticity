@@ -1,4 +1,4 @@
-"""Emit Stack compute GLSL from the native PG 0.1.3 Grade equations."""
+"""Emit Stack compute GLSL from the native PG 0.1.4 Grade equations."""
 
 from numbers import Real
 from types import SimpleNamespace
@@ -49,7 +49,7 @@ class _ComputeParameters:
 
 
 class _ComputeGraph(ParameterGraph):
-    """Use ParameterGraph's PG 0.1.3 math with GLSL expression sockets."""
+    """Use ParameterGraph's PG 0.1.4 math with GLSL expression sockets."""
 
     def __init__(self):
         self.tree = SimpleNamespace(bl_idname="ShaderNodeTree")

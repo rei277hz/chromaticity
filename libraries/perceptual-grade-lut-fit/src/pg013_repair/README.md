@@ -1,11 +1,11 @@
-# PG-Repair-001 · Scene RGB repair
+# PG-Repair-001 · Scene RGB compression
 
 The three [LUT-fit evaluators](model.py) share the open PG 0.1.3 Grade,
 landmarks, signed JMh conversion, Stack order and Density path. The
 experiment varies only the forward Output after the last open Grade.
 The study retains its original settings for replay. LUT-fit and the DCTL
-subsequently adopted Repair 1.2 with 85% Protection as
-[PG 0.1.4](../../README.md#pg-014-scene-repair).
+subsequently adopted Compression 1.2 with 85% Protection as
+[PG 0.1.4](../../README.md#pg-014-scene-gamut-compression).
 
 ## Blind review
 
@@ -32,8 +32,8 @@ tell whether the display is rendering PQ correctly.
 | Codename | Output controls and defaults |
 |---|---|
 | PG 0.1.3 High Knee | PG Strength 1, Knee ≈ 0.921895, Density 0 |
-| PG 0.1.3 Repair 1.2 | Protection 0.8, Repair Through 1, Density 0, exponent 1.2 |
-| PG 0.1.3 Repair 2 | Protection 0.8, Repair Through 1, Density 0, exponent 2 |
+| PG 0.1.3 Compression 1.2 | Protection 0.8, Compression Reach 1, Density 0, exponent 1.2 |
+| PG 0.1.3 Compression 2 | Protection 0.8, Compression Reach 1, Density 0, exponent 2 |
 
 Use `pg013_repair.model.evaluator(name)` with JAX float64. It exposes
 the [reference evaluator](../jmh_reference.py) methods, including
@@ -45,12 +45,12 @@ including the model name. An example Output-only request follows.
 
 ```json
 {
-  "model": "PG 0.1.3 Repair 2",
+  "model": "PG 0.1.3 Compression 2",
   "space": "ACEScg",
   "values": [[1, -0.05, 0.1], [0.18, 0.18, 0.18]],
   "grades": [],
   "gamut": "rec709",
-  "output": {"protection": 0.8, "repair_through": 1, "compression_density": 0}
+  "output": {"protection": 0.8, "compression_reach": 1, "compression_density": 0}
 }
 ```
 
@@ -66,7 +66,7 @@ a = 1 − ((1 − k)/(L − k))^p
 f(r) = k + (r − k) / (1 + a ((r − k)/(1 − k))^p)^(1/p)
 ```
 
-Repair Through s = 0 is exact bypass. Half travel targets 120% and
+Compression Reach s = 0 is exact bypass. Half travel targets 120% and
 Full (s = 1) sets a = 1. Finite L sends r = L to the boundary and can
 leave negative channels beyond that. At Full the asymptote is 1.
 Set u = B f(r), then use the standard Relative Chroma motion
@@ -78,8 +78,8 @@ M′ = f(r) B(J′,h)
 
 The input hue is held fixed. Density retains PG’s [−0.6, 1] interval.
 Capacity uses |J| for signed inputs and positive travel maps the
-zero-capacity J = 0 ray to black. Negative J remains negative and cannot
-be repaired into a positive RGB cone by radial compression alone. The
+zero-capacity J = 0 ray to black. Negative J remains negative and stays
+outside the positive RGB cone during radial compression. The
 private reports separate negative J, zero J and inputs above the neutral
 equivalent of 10,000 nits. The tables are approximations. Their practical
 precision range applies only to positive J up to that limit.
@@ -97,10 +97,10 @@ display transforms receive signed AP1 on each side.
 
 The [screen](frames.py) checks five distinct comparisons at equal
 Density −0.4, 0 or +0.4. Both arms use Full. The preset arm compares
-all three defaults. The second arm adjusts Protection for Repair 1.2
+all three defaults. The second arm adjusts Protection for Compression 1.2
 to match f(1) of the other two. At Full the loss at r = 1 is
 (1 − k)(1 − 2^(−1/p)). High Knee uses PG’s p = 0.5 shoulder, retuned
-to the loss of Repair 2. High Knee versus Repair 2 therefore appears
+to the loss of Compression 2. High Knee versus Compression 2 therefore appears
 once in the shared group.
 
 Each pair uses one display transform and range throughout. ACES 2.0 and
@@ -186,33 +186,33 @@ order effects.
 
 | Left setting | Right setting | Left preferred | Right preferred | Same |
 |---|---|---:|---:|---:|
-| Repair 1.2 at matched Protection | High Knee | 3 | 0 | 1 |
-| Repair 1.2 at 80% | High Knee | 1 | 1 | 2 |
-| Repair 1.2 at 80% | Repair 2 | 2 | 1 | 1 |
-| High Knee | Repair 2 | 2 | 1 | 1 |
+| Compression 1.2 at matched Protection | High Knee | 3 | 0 | 1 |
+| Compression 1.2 at 80% | High Knee | 1 | 1 | 2 |
+| Compression 1.2 at 80% | Compression 2 | 2 | 1 | 1 |
+| High Knee | Compression 2 | 2 | 1 | 1 |
 
-**Repair 1.2 with Protection ≈ 86.65%** is the leading candidate for
+**Compression 1.2 with Protection ≈ 86.65%** is the leading candidate for
 further comparison. It maps the boundary to 94.14% of capacity, matching
-High Knee and Repair 2. In four comparisons with High Knee, increasing
-Protection from 80% to this setting shifted two Same votes to Repair 1.2
-and one High Knee vote to Same. The spectral chart remained a Repair 1.2
+High Knee and Compression 2. In four comparisons with High Knee, increasing
+Protection from 80% to this setting shifted two Same votes to Compression 1.2
+and one High Knee vote to Same. The spectral chart remained a Compression 1.2
 win. The observer described a smoother transition on both presentations
 of that chart (005 and 015). Both settings faced High Knee separately.
 The review did not directly compare the two Protection values.
 
 All four matched comparisons used ACES HDR with Rec.709 or Rec.2020,
-and two used the same neon street. No matched Repair 1.2 versus Repair 2
-pair cleared the screen. Both Repair 2 wins came from the fireplace.
+and two used the same neon street. No matched Compression 1.2 versus Compression 2
+pair cleared the screen. Both Compression 2 wins came from the fireplace.
 These results leave the ranking open for other scenes, AP1 and OpenDRT.
 The display probes raised no flags in the selected comparisons.
 
-The only rejected image was Repair 2 in the laser festival photograph
+The only rejected image was Compression 2 in the laser festival photograph
 (008, repeated as 018), using Rec.709, ACES HDR and Density −0.4. The
 observer described the saturated colors as too dim. In the 3,802 blocks
-with ΔEITP ≥ 5, median decoded block luminance was 73.51 nits for Repair 2
+with ΔEITP ≥ 5, median decoded block luminance was 73.51 nits for Compression 2
 and 77.50 nits for High Knee. On the shop photograph (007) the observer
-preferred the softer red of Repair 1.2. Its median chroma in the changed
-blocks was 154.11 versus 159.37 for Repair 2 in the chromatic plane of
+preferred the softer red of Compression 1.2. Its median chroma in the changed
+blocks was 154.11 versus 159.37 for Compression 2 in the chromatic plane of
 ΔEITP. The results target measures these regions from the delivered PNGs.
 These values describe the encoded display signal, independent of the
 viewer's hardware.

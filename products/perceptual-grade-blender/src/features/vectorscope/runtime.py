@@ -1445,16 +1445,17 @@ class ScopeRuntime:
             return None
         demand = self.demand(key)
         settings = self.grade_settings(node, frame=frame)
+        output = self.output_settings(node)
         if (demand is None
                 or demand.analysis_signature != self._analysis_signature(
                     demand.capture_signature, settings, stage="LINEAR",
-                    output_settings=self.output_settings(node),
+                    output_settings=output,
                 )):
             return None
         cached = self._cached_input_analysis(demand)
         if cached is None or cached.white_target is None:
             return None
-        return receipt, cached.white_target, settings
+        return receipt, cached.white_target, settings, output
 
     def white_drag_current(self, receipt, node, *, frame, stage):
         return (stage == "LINEAR"

@@ -24,7 +24,7 @@ class ExpectedGrade:
 
     def analyze(self, settings, pixels):
         grade = self.prepare(settings)
-        rgb = self.output.output_rgb(grade.forward_rgb(pixels))
+        rgb = self.output.output_rgb(grade.forward_rgb(pixels), space=settings.space)
         return rgb, grade.appearance_from_rgb(rgb)
 
     def pixel(self, settings, color):
@@ -388,7 +388,7 @@ class ScopePointer:
         self.event("LEFTMOUSE", "RELEASE", delta)
         yield .05
 
-    def drag(self, node, delta, *, cancel=None):
+    def drag(self, node, delta, *, cancel=None, check_mixed_trace=None):
         before = self.settings(node)
         start = self.peak()
         assert start is not None
@@ -401,10 +401,14 @@ class ScopePointer:
         deadline = self.clock.now() + 20.0
         while True:
             peak = self.peak()
-            if (peak is not None and all(
-                    d == 0 or (end - initial) * d > 0
-                    for initial, end, d in zip(start, peak, delta))):
-                break
+            if peak is not None:
+                if check_mixed_trace is None:
+                    if all(d == 0 or (end - initial) * d > 0
+                           for initial, end, d in zip(start, peak, delta)):
+                        break
+                elif self.settings(node) != before:
+                    check_mixed_trace(before, self.settings(node), drag.white.model._target, delta)
+                    break
             assert self.clock.now() < deadline, (node.name, "trace direction", start, peak,
                                                   delta, before.linear,
                                                   self.settings(node).linear)

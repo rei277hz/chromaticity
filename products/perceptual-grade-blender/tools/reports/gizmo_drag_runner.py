@@ -18,7 +18,7 @@ import numpy as np
 
 
 MODES = {"linear": "scope", "tone": "input_midtones_ev", "warp": "warp_radial",
-         "ring": "warp_center", "output": "compression_strength"}
+         "ring": "warp_center", "output": "compression_reach"}
 
 
 def wait(condition, description, timeout=45.):
@@ -41,8 +41,8 @@ def geometry(control, box, nodes, grade):
         origin = geom.curve_point(rect, x[1], y[1], geom.tone_peak_j(tone))
         return origin, lambda t: (rect[2] * (.04 + .105 * t), 0.)
     if control == "output":
-        x, y, width, height = box["output_sliders"]["compression_strength"]
-        return (x, y + height * .25), lambda t: (width * (.5 + .46 * t), 0.)
+        x, y, width, height = box["output_sliders"]["compression_reach"]
+        return (x + width, y + height * .25), lambda t: (-width * (.5 + .46 * t), 0.)
     x, y, side, _ = box["scope"]
     center = (x + side * .5, y + side * .5)
     if control == "linear":
@@ -313,6 +313,10 @@ def run(config, report):
         name = "WARP" if control == "ring" else control.upper()
         yield from stage(name)
         for detailed in ((True,) if config["smoke"] else (True, False, True)):
+            if control == "output":
+                grade.protection = .45
+                yield .1
+                yield from wait(warmed, "Protection set")
             yield from drag(config, report["trials"], control, detailed, nodes, grade,
                             window, area, region, observe)
             if not nodes._reset_gizmo_page(key[0], grade, name):

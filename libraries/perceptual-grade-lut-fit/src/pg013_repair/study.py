@@ -1,4 +1,4 @@
-"""Immutable comparisons. The High Knee / Repair 2 pair belongs to both arms."""
+"""Immutable comparisons. The High Knee / Compression 2 pair belongs to both arms."""
 LABEL = "PG-Repair-001"
 GAMUTS = ("rec709", "rec2020", "ap1")
 VIEWS = ("ACES", "OpenDRT", "ACES_HDR", "OpenDRT_HDR")

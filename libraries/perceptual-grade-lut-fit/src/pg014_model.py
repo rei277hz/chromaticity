@@ -1,4 +1,4 @@
-"""PG 0.1.4. Scene RGB repair at fixed J and hue, followed by Relative Chroma motion."""
+"""PG 0.1.4. Scene RGB compression at fixed J and hue, followed by Relative Chroma motion."""
 from dataclasses import dataclass
 from functools import cached_property, lru_cache, partial
 
@@ -14,12 +14,12 @@ from .pg013_model import prepare_stage
 def coefficient(protection, travel):
     """Half travel maps M/B = 1.2 to the boundary. Full has infinite reach."""
     w = (1. - protection) * (1. - travel)
-    return 1. - (w / (w + spec.REACH_SCALE * travel))**spec.REPAIR_POWER
+    return 1. - (w / (w + spec.REACH_SCALE * travel))**spec.COMPRESSION_POWER
 
 
-def repair_through(protection, a):
+def compression_reach(protection, a):
     """Fit a directly because da/dtravel vanishes at Full. Export the slider algebraically."""
-    q = (1. - a)**(1. / spec.REPAIR_POWER)
+    q = (1. - a)**(1. / spec.COMPRESSION_POWER)
     w = (1. - protection) * (1. - q)
     return w / (w + spec.REACH_SCALE * q)
 
@@ -30,7 +30,7 @@ def pack_output(theta):
 
 
 def shoulder(m, b, protection, a):
-    p = spec.REPAIR_POWER
+    p = spec.COMPRESSION_POWER
     start, width = protection * b, (1. - protection) * b
     excess = jnp.maximum(m - start, 0.)
     # Raise only a ratio in [0,1] to p. At zero capacity mask the divisor
@@ -50,7 +50,7 @@ def shoulder(m, b, protection, a):
 
 
 def compress(points, protection, density, travel, gamut="ap1"):
-    """Apply scene repair to signed JMh triples using physical sliders."""
+    """Apply scene compression to signed JMh triples using physical sliders."""
     return compress_coefficient(points, protection, density, coefficient(protection, travel), gamut)
 
 
@@ -75,25 +75,25 @@ class Design(chart.Design):
 
     def names(self):
         names = list(super().names())
-        names[PROTECTION], names[COEFFICIENT] = "protection", "repair_through"
+        names[PROTECTION], names[COEFFICIENT] = "protection", "compression_reach"
         return tuple(names)
 
     def pack(self, values):
-        slots = {"protection": PROTECTION, "repair_through": COEFFICIENT}
+        slots = {"protection": PROTECTION, "compression_reach": COEFFICIENT}
         return pack_output(ok_model.parameters(self, values, extra_slots=slots))
 
     def unpack(self, theta, mode):
         values = super().unpack(theta, mode)
         output = values["output"]
         if output is not None:
-            output["repair_through"] = repair_through(output["protection"], output["repair_through"])
+            output["compression_reach"] = compression_reach(output["protection"], output["compression_reach"])
         return values
 
     @cached_property
     def reset(self):
         theta = super().reset.copy()
         theta[PROTECTION] = spec.DEFAULTS["protection"]
-        theta[COEFFICIENT] = coefficient(theta[PROTECTION], spec.DEFAULTS["repair_through"])
+        theta[COEFFICIENT] = coefficient(theta[PROTECTION], spec.DEFAULTS["compression_reach"])
         return theta
 
     @cached_property

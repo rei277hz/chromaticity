@@ -27,7 +27,9 @@ Blender runs under Xvfb with Mesa software rendering. Each session uses the inst
 | Tone | Move Input Midtones EV horizontally | Appearance Distribution and lightness histogram, counted separately |
 | Warp | Move the Red corner radially | Full saturation disk |
 | Warp | Drag the Midtones Toning ring | Held Midtones slice |
-| Output | Move Compression Strength | Chromaticity distribution |
+| Output | Move Compression Reach | Chromaticity distribution |
+
+Historical rows labeled “Output strength” used the earlier shoulder. PG 0.1.4 uses Compression Reach at Protection 0.45 for this gesture.
 
 The driver presses the actual control, checks the selected gesture, and waits for the current held plot. It requests pointer moves at 60 Hz using elapsed time. When Blender is busy, it skips expired input slots. The trace records intended and submitted times, actual pointer callbacks, accepted setting changes and release. The measured rate of accepted edits can be much lower than 60 Hz. The benchmark does not force extra redraws during native motion.
 

@@ -14,10 +14,10 @@ ACEScg. Perceptual Grade automatically adapts the scene white to D65 for
 grading and converts it back for output. Leave ACEScg at its usual ACES white.
 
 Blender and the [Resolve DCTL](../perceptual-grade-dctl/README.md)
-implement [PG 0.1.3](../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py).
+implement [PG 0.1.4](../../libraries/perceptual-grade-lut-fit/src/pg014_reference.py).
 The product version remains 0.2.0. This is a breaking model change with no
 automatic conversion of earlier settings or animation paths.
-Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg013_spec.py)
+Buck includes the [control specification](../../libraries/perceptual-grade-lut-fit/src/pg014_spec.py)
 in the extension. Blender evaluates the Grade with native Shader and Compositor
 nodes. The extension needs no fitter, training images or private LUTs at runtime.
 
@@ -27,7 +27,7 @@ nodes. The extension needs no fitter, training images or private LUTs at runtime
 - Use **Grade Stack** to compose forward and inverse entries. Each entry
   processes open color. The Stack samples the composition into a LUT, so its
   interpolated result can differ slightly from a direct Grade.
-- Each node owns three Output sliders and Clip Negative. They apply once
+- Each node owns Gamut Compression, three Output sliders and Clip Negative. They apply once
   in scene RGB, including on an empty Stack or an unlinked Grade.
 
 This is an alpha extension. Back up projects before upgrading. Controls,
@@ -134,9 +134,8 @@ relative to 203 nits.
 Highlights sits at 1,000 nits. The color offset fades smoothly to zero at
 black and continues linearly beyond Highlights.
 
-PG 0.1.3 moves the peak of the Shadows tint to 0.280 nits. When reusing
-earlier settings, check the tint below Low Midtones. Both Shadows and
-Low Midtones contribute differently there.
+Toning Shadows still peaks at 0.280 nits. PG 0.1.4 retains all open Grade
+landmarks from PG 0.1.3.
 
 Appearance Distribution shows raw JMh saturation `M / |J|` from 0 to ∞.
 Use the two regional handles to adjust Shadow Saturation and Highlight
@@ -156,22 +155,27 @@ uses the raw saturation pivot directly.
 ### Output
 
 Each node applies [Output](docs/kernel/OUTPUT.md) once in the scene gamut.
-The three sliders and Clip Negative are independent of the shared Grade.
-Changing them does not rebake the Stack LUT. Baked images record the settings.
-
-Compression uses **relative chroma**. For a given hue, the amount of chroma
-the gamut can hold changes with lightness. Strength and Knee set the fraction
-of that capacity to keep. Density changes lightness while keeping the same
-fraction at the new lightness. Lowering Density can therefore increase
-absolute chroma. With Density and Knee fixed, raising Strength can only
-reduce absolute chroma or leave it unchanged before clipping.
+**Gamut Compression** is on by default. It brings intense colors toward the working gamut.
+The three sliders dim and retain their settings when compression is off. Clip
+Negative remains available separately. These node settings are independent
+of a shared Grade. Changing them leaves the Stack LUT intact and invalidates
+an earlier bake.
 
 | Control | Default | Effect |
 | --- | ---: | --- |
-| Compression Strength | 0 | Blend from open chroma to full compression at 1. |
-| Compression Knee | 0.65 | Start compression at this fraction of gamut capacity at the original lightness, up to 0.99999. |
+| Gamut Compression | On | Turn off to bypass compression without changing the sliders. |
+| Protection | 0.85 | Leave colors up to this fraction of local gamut capacity unchanged. Range 0 to 0.99. |
+| Compression Reach | 1 | At 0, bypass compression. At 0.5, map 120% of capacity to the boundary. At 1, bring even extreme colors within the sampled capacity. |
 | Compression Density | 0 | From −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
-| Clip Negative | Off | Clamp remaining negative RGB channels to zero. |
+| Clip Negative | Off | Clamp any remaining negative RGB channels to zero. |
+
+Compression uses **relative chroma**. The available chroma depends on hue and
+lightness. Increasing Compression Reach reduces or preserves the fraction
+used. At the default Protection and full travel, a boundary color uses
+about 93.42% of capacity. Density changes lightness while keeping that
+fraction at the new lightness, so brightening can increase absolute chroma.
+Negative lightness stays negative. Use Clip Negative if a downstream
+operation requires nonnegative channels.
 
 Use **Affected Only** to inspect pixels changed by compression or clipping
 in the CIE xy plot. Unchanged pixels appear black. The display preserves
@@ -688,7 +692,7 @@ buck2 build --remote-only //products/perceptual-grade-blender:node_templates
 
 For a policy change, follow the [Grade proof workflow](POLICY.md#working-on-a-grade-proof)
 to check one claim and review any changes to the required proof inventory.
-Build the ZIP and run the full policy and PG 0.1.3 proof checks from the
+Build the ZIP and run the full policy and PG 0.1.4 proof checks from the
 repository root. The tests below cover packaging, installed behavior,
 numerical agreement with LUT-fit and the standard DCTL parity report.
 

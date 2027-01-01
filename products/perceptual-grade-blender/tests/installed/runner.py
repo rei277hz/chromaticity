@@ -144,6 +144,24 @@ def check_inspection(tree):
         assert sibling.inputs["Affected Only"].default_value == 0.
         assert not hasattr(grade.pg_settings, "clip_negative")
         original = nodes._live_kernel(selected)
+        coefficient = nodes.OUTPUT_INPUTS["compression_coefficient"]
+        assert selected.inputs[coefficient].default_value == 1.
+        selected.compression_enabled = False
+        assert selected.inputs[coefficient].default_value == 0.
+        assert sibling.inputs[coefficient].default_value == 1.
+        selected.compression_enabled = True
+        selected.compression_reach = .5
+        selected.protection = .99
+        expected = float(np.float32(nodes._output_settings(selected).compression_coefficient))
+        assert 0. < expected < 1. and selected.inputs[coefficient].default_value == expected
+        selected.compression_enabled = False
+        assert selected.inputs[coefficient].default_value == 0.
+        assert selected.compression_reach == .5
+        selected.compression_enabled = True
+        assert selected.inputs[coefficient].default_value == expected
+        selected.compression_reach = 1.
+        selected.protection = .85
+        assert nodes._live_kernel(selected) == original
         for item in (selected, sibling, local):
             for field in nodes._OUTPUT_FIELDS:
                 assert not item.bl_rna.properties[field].is_animatable
@@ -272,7 +290,7 @@ with probe["collect_probes"](nodes, node, detailed=True) as timing:
         node.merged_black_level = .25
         node.toning_a_0 = 1.
     node.saturation_contrast = .85
-    node.clip_negative = False
+    node.compression_enabled = False
     assert not nodes._drain_preparations((node,))
     settings = nodes._settings_for_node(node)
     signature = preparation.preparation_signature(settings)

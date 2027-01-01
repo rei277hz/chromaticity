@@ -35,10 +35,10 @@ class ToneTests(unittest.TestCase):
         self.assert_xyz_close(recovered, PIXELS)
         for mode in ref.GAMUTS:
             with self.subTest(mode=mode):
-                repaired = self.compare(PIXELS, ui(mode=mode))
-                self.assertGreater(np.max(abs(repaired - PIXELS)), .001)
-                explicit = ui(mode=mode, protection=.85, repair_through=1., compression_density=0.)
-                np.testing.assert_array_equal(repaired, oracle.run(PIXELS, explicit))
+                compressed = self.compare(PIXELS, ui(mode=mode))
+                self.assertGreater(np.max(abs(compressed - PIXELS)), .001)
+                explicit = ui(mode=mode, protection=.85, compression_reach=1., compression_density=0.)
+                np.testing.assert_array_equal(compressed, oracle.run(PIXELS, explicit))
                 self.compare(PIXELS, GRADE | ref.OUTPUT | ui(mode=mode))
 
     def test_overlay_matches_edited_tone_in_both_directions(self):

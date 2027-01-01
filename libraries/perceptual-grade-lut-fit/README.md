@@ -1,9 +1,9 @@
 # Perceptual Grade LUT fitter
 
-**PG 0.1.4** is the standard grading model for new fits and the
-[Resolve DCTL](../../products/perceptual-grade-dctl/README.md).
-The [Blender extension](../../products/perceptual-grade-blender/README.md)
-retains PG 0.1.3. The products stay at version 0.2.0. The LUT Editor remains on A02_1000.
+**PG 0.1.4** is the standard grading model for new fits, the
+[Resolve DCTL](../../products/perceptual-grade-dctl/README.md) and the
+[Blender extension](../../products/perceptual-grade-blender/README.md).
+The products stay at version 0.2.0. The LUT Editor remains on A02_1000.
 
 The [physical specification](src/pg014_spec.py) defines 60 open Grade
 sliders and three forward-only Output sliders. The [fitting model](src/pg014_model.py)
@@ -12,20 +12,22 @@ compensation in Warp Density and place Toning Shadows at −9.5 EV.
 The evaluator, fixtures and product builds need no private charts or fits.
 For new training and replay see [Fit the standard model](#fit-the-standard-model).
 
-## PG 0.1.4 scene repair
+## PG 0.1.4 scene gamut compression
 
 PG 0.1.4 keeps the PG 0.1.3 open Grade and all landmarks. Only the final
-forward Output changes. A selected AP1, Rec.2020 or Rec.709 gamut enables
-repair by default. Open grades have no Output and keep their inverse.
+forward Output changes. Selecting AP1, Rec.2020 or Rec.709 in the evaluator
+or DCTL enables compression by default. Blender follows the scene gamut
+and enables Gamut Compression on new nodes. Turning it off preserves the
+slider values. Open grades have no Output and keep their inverse.
 
 | Physical slider | Range | Reset |
 |---|---|---:|
 | `protection` | 0 to 0.99 | 0.85 |
-| `repair_through` | 0 to 1 | 1 |
+| `compression_reach` | 0 to 1 | 1 |
 | `compression_density` | −0.6 to +1 | 0 |
 
 Let B be the selected RGB cone capacity at the incoming hue and |J|,
-r = M/B, k = Protection and s = Repair Through. Preserve r ≤ k.
+r = M/B, k = Protection and s = Compression Reach. Preserve r ≤ k.
 For larger radii the fixed power p = 1.2 gives
 
 ```text
@@ -42,16 +44,19 @@ Zero travel is an exact bypass. For 0 < s < 1 the input ratio
 Larger radii can still exceed capacity at partial travel. Full approaches
 capacity asymptotically and maps the boundary to 93.42% at reset.
 Positive travel maps J = 0 to black. Negative J keeps its sign and stays
-outside the positive RGB cone. Optional Clip Negative follows repair,
-including when repair is off. Capacity precision applies to positive J
+outside the positive RGB cone. Optional Clip Negative follows compression,
+including when compression is off. Capacity precision applies to positive J
 through 10,000 neutral equivalent nits. There is no channel peak.
 
 The [blind review](src/pg013_repair/README.md#review-findings) favored
-Repair 1.2 at matched Protection (about 86.65%) over High Knee in three
+the 1.2-power shoulder at matched Protection (about 86.65%) over High Knee in three
 ACES HDR pairs with one tie. The adopted 85% default is a design choice.
-The review did not test that exact setting. The earlier Lean proof about
-Strength covers the historical shoulder. PG 0.1.4 has numerical
-[repair checks](tests/pg014_reference_test.py) and compiled DCTL tests.
+The review did not test that exact setting. The PG 0.1.4
+[Lean proofs](proofs/PerceptualGrade/Compression.lean) cover bypass, Protection,
+relative chroma monotonicity in Compression Reach and the full compression bound at
+the moved lightness. The earlier proof about Strength covers the historical
+shoulder. See also the [numerical compression checks](tests/pg014_reference_test.py)
+and the Blender tests against the compiled DCTL.
 
 ### Nine-grade comparison
 
@@ -3109,7 +3114,7 @@ PG 0.1.4 and Knee in PG 0.1.3 both measure a fraction of gamut capacity.
 
 Through PG 0.1.3 the shoulder starts at Knee times the incoming gamut
 capacity and Strength sets how much of it to apply. PG 0.1.4 uses
-[scene repair](#pg-014-scene-repair). Both retain the Relative Chroma
+[scene gamut compression](#pg-014-scene-gamut-compression). Both retain the Relative Chroma
 motion. Density ranges from −0.6 to +1 and
 defaults to zero. Positive values reduce the magnitude of signed lightness,
 negative values increase it. The compressed fraction of capacity follows the
@@ -3136,10 +3141,10 @@ The [review findings](src/pg013_hue/README.md#review-findings) include a
 comparison on five public EXRs and a reproducible ACES 2.0 HDR transition
 on a positive AP1 ramp. Use the extreme ramps for stress testing only.
 
-### PG-Repair-001 · JMh scene repair
+### PG-Repair-001 · JMh gamut compression
 
 The [private review](src/pg013_repair/README.md) compares **PG 0.1.3 High Knee**,
-**PG 0.1.3 Repair 1.2** and **PG 0.1.3 Repair 2** on photographs and public charts.
+**PG 0.1.3 Compression 1.2** and **PG 0.1.3 Compression 2** on photographs and public charts.
 The experimental Output evaluators share the standard open Grade. The viewer
 records whether either image is usable separately from which image is preferred.
 
@@ -3250,13 +3255,14 @@ and open Grade inverse checks.
 
 The `controls.grade` object contains 60 named settings in physical units,
 including `toe_lift_ev`. For open XYZ, `controls.output` is null. For a
-display fit it contains Protection, Repair Through and Compression Density.
+display fit it contains Protection, Compression Reach and Compression Density.
 The optimizer varies the shoulder coefficient a directly because the
-derivative with respect to Repair Through vanishes at Full. It starts at
+derivative with respect to Compression Reach vanishes at Full. It starts at
 Full and at 0.55 slider travel. To export, set q = (1 − a)^(1/p) and
-recover s = (1 − k)(1 − q) / ((1 − k)(1 − q) + 0.2 q). Replay checks
-the physical controls against the fitted vector and rejects earlier
-Strength and Knee records. To evaluate one fitted
+recover s = (1 − k)(1 − q) / ((1 − k)(1 − q) + 0.2 q). PG 0.1.4 fit
+records use format 9 and the physical key `compression_reach`. Replay
+checks the physical controls against the fitted vector and rejects
+records with an earlier format. To evaluate one fitted
 Grade, pass the Grade settings to the [public evaluator](#evaluate-the-reference-grade).
 For a display fit, merge the Output settings into the same mapping and use
 `gamut="ap1"` before applying the view.
@@ -4819,10 +4825,9 @@ Pivot Shape and the ergonomics of a linked adjustment open.
 ## Evaluate the reference grade
 
 The [PG 0.1.4 evaluator](src/pg014_reference.py) defines numerical behavior
-for the standard DCTL. It calls the same float64 grading functions as
+for Blender and the standard DCTL. It calls the same float64 grading functions as
 the fitter and requires no chart, photographs or optimizer run.
-For Blender's PG 0.1.3 model, use the [PG 0.1.3 evaluator](src/pg013_reference.py)
-and its `:pg013_evaluate` and `:pg013-fixtures[json]` targets.
+The Blender tests use the `:pg014-fixtures[json]` target.
 The [physical specification](src/pg014_spec.py) owns the control names, defaults,
 ranges and fixed landmarks. Use `parameters` and `slider_values` to translate
 between physical settings and the fitter's internal vector.

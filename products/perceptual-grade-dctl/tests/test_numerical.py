@@ -166,7 +166,7 @@ class GradeNumericalTests(unittest.TestCase):
                 (pg014_spec.PROTECTION_MAX, 1., pg014_spec.DENSITY_MIN),
             ):
                 with self.subTest(gamut=gamut, protection=protection, travel=travel, density=density):
-                    settings = ui(mode=mode, repair_through=travel, protection=protection,
+                    settings = ui(mode=mode, compression_reach=travel, protection=protection,
                                   compression_density=density)
                     sliders = [float(np.float32(v)) for v in (protection, density, travel)]
                     actual = oracle.run(xyz, settings)
@@ -196,7 +196,7 @@ class GradeNumericalTests(unittest.TestCase):
                         moved = j*np.exp2(4.*density*delta)
                         limit = pg014_model.capacity(32., abs(moved), gamut)
                         expected = ref.polar(moved, compressed*limit, 32.)
-                        settings = ui(mode=mode, protection=protection, repair_through=travel,
+                        settings = ui(mode=mode, protection=protection, compression_reach=travel,
                                       compression_density=density)
                         result = oracle.run(pixels, settings)
                         self.assert_xyz_close(result, expected, pixels)
@@ -206,10 +206,10 @@ class GradeNumericalTests(unittest.TestCase):
         zero = np.float32([[0., 0., 0.], [0., 30., -51.]])
         near = np.float32([[1.e-7, 35., 8.], [-1.e-7, 35., 8.]])
         for mode, gamut in ref.GAMUTS.items():
-            off = ui(mode=mode, repair_through=0.)
+            off = ui(mode=mode, compression_reach=0.)
             np.testing.assert_array_equal(oracle.run(zero, off, output_only=True), zero)
             for travel in (.001, .5, 1.):
-                settings = ui(mode=mode, repair_through=travel, compression_density=-.6)
+                settings = ui(mode=mode, compression_reach=travel, compression_density=-.6)
                 np.testing.assert_array_equal(oracle.run(zero, settings, output_only=True), zero * 0.)
                 actual = oracle.run(near, settings, output_only=True)
                 np.testing.assert_allclose(actual, pg014_model.compress(near, .85, -.6, travel, gamut),
@@ -223,7 +223,7 @@ class GradeNumericalTests(unittest.TestCase):
                 pixel = ref.polar(75., original, 32.)
                 values = []
                 for density in (0., pg014_spec.DENSITY_MIN):
-                    settings = ui(mode=mode, protection=.5, repair_through=1.,
+                    settings = ui(mode=mode, protection=.5, compression_reach=1.,
                                   compression_density=density)
                     j, a, b = ref.enter(oracle.run(pixel, settings))[0]
                     m = np.hypot(a, b)
@@ -246,7 +246,7 @@ class GradeNumericalTests(unittest.TestCase):
                     previous = chroma(pixels)
                     for travel in (.25, .5, .75, 1.):
                         settings = ui(mode=mode, protection=.55, compression_density=density,
-                                      repair_through=travel)
+                                      compression_reach=travel)
                         result = oracle.run(pixels, settings)
                         self.assert_xyz_close(result, ref.apply(pixels, settings), pixels)
                         current = chroma(result)
@@ -256,9 +256,9 @@ class GradeNumericalTests(unittest.TestCase):
     def test_bypass_and_invalid_output_controls(self):
         error = np.tile(ref.REC709 @ [1., 0., 1.], (len(PIXELS), 1))
         # Resolve materializes both slider endpoints as float32. Reject the
-        # adjacent values beyond those endpoints, even at zero Repair Through.
+        # adjacent values beyond those endpoints, even at zero Compression Reach.
         lower, upper = np.float32([pg014_spec.DENSITY_MIN, pg014_spec.DENSITY_MAX])
-        invalid = (ui(repair_through=np.nan), ui(repair_through=1.01),
+        invalid = (ui(compression_reach=np.nan), ui(compression_reach=1.01),
                    ui(protection=np.nextafter(np.float32(.99), np.float32(np.inf))), ui(protection=-.01),
                    ui(compression_density=np.nextafter(lower, np.float32(-np.inf))),
                    ui(compression_density=np.nextafter(upper, np.float32(np.inf))), ui(clip_negative=2))
@@ -268,7 +268,7 @@ class GradeNumericalTests(unittest.TestCase):
             for extra in (*invalid, ref.OUTPUT | ui(clip_negative=1)):
                 np.testing.assert_array_equal(oracle.run(PIXELS, opened | extra), expected)
         for mode in ref.GAMUTS:
-            off = ref.OUTPUT | ui(mode=mode, repair_through=0.)
+            off = ref.OUTPUT | ui(mode=mode, compression_reach=0.)
             np.testing.assert_array_equal(oracle.run(PIXELS, off).view("u4"), PIXELS.view("u4"))
             for extra in invalid:
                 np.testing.assert_allclose(oracle.run(PIXELS, off | extra), error, rtol=1.e-6)
@@ -278,7 +278,7 @@ class GradeNumericalTests(unittest.TestCase):
         for mode, gamut in ref.GAMUTS.items():
             matrix = ap1_guard.gamut_matrix(gamut)
             for travel in (0., .25, 1.):
-                edit = ref.OUTPUT | ui(mode=mode, repair_through=travel)
+                edit = ref.OUTPUT | ui(mode=mode, compression_reach=travel)
                 signed = oracle.run(xyz, edit) @ matrix.T
                 clipped = oracle.run(xyz, edit | ui(clip_negative=1)) @ matrix.T
                 self.assertLess(np.min(signed), 0.)

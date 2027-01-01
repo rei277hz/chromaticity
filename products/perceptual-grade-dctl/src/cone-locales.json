@@ -2,7 +2,7 @@
   "en": {
     "mode": [
       "Mode",
-      "Both open modes ignore Output. Use matching settings to reverse an open grade. Selecting a destination gamut applies full repair by default. All modes return linear XYZ D65."
+      "Both open modes ignore Output. Use matching settings to reverse an open grade. Selecting a destination gamut applies full compression by default. All modes return linear XYZ D65."
     ],
     "PG_OPEN_FORWARD": "Open Forward",
     "PG_OPEN_INVERSE": "Open Inverse",
@@ -128,11 +128,11 @@
     ],
     "protection": [
       "Protection",
-      "Leave colors up to this fraction of the selected gamut's estimated chroma limit unchanged. At 0.85, repair starts at 85% of the limit for the incoming hue and lightness."
+      "Leave colors up to this fraction of the selected gamut's estimated chroma limit unchanged. At 0.85, compression starts at 85% of the limit for the incoming hue and lightness."
     ],
-    "repair_through": [
-      "Repair Through",
-      "Zero turns repair off. At 0.5, colors at 120% of the chroma limit land on the boundary. More saturated colors may remain outside. At 1, all positive-lightness colors approach or stay within the estimated limit. Clip Negative works independently."
+    "compression_reach": [
+      "Compression Reach",
+      "Zero turns compression off. At 0.5, colors at 120% of the chroma limit land on the boundary. More saturated colors may remain outside. At 1, all positive-lightness colors approach or stay within the estimated limit. Clip Negative works independently."
     ],
     "compression_density": [
       "Compression Density",
@@ -150,7 +150,7 @@
   "zh_HANS": {
     "mode": [
       "模式",
-      "开放正向和开放逆向均忽略输出设置。使用相同设置可逆向还原开放调色。选择目标色域后默认启用全范围修复。所有模式均返回线性 XYZ D65。"
+      "开放正向和开放逆向均忽略输出设置。使用相同设置可逆向还原开放调色。选择目标色域后默认启用全范围压缩。所有模式均返回线性 XYZ D65。"
     ],
     "PG_OPEN_FORWARD": "开放正向",
     "PG_OPEN_INVERSE": "开放逆向",
@@ -278,9 +278,9 @@
       "彩度保护",
       "根据输入色相和明度估算目标色域的彩度上限。设为 0.85 时，彩度不超过上限 85% 的颜色保持不变，超过的部分开始压缩。"
     ],
-    "repair_through": [
-      "修复范围",
-      "设为 0 时关闭修复。设为 0.5 时，彩度为上限 120% 的颜色恰好落在色域边界上，更高彩度的颜色仍可能超出色域。设为 1 时，明度为正的颜色均压至估算边界以内或趋近边界。裁切负值可独立启用。"
+    "compression_reach": [
+      "压缩范围",
+      "设为 0 时关闭压缩。设为 0.5 时，彩度为上限 120% 的颜色恰好落在色域边界上，更高彩度的颜色仍可能超出色域。设为 1 时，明度为正的颜色均压至估算边界以内或趋近边界。裁切负值可独立启用。"
     ],
     "compression_density": [
       "压缩密度",

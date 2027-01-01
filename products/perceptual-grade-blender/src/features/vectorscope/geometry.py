@@ -8,10 +8,10 @@ from functools import lru_cache
 import math
 
 from ...kernel.prepare import black_level, prepare_tone
-from ...kernel.pg013_spec import LIMITS
+from ...kernel.pg014_spec import LIMITS
 from ...kernel.warp6 import FIELD_RANGES
 from ...kernel.settings import OUTPUT_LIMITS
-from . import output_scope
+from . import output_geometry, output_scope
 from .tone_scope import peak_j as tone_peak_j
 from .analysis import CHROMA_LIMIT, color_bar_targets
 
@@ -190,7 +190,7 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                    chart_height / output_scope.Y_MAX)
         plot_width = unit * output_scope.X_MAX
         plot_height = unit * output_scope.Y_MAX
-        button_width = (inner_width - 6 * scale) * .5
+        button_width = (inner_width - 12 * scale) / 3
         column_x = inner_x + inner_width - column_width
         row_height = min(44 * scale, (panel_height - 132 * scale) / len(OUTPUT_LIMITS))
         row_top = py + panel_height - 66 * scale
@@ -205,9 +205,9 @@ def layout(stage, width, height, scale=1.0, position=(24.0, 24.0), size=None):
                              column_width, row_height)
                 for index, field in enumerate(OUTPUT_LIMITS)
             },
-            "clip_negative": _rect(inner_x, py + 28 * scale, button_width, 22 * scale),
-            "affected_only": _rect(inner_x + button_width + 6 * scale,
-                                  py + 28 * scale, button_width, 22 * scale),
+            **{name: _rect(inner_x + index * (button_width + 6 * scale),
+                           py + 28 * scale, button_width, 22 * scale)
+               for index, name in enumerate(output_geometry.BUTTONS)},
         })
     else:
         # Keep the outer Saturation Contrast cap clear of the curve's y-axis labels.

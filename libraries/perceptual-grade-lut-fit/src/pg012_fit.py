@@ -47,9 +47,9 @@ def provenance(d, info, mse):
     if ref is not pg012_reference:
         fields.update(warp_hk=spec.WARP_HK)
     if ref is pg014_reference:
-        output = dict(format_version=8, output_law="scene-repair-relative-chroma",
-                      power=spec.REPAIR_POWER, reach_scale=spec.REACH_SCALE,
-                      protection_max=spec.PROTECTION_MAX, repair_coordinate="coefficient",
+        output = dict(format_version=9, output_law="scene-compression-relative-chroma",
+                      power=spec.COMPRESSION_POWER, reach_scale=spec.REACH_SCALE,
+                      protection_max=spec.PROTECTION_MAX, compression_coordinate="coefficient",
                       output_reset={k: spec.DEFAULTS[k] for k in spec.OUTPUT_NAMES})
     else:
         output = dict(format_version=7, output_law="relative-chroma", knee_max=spec.KNEE_MAX)

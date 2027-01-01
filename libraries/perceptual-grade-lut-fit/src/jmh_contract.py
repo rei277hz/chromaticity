@@ -42,8 +42,6 @@ HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
 HUE_ANGLES = tuple(30. + 60. * i for i in range(6))
 SOURCE_LIMITS = {"low_midtones": (.00125, 50.), "midtones": (.1, 202.4), "highlights": (203.6, 10000.)}
 TONING_NAMES = ("shadows", "low_midtones", "midtones", "white", "highlights")
-KNEE_MAX = .99999
-# Keep absolute chroma nonincreasing with Strength across the three cone tables.
 DENSITY_MIN = -.6
 DENSITY_MAX = 1.
 ORDER = ("linear", "hue_density", "tone", "regional_saturation", "black", "toning", "saturation", "exposure")
@@ -100,8 +98,8 @@ def warp_name(field, index):
     return f"warp_{field}_{name}"
 
 
-def controls(destinations, max_black):
-    """The 60 open Grade sliders followed by three forward-only Output sliders."""
+def grade_controls(destinations, max_black):
+    """Physical sliders for the 60 open Grade controls."""
     result = []
 
     def add(stage, name, default, low, high, step=.01):
@@ -134,7 +132,4 @@ def controls(destinations, max_black):
         for field, bounds in WARP_FIELDS.items():
             add("Warp", warp_name(field, i), 0., *bounds)
     add("Warp", "warp_neutral_protection", .25, .008, 1.5, .001)
-    add("Output", "compression_strength", 0., 0., 1., .001)
-    add("Output", "compression_knee", .65, 0., KNEE_MAX, .00001)
-    add("Output", "compression_density", 0., DENSITY_MIN, DENSITY_MAX, .001)
     return result

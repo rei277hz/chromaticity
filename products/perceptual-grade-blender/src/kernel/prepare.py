@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from ..color_core import linear as color_linear
-from . import pg013_spec as spec
+from . import pg014_spec as spec
 from .settings import D65, SPACES
 from .settings import (LinearSettings, ToneSettings, Settings,
                        ToningSettings, AppearanceSettings,

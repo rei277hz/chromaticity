@@ -20,8 +20,8 @@ XYZ D65. Apply any display transform separately.
 4. Start in **Open Forward**. At reset, the grade passes finite input
    through unchanged. **Open Inverse** reverses the open Grade with
    matching, invertible settings. Both open modes ignore Output.
-5. To repair colors for a specific gamut, select **Forward ACEScg AP1**,
-   **Forward Rec.2020** or **Forward Rec.709**. This activates full repair
+5. To compress colors for a specific gamut, select **Forward ACEScg AP1**,
+   **Forward Rec.2020** or **Forward Rec.709**. This activates full compression
    at the default settings. Output runs once after Warp Exposure. Only the
    open Grade has an inverse.
 
@@ -157,8 +157,8 @@ anchor. Midpoint sliders name both neighboring hues.
 
 ## Output
 
-On a saturated image, choose **Forward Rec.709**. Toggle **Repair Through**
-between 0 and 1 to compare the original colors with full repair. Lower
+On a saturated image, choose **Forward Rec.709**. Toggle **Compression Reach**
+between 0 and 1 to compare the original colors with full compression. Lower
 **Protection** to start compressing more gradually, or raise it to leave
 more of the original colors alone. Try **Compression Density** at +0.35
 and −0.35. Leave **Clip Negative** off while comparing.
@@ -166,14 +166,14 @@ and −0.35. Leave **Clip Negative** off while comparing.
 | Output slider | Default | Range and effect |
 |---|---:|---|
 | Protection | 0.85 | 0 to 0.99. Preserve colors up to this fraction of the estimated chroma limit. |
-| Repair Through | 1 | 0 to 1. Set how far beyond the boundary the repair reaches. Zero bypasses repair. |
+| Compression Reach | 1 | 0 to 1. Set how far beyond the boundary compression reaches. Zero bypasses compression. |
 | Compression Density | 0 | −0.6 to +1. Positive values darken compressed colors with positive lightness. Negative values brighten them. Zero preserves signed lightness. |
 
 **Relative Chroma** is the fraction of the selected gamut's estimated
 chroma capacity at the current hue and `|J|`. Output uses the same
 curve for both signs of `J` without a peak ceiling.
 
-At **Repair Through 0.5**, an input at 120% of capacity lands on the
+At **Compression Reach 0.5**, an input at 120% of capacity lands on the
 boundary. At **0.8**, the reach is 180%. More saturated inputs can still
 fall outside the gamut. At **1**, the fixed 1.2-power curve approaches
 the estimated boundary as chroma increases. With the default Protection,
@@ -188,16 +188,16 @@ sign, the protected region and the compressed relative chroma. Lowering Density 
 therefore increase absolute chroma. The DCTL looks up capacity once at the input
 lightness. When Density moves a compressed color, a second lookup at the
 new lightness converts its relative chroma back to absolute chroma.
-At zero J any positive Repair Through maps the color to black.
+At zero J any positive Compression Reach maps the color to black.
 
 **Clip Negative** applies a hard RGB floor after compression, including
-when Repair Through is zero. It defaults to off. Inspect strongly saturated
+when Compression Reach is zero. It defaults to off. Inspect strongly saturated
 highlights before enabling clipping.
 
 ### Signed lightness and saturated blues
 
 At negative `J`, preserving the sign leaves the result outside the
-nonnegative RGB gamut, even at full repair. Clipping or display
+nonnegative RGB gamut, even at full compression. Clipping or display
 rendering can turn saturated blue highlights very dark or black.
 Open Forward and Open Inverse ignore Output,
 so changing compression cannot correct a brightness shift caused by

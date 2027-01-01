@@ -369,7 +369,7 @@ def _draw():
     active_control = None
     active_ring, ring_held = None, False
     if output is not None:
-        active_control = _interaction.active_output_control(key, box, output[0])
+        active_control = _interaction.active_output_control(key, box, output)
     elif appearance is not None:
         active_control = _interaction.active_tone_feedback(key, box, tone, appearance)
     elif warp is not None:

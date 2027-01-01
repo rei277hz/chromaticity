@@ -66,7 +66,7 @@ class FixedOutputInterfaceTests(unittest.TestCase):
             "ui_merged_black_level", "ui_toe_lift_ev", "ui_input_midtones_ev",
             "ui_midtone_contrast", "ui_white_contrast", "ui_input_highlights_ev",
         ]
-        self.assertEqual(names[-5:-2], ["ui_protection", "ui_repair_through", "ui_compression_density"])
+        self.assertEqual(names[-5:-2], ["ui_protection", "ui_compression_reach", "ui_compression_density"])
         self.assertEqual(names[-2:], ["ui_clip_negative", "ui_tone_curve_overlay"])
         for locale in LOCALES:
             rows = oracle.ui(locale)

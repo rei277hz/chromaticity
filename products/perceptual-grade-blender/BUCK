@@ -40,7 +40,8 @@ generate(
 
 MODEL_SOURCES = {
     "jmh_contract.py": "//libraries/perceptual-grade-lut-fit:jmh_contract_source",
-    "pg013_spec.py": "//libraries/perceptual-grade-lut-fit:pg013_spec_source",
+    "jmh_open_grade.py": "//libraries/perceptual-grade-lut-fit:jmh_open_grade_source",
+    "pg014_spec.py": "//libraries/perceptual-grade-lut-fit:pg014_spec_source",
     "pg012_capacity.py": ":pg012_capacity[source]",
 }
 

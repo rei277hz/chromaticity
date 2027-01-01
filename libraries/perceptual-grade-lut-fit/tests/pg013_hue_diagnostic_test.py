@@ -10,23 +10,23 @@ from color_tools.perceptual_grade_lut_fit.pg013_hue import charts, pixels, rende
 
 
 class Diagnostics(unittest.TestCase):
-    def test_repair_parameters(self):
+    def test_compression_parameters(self):
         ratios = np.linspace(0., 4., 4001)
         for k in (0., .4, .8, .9, .99):
             previous = ratios
             for reach in (1., 1.05, 1.2, 2., np.inf):
                 a = repair.coefficient(k, reach)
-                out = repair.repair(ratios, k, a)
+                out = repair.compress(ratios, k, a)
                 np.testing.assert_array_equal(out[ratios <= k], ratios[ratios <= k])
                 self.assertTrue(np.all(out <= previous + 1.e-14))
                 self.assertTrue(np.all(np.diff(out) > 0.))
                 if np.isfinite(reach):
-                    self.assertAlmostEqual(repair.repair(reach, k, a), 1.)
+                    self.assertAlmostEqual(repair.compress(reach, k, a), 1.)
                 else:
                     self.assertLess(out.max(), 1.)
                 previous = out
 
-    def test_repair_baseline_and_cones(self):
+    def test_compression_baseline_and_cones(self):
         metrics = json.loads(Path(os.environ["REPAIR"]).read_text())
         ratios = np.linspace(0., 2., 720)
         hue = np.arange(len(ratios)) * .5
@@ -37,7 +37,7 @@ class Diagnostics(unittest.TestCase):
                 k, a, p = metrics["curves"][name]
                 pg = charts.compress(q, charts.OutputSettings(1., k, 0.), gamut)
                 np.testing.assert_allclose(np.hypot(pg[:, 1], pg[:, 2]) / b,
-                                           repair.repair(ratios, k, a, p), atol=1.e-11)
+                                           repair.compress(ratios, k, a, p), atol=1.e-11)
             for source in metrics["sources"].values():
                 for label in ("Radial p = 2", "Radial p = 1.2"):
                     result = source[gamut]["cases"][label]

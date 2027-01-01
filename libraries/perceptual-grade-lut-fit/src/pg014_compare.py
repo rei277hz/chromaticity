@@ -147,7 +147,7 @@ def markdown(data):
                   "Endpoint counts include reset positions within one millionth of a slider's range. "
                   "The endpoint columns list every such setting, including open Grade controls. "
                   "The slider values below are fits to the display targets. Product defaults are set separately.", ""])
-    for spec, rows, header in ((pg013_spec, old, "Strength | Knee"), (pg014_spec, new, "Protection | Repair Through")):
+    for spec, rows, header in ((pg013_spec, old, "Strength | Knee"), (pg014_spec, new, "Protection | Compression Reach")):
         lines.extend([f"### {spec.MODEL}", "", f"| Grade | {header} | Density | Endpoints |",
                       "|---|---:|---:|---:|---|"])
         for name, row in rows.items():

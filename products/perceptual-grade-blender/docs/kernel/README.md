@@ -1,10 +1,12 @@
-# PG 0.1.3 native Grade
+# PG 0.1.4 native Grade
 
-The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg013_reference.py)
-defines the PG 0.1.3 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg013_spec.py)
+The [lut-fit reference](../../../../libraries/perceptual-grade-lut-fit/src/pg014_reference.py)
+defines the PG 0.1.4 transform. Buck packages its [control specification](../../../../libraries/perceptual-grade-lut-fit/src/pg014_spec.py)
 with the extension. [Grade settings](../../src/kernel/settings.py) remain
-authoritative for each edit. Convert a full slider record with `from_pg013`
-and export a snapshot with `Settings.pg013_controls(output)`.
+authoritative for each edit. Convert a full slider record with `from_pg014`
+and export a snapshot with `Settings.pg014_controls(output)`. The switches
+`compression_enabled` and `clip_negative` are separate Boolean arguments to
+`from_pg014`. Compression defaults to on and clipping defaults to off.
 
 ## Open processing order
 
@@ -66,12 +68,12 @@ rendering.
 
 The Buck generator builds Shader and Compositor templates in advance.
 [Runtime binding](../../src/kernel/node_templates.py) validates the manifest,
-topology and owned resources. Preparation schema 12, manifest schema 24,
-marker v28, kernel schema 36 and parameter schema 31 identify the current
+topology and owned resources. Preparation schema 12, manifest schema 25,
+marker v29, kernel schema 36 and parameter schema 31 identify the current
 model and graphs. Private Output inputs
 carry node settings across both live and Bake wrapper groups. Stack composition
-schema 25, inverse schema 20 and Bake fingerprint schema 17 invalidate
-LUTs and images prepared under the previous model.
+schema 25 and inverse schema 20 are unchanged. Bake fingerprint schema 18
+invalidates bakes from the previous Output model.
 
 ## Verification
 
@@ -91,9 +93,11 @@ model each stage as a partial relation over real triples. With nonsingular
 matrices, certified monotone splines, consistent hue representatives and the
 stated physical parameter bounds, reversing the order and direction recovers
 each reachable open Grade or Stack input uniquely. Targets outside the image
-have no inverse. [Output](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean)
-proves that relative chroma decreases or stays fixed as Strength increases,
-full Strength bounds it by the sampled capacity, and clipping is idempotent.
+have no inverse. [Compression](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Compression.lean)
+proves that relative chroma decreases or stays fixed as Compression Reach
+increases. Full compression bounds it by the sampled capacity at the moved
+lightness. [Output](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Output.lean)
+covers the density equation and idempotent clipping.
 Clipping loses information, so Output is excluded from this inverse claim.
 
 The [Warp and Tone](../../../../libraries/perceptual-grade-lut-fit/proofs/PerceptualGrade/Ray.lean)

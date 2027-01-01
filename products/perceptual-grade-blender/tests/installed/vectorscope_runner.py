@@ -670,10 +670,11 @@ def check_output_pixels():
 
     display = vectorscope_ui.display
     space, defaults, _ = nodes._scope_output_settings(grade)
-    border = replace(defaults, compression_strength=1., compression_knee=0., compression_density=1.)
-    mixed = replace(defaults, compression_strength=.35, compression_knee=.15, compression_density=-.3)
+    border = replace(defaults, compression_reach=1., protection=0., compression_density=1.)
+    mixed = replace(defaults, compression_reach=.35, protection=.15, compression_density=-.3)
     for width, height, settings, active in (
         (584, 524, defaults, None), (304, 256, defaults, None),
+        (304, 256, replace(defaults, compression_enabled=False), None),
         (304, 256, border, None), (304, 256, border, "compression_density"),
         (584, 524, mixed, None),
     ):
@@ -699,7 +700,8 @@ def check_output_pixels():
         for field, (x, y, w, h) in box["output_sliders"].items():
             position = display.output_geometry.position(field, getattr(settings, field))
             radius = (4. if active == field else 3.)
-            check_color((x + w * position, y + h * .25 + radius), "C" if field == active else "orange")
+            color = "C" if field == active else "orange" if settings.compression_enabled else "outline"
+            check_color((x + w * position, y + h * .25 + radius), color)
             left, bottom, width, height = map(round, (x, y + h * .45, w, h * .55))
             assert rgb[bottom:bottom + height, left:left + width].max() > .55, (box["size"], field)
     report["output_panel_pixels"] = True
@@ -722,15 +724,24 @@ def exercise_output_rails():
     key = vectorscope_ui.editor.key(window, area)
     baseline = pointer.settings(grade)
     initial = nodes._output_settings(grade)
-    assert initial == nodes.OutputSettings()
+    assert initial == nodes.OutputSettings() and grade.compression_enabled
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
+    for field in nodes.OUTPUT_LIMITS:
+        point = pointer.control_point(field, grade)
+        yield from pointer.move_to(point)
+        assert interaction._control_at(key, grade, pointer.box(), point).mode == "body"
+        assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) is None
+    yield from pointer.click_control("compression_enabled", grade)
+    assert nodes._output_settings(grade) == initial
     original = nodes._property_values(grade, nodes.OUTPUT_LIMITS)
     for field in nodes.OUTPUT_LIMITS:
         start = pointer.control_point(field, grade)
         yield from pointer.move_to(start)
-        assert interaction.active_output_control(key, pointer.box(), baseline.space) == field
+        assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) == field
         cursor = "SCROLL_X"
         assert interaction.hover_cursors[key[0]][1] == cursor
-        fraction = -.35 if field == "compression_knee" else .35
+        fraction = .35 if field == "compression_density" else -.35
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction), cancel=True)
         value = getattr(edited, field)
         low, high = nodes.OUTPUT_LIMITS[field]
@@ -743,29 +754,29 @@ def exercise_output_rails():
     report["output_compression_rails"] = True
 
     # Sidebar settings, reset and cancel share one press-relative rail.
-    grade.compression_knee = .9
-    assert np.isclose(nodes._scope_output_settings(grade)[1].compression_knee, .9)
-    start = pointer.control_point("compression_knee", grade)
-    delta = output_delta(grade, "compression_knee", -.1)
-    yield from pointer.press_at(start, "compression_knee", grade)
-    assert np.isclose(grade.compression_knee, .9) and nodes._gesture_token(key[0]) is None
+    grade.protection = .9
+    assert np.isclose(nodes._scope_output_settings(grade)[1].protection, .9)
+    start = pointer.control_point("protection", grade)
+    delta = output_delta(grade, "protection", -.1)
+    yield from pointer.press_at(start, "protection", grade)
+    assert np.isclose(grade.protection, .9) and nodes._gesture_token(key[0]) is None
     moved = tuple(np.add(start, delta))
     pointer.event_at("MOUSEMOVE", "NOTHING", moved)
-    assert np.isclose(grade.compression_knee, .8, atol=.03)
+    assert np.isclose(grade.protection, .8, atol=.03)
     pointer.reset_drag_at(moved)
-    assert np.isclose(grade.compression_knee, .65)
-    end = tuple(np.add(moved, output_delta(grade, "compression_knee", -.25)))
+    assert np.isclose(grade.protection, .85)
+    end = tuple(np.add(moved, output_delta(grade, "protection", -.25)))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    assert np.isclose(grade.compression_knee, .4, atol=.03)
-    assert interaction.active_output_control(key, pointer.box(), baseline.space) == "compression_knee"
+    assert np.isclose(grade.protection, .6025, atol=.03)
+    assert interaction.active_output_control(key, pointer.box(), nodes._scope_output_settings(grade)) == "protection"
     pointer.event_at("RIGHTMOUSE", "PRESS", end)
     pointer.event_at("RIGHTMOUSE", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
-    assert np.isclose(grade.compression_knee, .9) and grade.is_property_set("compression_knee")
+    assert np.isclose(grade.protection, .9) and grade.is_property_set("protection")
     assert nodes._gesture_token(key[0]) is None
-    grade.compression_knee = initial.compression_knee
-    if dict(original)["compression_knee"] is None:
-        grade.property_unset("compression_knee")
+    grade.protection = initial.protection
+    if dict(original)["protection"] is None:
+        grade.property_unset("protection")
     assert pointer.settings(grade) == baseline
     report["output_sidebar_reset_cancel"] = True
 
@@ -778,12 +789,12 @@ def exercise_stale_output_drags():
     frame, subframe = scene.frame_current, scene.frame_subframe
     # Blender refuses working-space changes while the generated input is dirty.
     image.pack()
-    for change in ("space", "frame", "stage", "selection"):
-        start = pointer.control_point("compression_strength", grade)
-        yield from pointer.press_at(start, "compression_strength", grade)
-        end = start[0] + 30, start[1]
+    for change in ("space", "frame", "stage", "selection", "disable"):
+        start = pointer.control_point("compression_reach", grade)
+        yield from pointer.press_at(start, "compression_reach", grade)
+        end = start[0] - 30, start[1]
         pointer.event_at("MOUSEMOVE", "NOTHING", end)
-        assert grade.compression_strength > initial.compression_strength and nodes._gesture_token(window_key) is not None
+        assert grade.compression_reach < initial.compression_reach and nodes._gesture_token(window_key) is not None
         if change == "space":
             assert bpy.ops.wm.set_working_color_space(working_space="ACEScg") == {"FINISHED"}
             assert nodes._working_space() == "ACEScg"
@@ -791,23 +802,30 @@ def exercise_stale_output_drags():
             scene.frame_set(frame + 1)
         elif change == "stage":
             vectorscope_ui._change_stage(key, "TONE")
+        elif change == "disable":
+            grade.compression_enabled = False
         else:
             select(tree, source)
         yield from wait_for(lambda: window_key not in vectorscope_ui._interaction.drags,
                             f"Output drag survived a change of {change}", 5.)
         pointer.event_at("LEFTMOUSE", "RELEASE", end)
         assert nodes._gesture_token(window_key) is None
-        assert np.isclose(grade.compression_strength, initial.compression_strength)
+        assert np.isclose(grade.compression_reach, initial.compression_reach)
         if change == "space":
             assert bpy.ops.wm.set_working_color_space(working_space=baseline.space) == {"FINISHED"}
         elif change == "frame":
             scene.frame_set(frame, subframe=subframe)
         elif change == "stage":
             yield from pointer.click_control("output_tab", grade)
+        elif change == "disable":
+            assert not grade.compression_enabled
+            grade.compression_enabled = True
         else:
             select(tree, grade)
         assert pointer.settings(grade) == baseline
         yield from wait_for(lambda: drawn_output() is not None, f"Output did not recover after {change}")
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
     report["output_stale_cancel"] = True
 
 
@@ -829,7 +847,7 @@ def exercise_output_controls():
         assert nodes._inspecting(grade) and grade.inputs["Affected Only"].default_value == 1.
 
     baseline = pointer.settings(grade)
-    original = nodes._property_values(grade, ("clip_negative", *nodes.OUTPUT_LIMITS))
+    original = nodes._property_values(grade, nodes._OUTPUT_FIELDS)
     yield from pointer.click_control("output_tab", grade)
     yield from wait_for(lambda: drawn_with_density(True), "Output did not draw the red sample")
     assert not grade.clip_negative and not nodes._inspecting(grade)
@@ -848,7 +866,8 @@ def exercise_output_controls():
     assert nodes._inspecting(grade)
     assert state().status == "updating", "Full trace was still current after switching to Affected Only"
     yield from wait_for(lambda: drawn_with_density(False), "Affected Only retained an in-gamut color")
-    for field, fraction in (("compression_knee", -.35), ("compression_strength", .8)):
+    yield from pointer.click_control("compression_enabled", grade)
+    for field, fraction in (("protection", -.5), ("compression_reach", -.2)):
         edited = yield from pointer.drag_control(field, grade, output_delta(grade, field, fraction))
     opened, mapped, affected = expected_grade.output.inspect_output_rgb(samples, edited, baseline.space)
     np.testing.assert_array_equal(affected, [[True, False]])
@@ -860,7 +879,9 @@ def exercise_output_controls():
     yield from pointer.click_control("reset_page", grade)
     assert nodes._output_settings(grade) == nodes.OutputSettings()
     assert pointer.settings(grade) == baseline
-    yield from wait_for(lambda: drawn_with_density(False), "Zero Strength retained compressed cyan")
+    yield from pointer.click_control("compression_enabled", grade)
+    assert not grade.compression_enabled
+    yield from wait_for(lambda: drawn_with_density(False), "Disabled compression retained compressed cyan")
     report["output_soft_inspection"] = True
 
     samples = paint_samples(-.2)
@@ -876,7 +897,7 @@ def exercise_output_controls():
     for field, value in original:
         if value is None and grade.is_property_set(field):
             grade.property_unset(field)
-    assert nodes._property_values(grade, ("clip_negative", *nodes.OUTPUT_LIMITS)) == original
+    assert nodes._property_values(grade, nodes._OUTPUT_FIELDS) == original
     paint(RED)
     yield from pointer.click_control("tone_tab", grade)
     assert not nodes._inspecting(grade) and grade.inputs["Affected Only"].default_value == 0.
@@ -1419,13 +1440,14 @@ def exercise_drags():
     checkpoint("native Output Auto Key, undo and redo")
     output_node = restored_tree.nodes[NODE_NAME]
     yield from pointer.click_control("output_tab", output_node)
+    assert output_node.compression_enabled
     before = nodes._output_settings(output_node)
     assert window.scene.tool_settings.use_keyframe_insert_auto
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.ed.undo_push(message="Before Output Auto Key") == {"FINISHED"}
-    field = "compression_strength"
-    edited = yield from pointer.drag_control(field, output_node, output_delta(output_node, field, .5))
-    assert edited.compression_strength > before.compression_strength
+    field = "compression_reach"
+    edited = yield from pointer.drag_control(field, output_node, output_delta(output_node, field, -.5))
+    assert edited.compression_reach < before.compression_reach
     assert not keyframes(restored_tree)
     for action, expected in (("undo", before), ("redo", edited), ("undo", before)):
         with bpy.context.temp_override(window=window, area=area, region=region):
@@ -1548,16 +1570,17 @@ def exercise_stack_output(restored_tree):
     select(restored_tree, stack)
     yield from wait_for(lambda: drawn_output() is not None, "Empty Stack did not draw its own Output")
     assert "linear_tab" not in pointer.box()
-    point = pointer.control_point("compression_strength", stack)
-    yield from pointer.press_at(point, "compression_strength", stack)
-    end = tuple(np.add(point, output_delta(stack, "compression_strength", .5)))
+    assert stack.compression_enabled
+    point = pointer.control_point("compression_reach", stack)
+    yield from pointer.press_at(point, "compression_reach", stack)
+    end = tuple(np.add(point, output_delta(stack, "compression_reach", -.5)))
     pointer.event_at("MOUSEMOVE", "NOTHING", end)
-    assert stack.compression_strength > 0. and local.compression_strength == 0.
+    assert stack.compression_reach < 1. and local.compression_reach == 1.
     assert state().status == "updating", "Stack edit left old Output marked current"
     pointer.event_at("ESC", "PRESS", end)
     pointer.event_at("ESC", "RELEASE", end)
     pointer.event_at("LEFTMOUSE", "RELEASE", end)
-    assert stack.compression_strength == 0. and not stack.is_property_set("compression_strength")
+    assert stack.compression_reach == 1. and not stack.is_property_set("compression_reach")
     assert not keyframes(restored_tree)
     yield from wait_for(lambda: drawn_output() is not None, "Stack Output did not recover after cancellation")
     select(restored_tree, local)

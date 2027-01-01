@@ -8,7 +8,7 @@ typedef struct {
     float contrastSat, saturationEV, shadowSat, highlightSat;
     PGAnchor anchors[6];
     float warpProtection;
-    float protection, repairThrough;
+    float protection, compressionReach;
     float density;
     int clipNegative;
 } PGSettings;

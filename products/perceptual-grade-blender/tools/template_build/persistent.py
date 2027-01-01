@@ -1,4 +1,4 @@
-"""Caller-owned PG 0.1.3 Grade graphs with transactional parameter updates."""
+"""Caller-owned PG 0.1.4 Grade graphs with transactional parameter updates."""
 
 from dataclasses import dataclass
 import time
@@ -186,7 +186,7 @@ class PersistentGrade:
 def build_persistent(prepared, tree_type="ShaderNodeTree", *,
                      name="Perceptual Grade Persistent", candidate_owner="",
                      candidate_revision=0, diagnostics=False):
-    """Build the current fixed PG 0.1.3 graph for caller-excluded updates."""
+    """Build the current fixed PG 0.1.4 graph for caller-excluded updates."""
     if tree_type not in TREE_TYPES:
         raise ValueError("Expected a ShaderNodeTree or CompositorNodeTree")
     from .grade_graph import build_grade_group

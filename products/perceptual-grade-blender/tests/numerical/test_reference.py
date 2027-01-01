@@ -1,9 +1,9 @@
-"""Independent boundary, invariant and inverse checks for the PG 0.1.3 stages."""
+"""Independent boundary, invariant and inverse checks for the PG 0.1.4 stages."""
 import unittest
 
 import numpy as np
 
-from color_tools.kernel import pg013_spec, AppearanceSettings, Settings, ToneSettings, prepare, prepare_tone
+from color_tools.kernel import pg014_spec, AppearanceSettings, Settings, ToneSettings, prepare, prepare_tone
 from color_tools.kernel.prepare import (
     _regional, _saturate, black_level, regional_fade, regional_gain, regional_position,
 )
@@ -50,14 +50,14 @@ class ReferenceTests(unittest.TestCase):
 
     def test_black_tangency_and_analytic_inverse(self):
         x = np.linspace(-100., 100., 20001)
-        for lift in (0., .5, 10., pg013_spec.MAX_BLACK):
+        for lift in (0., .5, 10., pg014_spec.MAX_BLACK):
             y = black_level(x, lift)
             self.assertEqual(y[len(y) // 2], lift)
-            self.assertGreaterEqual(np.min(np.diff(y) / np.diff(x)), pg013_spec.MIN_SLOPE)
+            self.assertGreaterEqual(np.min(np.diff(y) / np.diff(x)), pg014_spec.MIN_SLOPE)
             np.testing.assert_allclose(black_level(y, lift, inverse=True), x, atol=1.e-11)
 
     def test_saturation_pivot_and_extremes(self):
-        pivot = 50. * pg013_spec.SATURATION_PIVOT
+        pivot = 50. * pg014_spec.SATURATION_PIVOT
         chart = np.array([[50., 0., pivot], [-50., -pivot, 0.], [0., 0., 0.],
                           [0., 50., 0.], [50., .0001, .0001]])
         for contrast in (.1, 4.):
@@ -68,10 +68,10 @@ class ReferenceTests(unittest.TestCase):
                 np.testing.assert_allclose(_saturate(moved, settings, True), chart)
 
     def test_regional_fade_and_reciprocal_stop_gain(self):
-        np.testing.assert_allclose(regional_position([0., 100., pg013_spec.REGIONAL_PEAK, 1.e6]),
+        np.testing.assert_allclose(regional_position([0., 100., pg014_spec.REGIONAL_PEAK, 1.e6]),
                                    [0., .8, 1., 1.])
-        low, left, center, right, high = pg013_spec.SATURATION
-        np.testing.assert_allclose(regional_fade(pg013_spec.SATURATION),
+        low, left, center, right, high = pg014_spec.SATURATION
+        np.testing.assert_allclose(regional_fade(pg014_spec.SATURATION),
                                    [1., (center - left)/(center - low), 0., (right - center)/(high - center), 1.])
         for amount in (-2., -1., 0., 1., 2.):
             settings = AppearanceSettings(shadow_saturation=amount, highlight_saturation=-amount)

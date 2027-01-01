@@ -252,17 +252,16 @@ G. At G/R ≥ 1 the function returns M unchanged. The issue's example
 uses 4,000 nits. The 1,000-nit replay cannot observe the internal ratio,
 so the exact branch remains unconfirmed.
 
-For a follow-up review, separate in-gamut preservation from repair,
+For a follow-up review, separate in-gamut preservation from gamut compression,
 hold the display transform fixed within each pair, and record whether
 each side is usable separately from the relative preference. Keep
 extreme signed charts and the linear blue ramp as diagnostic controls.
 
-## Adjustable scene repair proposal
+## Adjustable scene gamut compression proposal
 
 [The design study](repair.py) applies the protected region and finite
 reach of ACES 1.3 RGC to one JMh radius. It leaves the PG model and
-the blind packet unchanged. Start with **Protection 80%** and **Repair
-through Full** in the standalone explorer.
+the blind packet unchanged. Start with **Protection 80%** and **Compression Reach Full** in the standalone explorer.
 
 ```sh
 fit=//libraries/perceptual-grade-lut-fit
@@ -283,8 +282,7 @@ up to 10,000 neutral-equivalent nits, excludes black and fixes Density
 at zero. Negative J needs separate treatment because reducing M alone
 cannot bring it inside the positive RGB cone.
 
-Write r = M/B. Protection k is the last unchanged fraction. Repair
-through L is the input fraction that lands on the edge. For r ≤ k,
+Write r = M/B. Protection k is the last unchanged fraction. Compression Reach L is the input fraction that lands on the edge. For r ≤ k,
 f(r) = r. Above k, use
 
 ```
@@ -302,7 +300,7 @@ inside. The radial derivative (1 + a x²)^(−3/2) is positive and matches
 the identity with zero curvature at the join. Cone corners can still
 affect hue gradients.
 
-On the four public EXRs, full repair had zero remaining or newly outside
+On the four public EXRs, full compression had zero remaining or newly outside
 samples using the report's RGB tolerance in each space. On 0062 in AP1,
 median in-gamut chromatic M retention was 96.05% versus 75.90% at the
 usual PG Knee and 96.94% with a matched PG Knee of 0.921895. The proposed

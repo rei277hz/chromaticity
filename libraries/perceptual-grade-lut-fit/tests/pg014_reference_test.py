@@ -1,4 +1,4 @@
-"""The standard and study evaluators share open settings but calculate repair independently."""
+"""The standard and study evaluators share open settings but calculate compression independently."""
 import unittest
 
 import jax
@@ -22,7 +22,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(ref.CODE, "PG 0.1.4")
         self.assertEqual(d.key, ref.CODE)
         self.assertEqual(set(ref._INDEX), set(spec.CONTROL_NAMES))
-        self.assertEqual(spec.OUTPUT_NAMES, ("protection", "repair_through", "compression_density"))
+        self.assertEqual(spec.OUTPUT_NAMES, ("protection", "compression_reach", "compression_density"))
         self.assertEqual([spec.DEFAULTS[k] for k in spec.OUTPUT_NAMES], [.85, 1., 0.])
         self.assertEqual(spec.controls()[:60], previous.spec.controls()[:60])
         self.assertEqual(d.positions, previous.DESIGN.positions)
@@ -31,14 +31,14 @@ class ReferenceTests(unittest.TestCase):
         for name in ("compression_strength", "compression_knee"):
             with self.assertRaises(ValueError):
                 ref.parameters({name: .5})
-        for name, value in (("protection", 1.), ("repair_through", -.01), ("compression_density", -.61)):
+        for name, value in (("protection", 1.), ("compression_reach", -.01), ("compression_density", -.61)):
             with self.assertRaises(ValueError):
                 ref.parameters({name: value})
         mask = d.mask("aces")
         np.testing.assert_allclose(model.decode(d.origin, mask, d)[mask], ref.parameters()[mask], atol=1.e-10)
         for k in (0., .85, .99):
             for s in (0., .001, .5, .999, 1.):
-                output = dict(protection=k, repair_through=s, compression_density=-.6)
+                output = dict(protection=k, compression_reach=s, compression_density=-.6)
                 theta = ref.parameters(output)
                 z = d.origin.copy()
                 z[model.PROTECTION], z[model.COEFFICIENT], z[model.DENSITY] = k/.99, model.coefficient(k, s), 0.
@@ -51,7 +51,8 @@ class ReferenceTests(unittest.TestCase):
         self.assertIsNone(model.controls(d, ref.parameters(), "xyz")["output"])
         old = fit.provenance(previous.DESIGN, {"mode": "aces"}, (1., 1., 1.))
         new = fit.provenance(d, {"mode": "aces"}, (1., 1., 1.))
-        self.assertEqual(new["repair_coordinate"], "coefficient")
+        self.assertEqual(new["format_version"], 9)
+        self.assertEqual(new["compression_coordinate"], "coefficient")
         with self.assertRaisesRegex(ValueError, "changed"):
             fit.winner(d, "aces", {"provenance": old}, new)
 
@@ -74,9 +75,9 @@ class ReferenceTests(unittest.TestCase):
             np.testing.assert_allclose(replay, expected, atol=1.e-11)
             stack = ref.evaluate_stack(PIXELS, [edit, {}], space="ACEScg", gamut=gamut, output=fixtures.OUTPUT)
             np.testing.assert_allclose(stack, expected, atol=1.e-11)
-            off = ref.evaluate_stack(PIXELS, [], space="ACEScg", gamut=gamut, output={"repair_through": 0.})
+            off = ref.evaluate_stack(PIXELS, [], space="ACEScg", gamut=gamut, output={"compression_reach": 0.})
             np.testing.assert_array_equal(off, PIXELS)
-        request = ref.request(PIXELS, grades=[], space="ACEScg", gamut="ap1", output={"repair_through": 0.},
+        request = ref.request(PIXELS, grades=[], space="ACEScg", gamut="ap1", output={"compression_reach": 0.},
                               clip_negative=True)
         self.assertEqual(request["model"], ref.CODE)
         np.testing.assert_allclose(request["values"], np.maximum(PIXELS, 0.), atol=1.e-12)
@@ -90,7 +91,7 @@ class ReferenceTests(unittest.TestCase):
             points = np.concatenate((j[..., None], ab), axis=-1)
             for k, s in ((0., .01), (.8, 1.), (study.MATCHED_12, 1.), (.85, .5), (.85, 1.), (.99, 1.)):
                 for density in (-.6, 0., 1.):
-                    expected = study.repair(points, k, density, s, gamut, power=1.2)
+                    expected = study.compress(points, k, density, s, gamut, power=1.2)
                     actual = np.asarray(model.compress(points, k, density, s, gamut))
                     np.testing.assert_allclose(actual, expected, rtol=1.e-12, atol=1.e-11)
                     np.testing.assert_array_equal(np.sign(actual[..., 0]), np.sign(j))

@@ -2,9 +2,10 @@
 import math
 
 from . import jmh_contract
+from .jmh_legacy_output import KNEE_MAX, output_controls
 from .jmh_contract import (
     AB_TO_RESPONSE, CB_SCALE, CONES_TO_XYZ_D65, CR_SCALE, DENSITY_MAX, DENSITY_MIN, FL,
-    GAMMA, HUES, HUE_ANGLES, KNEE_MAX, MIN_HUE_GAP, MIN_SLOPE, MIN_TONE_GAP, OPPONENT_GAIN,
+    GAMMA, HUES, HUE_ANGLES, MIN_HUE_GAP, MIN_SLOPE, MIN_TONE_GAP, OPPONENT_GAIN,
     ORDER, REC709_LUMA, REFERENCE, SOURCE_LIMITS, TONING_NAMES, TO_AP1, TO_CONES,
     WARP_FIELDS, WHITE_RESPONSE, XYZ_D65_TO_CONES, linear_axes, neutral, nits, warp_name,
 )
@@ -34,7 +35,7 @@ REGIONAL_PEAK = neutral(REGIONAL_PEAK_NITS)
 
 
 def controls():
-    return jmh_contract.controls(DESTINATIONS, MAX_BLACK)
+    return jmh_contract.grade_controls(DESTINATIONS, MAX_BLACK) + output_controls()
 
 
 DEFAULTS = {c["name"]: c["default"] for c in controls()}

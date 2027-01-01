@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JMh scene repair · LUT-fit</title>
+<title>JMh scene gamut compression · LUT-fit</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f3f4ef;color:#192d32;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -33,7 +33,7 @@ small{display:block}footer{font-size:13px;color:#516366;margin-top:16px}
 </style>
 <main>
 <header>LUT-fit &ensp;/&ensp; Design study <button id="reset">Reset example</button></header>
-<h1>JMh scene repair</h1>
+<h1>JMh scene gamut compression</h1>
 <p>Hold lightness and hue fixed. Adjust how much colorfulness to preserve as a color approaches the working RGB boundary.</p>
 <section>
 <article>
@@ -46,7 +46,7 @@ small{display:block}footer{font-size:13px;color:#516366;margin-top:16px}
 <label for="k">Protection <output id="protected"></output></label>
 <input type="range" id="k" min="0" max="99" value="80">
 <p>Below this fraction of the cone, colors pass through unchanged.</p>
-<label for="a">Repair through <output id="amount"></output></label>
+<label for="a">Compression Reach <output id="amount"></output></label>
 <input type="range" id="a" min="0" max="100" value="100">
 <p id="help"></p>
 <div class="stats"><div><small>At 100% input</small><b id="edge"></b></div><div><small>At 125% input</small><b id="beyond"></b></div></div>
@@ -72,7 +72,7 @@ small{display:block}footer{font-size:13px;color:#516366;margin-top:16px}
 const table=__CAPACITY__;
 const el=id=>document.getElementById(id), val=id=>Number(el(id).value);
 const pct=x=>(100*x).toFixed(2)+'%';
-function repair(r,k,a){
+function compress(r,k,a){
   if (a===0 || r<=k) return r;
   const x=(r-k)/(1-k);
   return k+(r-k)/Math.sqrt(1+a*x*x);
@@ -92,9 +92,9 @@ function plot(k,a,match){
   s+=label(65,23,'Output M / B','start')+label(350,327,'Input M / B');
   const points=fn=>Array.from({length:571},(_,i)=>(i+65)+','+Y(fn(.4+i*1.2/570)).toFixed(2)).join(' ');
   s+='<defs><clipPath id="box"><rect x="65" y="35" width="571" height="247"/></clipPath></defs><g clip-path="url(#box)">';
-  for(const [fn,color,dash,w] of [[r=>pg(r,.65),'#7d8597','3 6',3],[r=>pg(r,match),'#c16336','9 6',3],[r=>repair(r,k,a),'#00715e','none',4]])
+  for(const [fn,color,dash,w] of [[r=>pg(r,.65),'#7d8597','3 6',3],[r=>pg(r,match),'#c16336','9 6',3],[r=>compress(r,k,a),'#00715e','none',4]])
     s+='<polyline points="'+points(fn)+'" stroke="'+color+'" stroke-width="'+w+'" stroke-dasharray="'+dash+'" fill="none"/>';
-  for(const r of [k,1]) s+='<circle cx="'+X(r)+'" cy="'+Y(repair(r,k,a))+'" r="5.5" fill="#00715e" stroke="white" stroke-width="2"/>';
+  for(const r of [k,1]) s+='<circle cx="'+X(r)+'" cy="'+Y(compress(r,k,a))+'" r="5.5" fill="#00715e" stroke="white" stroke-width="2"/>';
   el('graph').innerHTML=s+'</g>';
 }
 function update(){
@@ -102,19 +102,19 @@ function update(){
   // Only the slider travel is compacted. The actual parameter is the input M/B.
   const reach=s===1 ? Infinity : 1+.2*s/(1-s);
   const a=1-((1-k)/(reach-k))**2;
-  const edge=repair(1,k,a),match=1-(1-edge)/.75;
+  const edge=compress(1,k,a),match=1-(1-edge)/.75;
   el('protected').value=val('k')+'%';
   el('amount').value=s===1?'Full':s===0?'Off':pct(reach);
   el('a').setAttribute('aria-valuetext',el('amount').value);
   el('edge').textContent=pct(edge);
-  el('beyond').textContent=pct(repair(1.25,k,a));
-  el('help').textContent=s===1?'Full repair keeps every finite input inside the cone. The halfway setting repairs through 120%.':s===0?'The curve is the identity. No colors change.':'This input fraction maps to the boundary. More saturated colors can retain a negative RGB channel.';
+  el('beyond').textContent=pct(compress(1.25,k,a));
+  el('help').textContent=s===1?'Full compression keeps every finite input within the sampled capacity. Half travel maps 120% to the boundary.':s===0?'The curve is the identity. No colors change.':'This input fraction maps to the boundary. More saturated colors can retain a negative RGB channel.';
   el('caption').textContent='The dashed curve uses PG at full Strength with Knee '+match.toFixed(4)+
     (a===0?' in the limiting case.':' to match the same boundary value.')+' The shaded area exceeds the cone.';
   el('inputM').value=m.toFixed(1);
   el('hue').value=h+'°';
   el('rows').innerHTML=[['rec709','Rec.709'],['rec2020','Rec.2020'],['ap1','AP1']].map(([g,name])=>{
-    const limit=b[g][h],r=m/limit,y=repair(r,k,a);
+    const limit=b[g][h],r=m/limit,y=compress(r,k,a);
     return '<tr>'+[name,limit.toFixed(2),pct(r),pct(y),(y*limit).toFixed(2)].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
   }).join('');
   plot(k,a,match);

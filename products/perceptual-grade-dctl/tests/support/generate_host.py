@@ -32,7 +32,7 @@ float3 output_probe(float3 q) {{
     PGSettings s = {{}};
     s.mode = ui_mode;
     s.protection = ui_protection;
-    s.repairThrough = ui_repair_through;
+    s.compressionReach = ui_compression_reach;
     s.density = ui_compression_density;
     return pg_output_chart(q, s);
 }}

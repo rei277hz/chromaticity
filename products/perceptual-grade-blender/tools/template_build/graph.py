@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 from numbers import Real
 
-from ..kernel import pg013_spec as spec
+from ..kernel import pg014_spec as spec
 
 
 FLOAT_MAX = 3.4028234663852886e38
@@ -525,7 +525,7 @@ def _prune_unused(tree, output, *, retained_nodes=(), paired_groups=()):
 
 
 def build_group(prepared, tree_type="ShaderNodeTree", *, name="Perceptual Grade"):
-    """Build the complete PG 0.1.3 Grade node group."""
+    """Build the complete PG 0.1.4 Grade node group."""
     from .grade_graph import build_grade_group
 
     return build_grade_group(prepared, tree_type, name=name)

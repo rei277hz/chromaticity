@@ -3,7 +3,7 @@
 For Grade nodes, the Gizmo opens on the Linear vectorscope and has Linear,
 Warp, Tone, and Output tabs. Tone contains the Tone Curve and Appearance
 Distribution. A Grade Stack opens directly on Output, its only tab.
-The sidebar and the Gizmo edit the same PG 0.1.3 controls. Warp Hue and
+The sidebar and the Gizmo edit the same PG 0.1.4 controls. Warp Hue and
 Density run before Tone. Warp Exposure uses the hue after Toning and
 Saturation. Output runs once at the end of the consuming node.
 
@@ -20,8 +20,8 @@ separately, as do Tone and Appearance.
 The circular arrow next to Close resets the current Gizmo page in one undo
 step. Linear owns Exposure, including edits made on the Tone background.
 Warp owns Toning and the Warp controls. Tone owns all Tone landmarks,
-the two contrasts, Black Level and Appearance. Output owns Strength,
-Knee, Density and Clip Negative.
+the two contrasts, Black Level and Appearance. Output owns Gamut Compression,
+Protection, Compression Reach, Compression Density and Clip Negative.
 
 ## Tone Curve
 
@@ -120,7 +120,10 @@ likely neutral cluster. It chooses the strongest supported density peak
 consistent with that estimate. When the image offers too little edge or cluster
 support, a Gray-World fallback represents the image as a whole. A black capture
 offers no white drag. The gesture holds up to 256 representative pixels from
-the current analysis and edits only `source_x` and `source_y`. A click or movement
+the current analysis and edits only `source_x` and `source_y`. It estimates their
+motion after the same Gamut Compression and negative-channel clipping settings
+used to draw the plot. Individual colors may move in different directions.
+A click or movement
 below three UI-scaled pixels leaves the settings untouched. Release confirms one
 undo step. With Auto Key enabled, a per-node Grade keys changed coordinates
 at the press frame. Escape, right-click, a frame or source change, or switching
@@ -292,18 +295,22 @@ Fully transparent samples, nonfinite samples, and undefined chromaticities
 such as black contribute no trace. A count reports defined samples outside
 the plotted rectangle. The plot shows chromaticity and omits intensity.
 
-Three horizontal controls beside the plot adjust [Output](kernel/OUTPUT.md).
-The default settings preserve signed RGB.
+The [Output](kernel/OUTPUT.md) footer has three switches. **Compression** starts enabled and controls
+the three horizontal sliders beside the plot. Turning it off dims and locks
+the sliders in the Gizmo and sidebar, retaining their values. If compression is
+disabled during a slider drag, the drag is canceled. **Clip Negative** and
+**Affected Only** work independently of compression. Both start off.
 
-- **Compression Strength** blends from open chroma at zero to the full
-  shoulder at one.
-- **Compression Knee** sets where the shoulder starts as a fraction of
-  local gamut capacity at the input lightness. The default is 0.65.
+- **Protection** sets the fraction of local capacity that bypasses compression.
+  It defaults to 0.85 and ranges from 0 to 0.99.
+- **Compression Reach** controls which input chroma maps to the boundary.
+  Zero bypasses compression. At 0.5 an input at 120% of capacity maps to the
+  boundary. The default 1 reaches arbitrarily far outside the gamut.
 - **Compression Density** ranges from −0.600 to +1.000.
   The neutral notch at zero sits 37.5% of the way along the rail. Positive
   values darken the affected colors and negative ones brighten them. The
   compressed fraction of gamut capacity stays fixed as lightness changes.
-- **Clip Negative** optionally clamps negative RGB channels after compression.
+- **Clip Negative** clamps negative RGB channels after any compression.
 
 The white notch on each rail marks its default. Press **R** during a
 drag to return to that value. Escape or right-click restores the original
@@ -319,7 +326,7 @@ the working space. Entries remain open-range.
 ### Inspecting affected pixels
 
 **Affected Only** starts off. Enable it to isolate pixels that the current
-Output settings change. With Strength at zero and Clip Negative off,
+Output settings change. With Compression and Clip Negative off,
 the diagram is empty. With compression or clipping active, it shows the
 resulting colors of the changed pixels. The selected node's live preview
 shows black at unaffected pixels, preserving alpha. Other nodes

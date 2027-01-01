@@ -41,7 +41,7 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(pixel["scalar_ops"], sum(pixel["counts"].values()))
                 warp_limits = (71, 152, 124) if tree == "CompositorNodeTree" else (80, 163, 139)
                 for key, limit, warp_limit, extra in zip(
-                        ("scalar_ops", "cpu", "gpu"), (ops, cpu, gpu), warp_limits, (315, 537, 441), strict=True):
+                        ("scalar_ops", "cpu", "gpu"), (ops, cpu, gpu), warp_limits, (316, 581, 457), strict=True):
                     self.assertGreater(pixel[key], 0)
                     self.assertLessEqual(pixel[key] - output[key] - warp[key], limit)
                     self.assertLessEqual(warp[key], warp_limit)
@@ -135,7 +135,8 @@ class PackageTests(unittest.TestCase):
                 "features/grade/policy/conversion.py",
                 "features/grade/policy/node.py",
                 "kernel/__init__.py",
-                "kernel/pg013_spec.py",
+                "kernel/pg014_spec.py",
+                "kernel/jmh_open_grade.py",
                 "kernel/jmh_contract.py",
                 "kernel/pg012_capacity.py",
                 "kernel/prepare.py",
@@ -182,6 +183,8 @@ class PackageTests(unittest.TestCase):
             self.assertNotIn(b"PG_OT_start_drag_trace", nodes_source)
             self.assertNotIn(b"PG_OT_stop_drag_trace", nodes_source)
             self.assertNotIn(b"draw_trace_menu", nodes_source)
+            self.assertNotIn("kernel/pg013_spec.py", names)
+            self.assertNotIn("kernel/jmh_legacy_output.py", names)
             self.assertNotIn("kernel/output_boundary.npz", names)
             self.assertIn("kernel/output.py", names)
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())

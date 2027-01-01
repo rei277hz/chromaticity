@@ -149,7 +149,7 @@ def _balance_convention(nodes, node, assert_grade_current):
     controls.cr_balance, controls.yb_balance = 1., -1.
     settings = nodes._raw_grade_settings(owner, "Linear Rec.709")
     assert settings.linear.balance == (controls.cr_balance, controls.yb_balance)
-    sliders = settings.pg013_controls()
+    sliders = settings.pg014_controls()
     assert (sliders["cr_balance"], sliders["yb_balance"]) == (1., -1.)
     snapshot = dict(zip(nodes._LINEAR_FIELDS, map(float.fromhex, nodes._snapshot_values(settings))))
     assert (snapshot["cr_balance"], snapshot["yb_balance"]) == (1., -1.)
@@ -163,7 +163,7 @@ def _balance_convention(nodes, node, assert_grade_current):
 def _regional_and_tone_limits(nodes, node, assert_grade_current):
     owner = node if nodes._is_per_node_grade_node(node) else node.pg_grade
     controls = nodes._grade_controls(owner)
-    assert nodes._output_settings(node).compression_knee == .65
+    assert nodes._output_settings(node).protection == .85
     assert not any(hasattr(controls, name) for name in nodes._OUTPUT_FIELDS if owner != node)
     controls.shadow_saturation = 2.
     controls.highlight_saturation = -2.
@@ -231,7 +231,8 @@ def _round_trip(nodes, tree, assert_grade_current):
         original_grade.pg_settings.toning_a_1 = 0.25
         original_grade.pg_settings.warp_exposure_stops_0 = 0.0625
     shared.clip_negative = True
-    shared.compression_strength = .75
+    shared.compression_enabled = False
+    shared.compression_reach = .75
     controls = original_grade.pg_settings
     projected = nodes.project_warp(nodes._warp_settings(controls), active_field="radial_hue_offset",
                                    active_index=0, requested=75.0)
@@ -245,7 +246,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     expected = _settings(nodes, original_grade)
     other = nodes.create_node(tree)
     other.pg_grade = original_grade
-    assert not other.clip_negative and other.compression_strength == 0.
+    assert not other.clip_negative and other.compression_enabled and other.compression_reach == 1.
     parent = tree.nodes.new("NodeFrame")
     shared.parent = parent
     shared.location = (25.0, -75.0)
@@ -287,7 +288,7 @@ def _round_trip(nodes, tree, assert_grade_current):
     assert nodes.PG_OT_convert_grade.execute(operator, context) == {"FINISHED"}, errors
     local = tree.nodes[original_name]
     assert nodes._is_per_node_grade_node(local)
-    assert local.clip_negative and local.compression_strength == .75
+    assert local.clip_negative and not local.compression_enabled and local.compression_reach == .75
     assert_subtract_inputs(local)
     assert _edges(tree) == original_edges
     _assert_values(_settings(nodes, local), expected)
@@ -523,9 +524,10 @@ def prepare_persistence(nodes, trees):
         shared.pg_grade.pg_linear.exposure = 0.4375
         shared.pg_grade.pg_tone.toe_lift_ev = -1
         shared.pg_grade.pg_settings.saturation_contrast = 0.625
-        shared.compression_strength = .625
+        shared.compression_enabled = False
+        shared.compression_reach = .625
         local = nodes.convert_grade_node(shared, "NODE")
-        assert local.compression_strength == .625
+        assert not local.compression_enabled and local.compression_reach == .625
         local.name = "Saved converted animated Grade"
         assert local.keyframe_insert(data_path="exposure", frame=frame)
         local.exposure = 1.4375
@@ -540,10 +542,10 @@ def prepare_persistence(nodes, trees):
         local = nodes.create_per_node_node(tree)
         local.exposure = -0.625
         local.toe_lift_ev = 2
-        local.compression_knee = .375
+        local.protection = .375
         local.clip_negative = True
         shared = nodes.convert_grade_node(local, "DATABLOCK")
-        assert shared.clip_negative and shared.compression_knee == .375
+        assert shared.clip_negative and shared.compression_enabled and shared.protection == .375
         shared.name = "Saved converted static Grade"
         fixtures.append({
             "tree": tree.name, "node": shared.name, "type": shared.bl_idname,

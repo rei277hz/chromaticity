@@ -1,8 +1,8 @@
-"""Native PG 0.1.3 Grade graphs driven by two parameter banks."""
+"""Native PG 0.1.4 Grade graphs driven by two parameter banks."""
 
 import math
 
-from ..kernel import pg013_spec as spec
+from ..kernel import pg014_spec as spec
 from .graph import Graph, AppearanceSockets, BuiltGrade, TREE_TYPES, count_nodes, _prune_unused
 from .compositor_output import finite_color
 from .output_graph import add_output_inputs, apply_output
@@ -27,7 +27,7 @@ from ..kernel.grade_bindings import (
 
 
 class ParameterGraph(Graph):
-    """Evaluate the PG 0.1.3 stages using sampled Grade parameters."""
+    """Evaluate the PG 0.1.4 stages using sampled Grade parameters."""
 
     def _state(self, j, a, b):
         return AppearanceSockets(j, a, b, self.hypot(a, b))

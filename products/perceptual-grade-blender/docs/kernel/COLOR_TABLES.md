@@ -1,4 +1,4 @@
-# PG 0.1.3 Grade parameters
+# PG 0.1.4 Grade parameters
 
 Each of the two Grade banks contains one 512 × 1 RGBA32F image of
 8,192 bytes. Schema 31 packs an exact Tone spline and the parameters

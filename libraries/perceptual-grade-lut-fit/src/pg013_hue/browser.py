@@ -1,4 +1,4 @@
-"""Offline desktop and phone exercises for the review packet and repair explorer."""
+"""Offline desktop and phone exercises for the review packet and gamut compression explorer."""
 import argparse
 import os
 from pathlib import Path

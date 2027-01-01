@@ -502,9 +502,15 @@ def scenario():
 
     def track_scope_publication(key, event, **kwargs):
         effects = original_scope_dispatch(key, event, **kwargs)
-        if key == scope_editor_key and effects.publish:
+        # A retained trace can publish while a newer Grade is already in RNA.
+        # Attribute only the demanded result, using the snapshot that produced it.
+        if (key == scope_editor_key and effects.publish
+                and scheduler_runtime._scope_state(key).published_for_demand):
             timestamp = time.monotonic()
-            settings_signature = nodes._settings_signature_for(shared)
+            settings = scheduler_runtime.payloads[key].settings
+            settings_signature = nodes._signature(
+                shared.id_data.bl_idname, nodes._snapshot_values(settings), settings.space,
+            )
             scope_publications.append({
                 "settings_signature": settings_signature,
                 "generation": event.ticket_generation,
@@ -628,7 +634,9 @@ def scenario():
         assert nodes._gesture_token(window.as_pointer()) is not None, (
             label, "Linear Gizmo drag ended before the plot update",
         )
-        while measure["published_at_ns"] is None:
+        # A dependency notification can invalidate the display between the
+        # publication callback and this timer. Wait for both receipts.
+        while measure["published_at_ns"] is None or not current():
             ticket = runtime.demand(scope_editor_key)
             preparation = nodes._preparation_runtime
             with preparation._host_lock:
@@ -692,7 +700,7 @@ def scenario():
             )
             assert nodes._gesture_token(window.as_pointer()) is not None
             yield 0.01
-        assert current(), (label, "the current Grade has no published trace")
+        assert runtime.payloads[scope_editor_key].settings == pointer.settings(shared), label
         ticket = runtime.demand(scope_editor_key)
         samples = runtime._cached_samples(ticket.capture_signature)
         settings = pointer.settings(shared)
@@ -841,10 +849,29 @@ def scenario():
         "Shared Shader scope did not plot both chroma samples before source-white drag",
     )
 
+    def check_mixed_trace(before, edited, target, delta):
+        # Compression can move red and blue in different directions. The gesture
+        # steers the weighted target selected on press, not the brightest bin.
+        pixels = np.column_stack((target.rgb, np.ones(len(target.weights))))
+        to_rec709 = scope_analysis.linear_to_rec709(edited.space)
+
+        def position(settings):
+            rgb = expected_grade.analyze(settings, pixels)[0]
+            cb, cr = scope_analysis._project(rgb[:, :3], np.eye(3), to_rec709)
+            return target.weights @ np.column_stack((cb, cr))
+
+        movement = position(edited) - position(before)
+        assert movement @ delta > 0, ("mixed target moved against drag", movement, delta)
+        ticket = scheduler_runtime.demand(scope_editor_key)
+        samples = scheduler_runtime._cached_samples(ticket.capture_signature)
+        processed = expected_grade.analyze(edited, samples)[0]
+        expected = scope_analysis.analyze(processed, np.eye(3), edited.space)
+        np.testing.assert_allclose(state().rgba, expected, rtol=0., atol=1e-5)
+
     captures = len(capture_jobs)
     baseline = pointer.settings(grade)
     checkpoint("native shared Shader drag")
-    xy = yield from pointer.drag(shared, (-24, 20))
+    xy = yield from pointer.drag(shared, (-24, 20), check_mixed_trace=check_mixed_trace)
     assert (shared.pg_grade.pg_linear.source_x, shared.pg_grade.pg_linear.source_y) == xy
     assert pointer.settings(grade) == baseline
     assert len(capture_jobs) == captures, "Shared Shader drag recaptured unchanged inputs"

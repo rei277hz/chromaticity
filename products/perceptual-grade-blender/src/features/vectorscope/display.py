@@ -7,7 +7,7 @@ import numpy as np
 from ... import localization
 from ...color_core import linear as color_linear
 from ...kernel.settings import OutputSettings
-from ...kernel.pg013_spec import HUES, LIMITS, TONING_NAMES
+from ...kernel.pg014_spec import HUES, LIMITS, TONING_NAMES
 from ...kernel.tone_ui import TONE_EDITABLE_KNOTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES
 from . import (appearance_scope, distribution_geometry, geometry, output_geometry,
@@ -699,13 +699,13 @@ def _draw_warp(box, state, key, warp, toning, anchor, family, *, active_ring=Non
 
 def _draw_output_controls(box, settings, active_control, scale):
     for field, (x, y, width, height) in box["output_sliders"].items():
-        active = active_control == field
-        color = _PALETTE["C" if active else "orange"]
+        active = settings.compression_enabled and active_control == field
+        color = _PALETTE["C" if active else "orange" if settings.compression_enabled else "outline"]
+        label_color = _PALETTE["text" if settings.compression_enabled else "muted"]
         value = getattr(settings, field)
         label = localization.tr(("gizmo." if width < 160 * scale else "property.") + field)
-        digits = 5 if field == "compression_knee" and value >= .9995 else 3
-        _text(label, x, y + height * .52, 9 * scale, _PALETTE["text"], width - 44 * scale)
-        _text(f"{value:.{digits}f}", x + width, y + height * .52, 9 * scale, color,
+        _text(label, x, y + height * .52, 9 * scale, label_color, width - 44 * scale)
+        _text(f"{value:.3f}", x + width, y + height * .52, 9 * scale, color,
               44 * scale, align=1.)
         rail_y = y + height * .25
         thumb = x + width * output_geometry.position(field, value)
@@ -713,7 +713,7 @@ def _draw_output_controls(box, settings, active_control, scale):
         _lines(((x, rail_y), (x + width, rail_y)), _PALETTE["outline"], 3 * scale)
         _lines(((default, rail_y), (thumb, rail_y)), color, 2 * scale)
         _lines(((default, rail_y - 4 * scale), (default, rail_y + 4 * scale)),
-               _PALETTE["text"], scale)
+               label_color, scale)
         _circle((thumb, rail_y), (4. if active else 3.) * scale, color, 2 * scale)
 
 
@@ -770,10 +770,12 @@ def _draw_output(box, state, key, controls, active_control):
     marker = min(scale, width / 128.)
     _circle(screen(white), 4 * marker, _PALETTE["text"], 1.5 * scale)
     _draw_output_controls(box, settings, active_control, scale)
-    for name, active in (("clip_negative", settings.clip_negative), ("affected_only", inspecting)):
+    for name in output_geometry.BUTTONS:
+        active = inspecting if name == "affected_only" else getattr(settings, name)
         bx, by, bw, bh = box[name]
         _fill(box[name], _PALETTE["blue" if active else "header"])
-        _text(localization.tr("property." + name), bx + bw * .5, by + bh * .3,
+        label = "gizmo.compression_enabled" if name == "compression_enabled" else "property." + name
+        _text(localization.tr(label), bx + bw * .5, by + bh * .3,
               10 * scale, _PALETTE["text"], bw - 8 * scale, align=.5)
 
 

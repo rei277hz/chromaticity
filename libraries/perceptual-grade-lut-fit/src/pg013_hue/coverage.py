@@ -88,7 +88,7 @@ def scene(rgb, q, controls, rgc):
 
 
 def treatment(rgb, q, out):
-    # Evaluate protected colors separately from those needing repair.
+    # Evaluate protected colors separately from those needing compression.
     j = q[..., 0]
     valid = (np.abs(rgb).max(-1) > 1.e-7) & (j > 0.) & (j <= c.spec.neutral(10000.))
     inside = ~outside(rgb) & valid
@@ -167,7 +167,7 @@ def run(inputs, output, display, notices):
               "The last five columns use M divided by local PG AP1 capacity at the same J and hue, "
               "only for 0 < J ≤ the neutral J at 10,000 nits. The knee is 0.65. "
               "All EXR measurements and previews use the stored data window at source exposure.", "",
-              "## Preservation and repair in AP1", "",
+              "## Preservation and compression in AP1", "",
               "Retention is the median M′/M for already in-gamut chromatic pixels (M > 0.1 J). "
               "Residual counts refer only to pixels originally outside AP1. Both measures exclude black "
               "and use the same positive, practical J range as the capacity measurements. These figures "

@@ -1,4 +1,4 @@
-"""Scene repair is an Output-only change. Test it independently of all render inputs."""
+"""Gamut compression is an Output-only change. Test it independently of all render inputs."""
 import unittest
 
 import numpy as np
@@ -7,7 +7,7 @@ from color_tools.perceptual_grade_lut_fit import linear, pg013_reference as stan
 from color_tools.perceptual_grade_lut_fit.pg013_repair import model as m, study
 
 
-class SceneRepairTest(unittest.TestCase):
+class SceneCompressionTest(unittest.TestCase):
     def test_reach_and_protection(self):
         for p in m.POWERS.values():
             for k in (0., .8, .99):
@@ -35,14 +35,14 @@ class SceneRepairTest(unittest.TestCase):
             for d in study.DENSITIES:
                 expected = np.asarray(m.pg.compress(q, m.HIGH_KNEE, d, 1., g))
                 for k, p in ((.8, 2.), (m.MATCHED_12, 1.2)):
-                    out = np.asarray(m.repair(q, k, d, 1., g, power=p))
+                    out = np.asarray(m.compress(q, k, d, 1., g, power=p))
                     np.testing.assert_allclose(out, expected, atol=1.e-11)
                     np.testing.assert_array_equal(np.sign(out[:, 0]), np.sign(j))
                     np.testing.assert_allclose(out[:, 1:], unit * (1.-m.EDGE_LOSS) *
                                                np.asarray(m.pg.capacity(h, out[:, 0], g))[:, None], atol=1.e-11)
-                    np.testing.assert_array_equal(m.repair(q, k, d, 0., g, power=p), q)
+                    np.testing.assert_array_equal(m.compress(q, k, d, 0., g, power=p), q)
             zero = [[0., 20., -4.], [0., 0., 0.]]
-            np.testing.assert_array_equal(m.repair(zero, .8, -.4, 1., g, power=2.), np.zeros((2, 3)))
+            np.testing.assert_array_equal(m.compress(zero, .8, -.4, 1., g, power=2.), np.zeros((2, 3)))
 
     def test_api_parity_and_isolation(self):
         pixels = np.array([[1., -.09, .01], [-.1, .1, .2], [.1, .1, .1], [0., 0., 0.]])
@@ -56,8 +56,8 @@ class SceneRepairTest(unittest.TestCase):
             np.testing.assert_allclose(api.evaluate_ap1(expected, edits, inverse=True), pixels, atol=2.e-8)
             controls = dict(compression_density=-.4)
             if name != m.HIGH:
-                controls.update(protection=.72, repair_through=.75)
-                for settings in ({"protection": 1.}, {"repair_through": -.1}, {"compression_strength": 1.}):
+                controls.update(protection=.72, compression_reach=.75)
+                for settings in ({"protection": 1.}, {"compression_reach": -.1}, {"compression_strength": 1.}):
                     with self.assertRaises(ValueError):
                         api.parameters(settings)
             actual = api.slider_values(api.parameters(controls))

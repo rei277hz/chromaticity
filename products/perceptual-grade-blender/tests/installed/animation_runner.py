@@ -273,12 +273,16 @@ scene.tool_settings.use_keyframe_insert_auto = False
 
 stack = nodes.create_stack_node(material.node_tree)
 # Output belongs to the Stack, even with no entry selected.
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
+assert stack.compression_enabled
+stack.compression_enabled = False
+assert nodes._begin_gizmo_gesture(window_key, stack, ("compression_reach",)) is None
+stack.compression_enabled = True
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_reach",))
 assert output_token is not None
-assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (2.5,))
-assert stack.compression_strength == 1.
+assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (-2.5,))
+assert stack.compression_reach == 0.
 nodes._cancel_color_gesture(window_key, output_token)
-assert stack.compression_strength == 0.
+assert stack.compression_reach == 1.
 stack.clip_negative = True
 assert nodes._reset_gizmo_page(window_key, stack, "OUTPUT")
 assert nodes._output_settings(stack) == nodes.OutputSettings()
@@ -286,19 +290,23 @@ first_grade = nodes._make_grade()
 second_grade = nodes._make_grade()
 for grade in (first_grade, first_grade, second_grade):
     stack.pg_stack_entries.add().grade = grade
-output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_strength",))
+assert stack.compression_enabled
+output_token = nodes._begin_gizmo_gesture(window_key, stack, ("compression_reach",))
 assert nodes._edit_gizmo_gesture(window_key, output_token, stack, (.5,))
 stack.pg_active_index = 2
 assert nodes._end_color_gesture(window_key, output_token, stack)
-assert nodes._scope_output_settings(stack)[1].compression_strength == .5
-assert not hasattr(first_grade.pg_settings, "compression_strength")
+assert nodes._scope_output_settings(stack)[1].compression_reach == .5
+assert not hasattr(first_grade.pg_settings, "compression_reach")
 shared = nodes.create_node(material.node_tree)
 shared.pg_grade = first_grade
-output_token = nodes._begin_gizmo_gesture(window_key, shared, ("compression_strength",))
+assert shared.compression_enabled
+output_token = nodes._begin_gizmo_gesture(window_key, shared, ("compression_reach",))
 assert nodes._edit_gizmo_gesture(window_key, output_token, shared, (.25,))
-assert shared.compression_strength == .25 and stack.compression_strength == .5
-nodes._cancel_color_gesture(window_key, output_token)
-assert shared.compression_strength == 0.
+assert shared.compression_reach == .25 and stack.compression_reach == .5
+shared.compression_enabled = False
+assert nodes._gesture_token(window_key) is None
+assert shared.compression_reach == 1.
+assert not nodes._edit_gizmo_gesture(window_key, output_token, shared, (.1,))
 material.node_tree.nodes.remove(shared)
 first_grade.pg_settings.toning_a_0 = -1.0
 for next_index in (1, 2):

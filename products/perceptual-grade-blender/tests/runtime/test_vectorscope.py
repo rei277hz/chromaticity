@@ -1294,10 +1294,11 @@ class VectorscopeTests(unittest.TestCase):
         result = executor.complete()
         self.assertFalse(runtime.poll())
         self.assertEqual(self.observe(runtime, node).status, "current")
-        receipt, target, settings = runtime.begin_white_drag(1, node, frame=self.FRAME)
+        receipt, target, settings, output = runtime.begin_white_drag(1, node, frame=self.FRAME)
         self.assertIs(target, result.white_target)
         self.assertEqual(settings, self._grade_settings)
-        drag = self.white_drag.WhiteDrag.from_target(target, settings)
+        self.assertEqual(output, self.kernel.OutputSettings())
+        drag = self.white_drag.WhiteDrag.from_target(target, settings, output)
         self.assertIsNotNone(drag)
         moved = drag.move(settings.linear.source_xy, 10., 0., 300.)
         self.assertNotEqual(moved, settings.linear.source_xy)
@@ -1312,7 +1313,7 @@ class VectorscopeTests(unittest.TestCase):
         self.assertTrue(current())
         self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
         self._grade_settings = settings
-        for output in (self.kernel.OutputSettings(compression_strength=.5),
+        for output in (self.kernel.OutputSettings(compression_reach=.5, protection=.3),
                        self.kernel.OutputSettings(clip_negative=True)):
             with patch.object(runtime, "output_settings", return_value=output):
                 self.assertFalse(current())
@@ -3549,7 +3550,7 @@ class VectorscopeTests(unittest.TestCase):
                 positions = scope.lightness_position(np.linspace(0., maximum, 1025), peak_j)
                 self.assertTrue((np.diff(positions) > 0.).all())
         self.assertEqual(float(scope.saturation_position(0.)), 0.)
-        pivot = self.kernel.pg013_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg014_spec.SATURATION_PIVOT
         samples = np.array([0., pivot / 2., pivot, pivot * 2., np.inf])
         positions = np.linspace(0., 1., 5)
         np.testing.assert_allclose(scope.saturation_position(samples), positions)
@@ -3560,7 +3561,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_saturation_axis_is_reciprocal_and_has_an_algebraic_pointer_inverse(self):
         scope = self.appearance_scope
-        pivot = self.kernel.pg013_spec.SATURATION_PIVOT
+        pivot = self.kernel.pg014_spec.SATURATION_PIVOT
         raw = pivot * np.geomspace(1.e-7, 1.e7, 401)
         expected = .5 * (1. + (raw - pivot) / np.hypot(raw - pivot, np.sqrt(1.5 * raw * pivot)))
         points = scope.saturation_position(raw)
@@ -3577,7 +3578,7 @@ class VectorscopeTests(unittest.TestCase):
         pixels = np.array([[-.01, .1, .005, .3], [4., .1, .7, 1.], [.01, .015, .02, .5]])
         grade = self.kernel.prepare(settings)
         params, result = pack(grade).pixels, grade.forward_rgb(pixels)
-        raw = self.kernel.pg013_spec.SATURATION_PIVOT
+        raw = self.kernel.pg014_spec.SATURATION_PIVOT
         before = scope.saturation_position(raw)
         with patch.object(scope, "SATURATION_PIVOT", 2. * raw):
             self.assertNotEqual(scope.saturation_position(raw), before)
@@ -3633,7 +3634,7 @@ class VectorscopeTests(unittest.TestCase):
 
     def test_retained_trace_rescales_to_new_peak(self):
         scope = self.appearance_scope
-        low, high = (self.kernel.pg013_spec.neutral(nits) / 100.
+        low, high = (self.kernel.pg014_spec.neutral(nits) / 100.
                      for nits in (500, 4000))
         for old, new in ((low, high), (high, low)):
             with self.subTest(old=old, new=new):
@@ -3768,13 +3769,14 @@ class VectorscopeTests(unittest.TestCase):
                             [0., 0., 0., 1.]]], dtype=np.float64)
         for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
             settings = self.kernel.Settings(space=space)
-            for output in (self.kernel.OutputSettings(),
-                           self.kernel.OutputSettings(clip_negative=True),
-                           self.kernel.OutputSettings(.8, .5, -.25)):
+            for output in (self.kernel.OutputSettings(), self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(compression_enabled=False, clip_negative=True),
+                           self.kernel.OutputSettings(compression_reach=.8,
+                                                      protection=.5, compression_density=-.25)):
                 with self.subTest(space=space, output=output):
                     opened = self.kernel.prepare(settings).forward_rgb(pixels)
                     _, mapped, affected = self.kernel.inspect_output_rgb(opened, output, space)
-                    self.assertEqual(bool(affected[0, 0]), output != self.kernel.OutputSettings())
+                    self.assertEqual(bool(affected[0, 0]), output.compression_enabled or output.clip_negative)
                     self.assertFalse(affected[0, 1])
                     for inspecting in (False, True):
                         result = self.runtime._analyze_pixels(
@@ -3867,7 +3869,7 @@ class VectorscopeTests(unittest.TestCase):
     def test_toning_shadows_drag_uses_the_model_anchors(self):
         geometry = self.warp_geometry
         point = (0., float(geometry.saturation_position(1.)))
-        spec = self.kernel.pg013_spec
+        spec = self.kernel.pg014_spec
         shadow = geometry.center_values(0, point)
         low = geometry.center_values(1, point)
         np.testing.assert_allclose(shadow, (spec.neutral(203. * 2.**-9.5), 0.), atol=1.e-12)
@@ -4429,7 +4431,7 @@ class VectorscopeTests(unittest.TestCase):
     def white_drag_model(self, rgba, settings, space="Linear Rec.709"):
         target = self.white_target(rgba, settings, space)
         return self.white_drag.WhiteDrag.from_target(
-            target, self.kernel.Settings(linear=settings, space=space),
+            target, self.kernel.Settings(linear=settings, space=space), self.kernel.OutputSettings(),
         )
 
     def test_white_target_picks_cast_cluster_over_denser_colored_peak(self):
@@ -4510,6 +4512,33 @@ class VectorscopeTests(unittest.TestCase):
                     self.assertGreater(float(np.array((cb[0], cr[0])) @ direction), 0.0)
                     np.testing.assert_allclose(point, self.kernel.project_source_white(point), atol=1e-12)
 
+    def test_white_drag_steers_the_same_output_colors_as_the_plot(self):
+        rgba = np.array([[[.22, -.006, .03, .4], [.01, .025, .19, .6]]])
+        for space in ("Linear Rec.709", "Linear Rec.2020", "ACEScg"):
+            settings = self.kernel.Settings(space=space)
+            for output in (self.kernel.OutputSettings(),
+                           self.kernel.OutputSettings(compression_enabled=False),
+                           self.kernel.OutputSettings(compression_enabled=False, clip_negative=True),
+                           self.kernel.OutputSettings(protection=.5, compression_reach=.75,
+                                                      compression_density=.4)):
+                with self.subTest(space=space, output=output):
+                    target = self.runtime._analyze_pixels(
+                        settings, rgba, stage="LINEAR", output_settings=output,
+                    ).value.white_target
+                    drag = self.white_drag.WhiteDrag.from_target(target, settings, output)
+                    self.assertIsNotNone(drag)
+                    pixels = np.column_stack((target.rgb, np.ones(len(target.weights))))
+                    for xy in (settings.linear.source_xy, (.32, .33)):
+                        grade = self.kernel.prepare(replace(settings, linear=replace(
+                            settings.linear, source_xy=xy,
+                        )))
+                        final = self.kernel.output_rgb(grade.forward_rgb(pixels), output, space)
+                        cb, cr = self.analysis._project(
+                            final[:, :3], np.eye(3), self.analysis.linear_to_rec709(space),
+                        )
+                        expected = target.weights @ np.column_stack((cb, cr))
+                        np.testing.assert_allclose(drag._position(xy), expected, atol=1e-12, rtol=0.)
+
     def test_white_drag_freezes_cohort_and_excludes_isolated_outlier(self):
         space = "Linear Rec.709"
         settings = self.kernel.LinearSettings()
@@ -4522,7 +4551,7 @@ class VectorscopeTests(unittest.TestCase):
         np.testing.assert_allclose(target.rgb[:, 0], target.rgb[:, 1])
         np.testing.assert_allclose(target.rgb[:, 1], target.rgb[:, 2])
         drag = self.white_drag.WhiteDrag.from_target(
-            target, self.kernel.Settings(linear=settings, space=space),
+            target, self.kernel.Settings(linear=settings, space=space), self.kernel.OutputSettings(),
         )
         self.assertIsNotNone(drag)
         expected = drag.move(settings.source_xy, 15, 10, 200)

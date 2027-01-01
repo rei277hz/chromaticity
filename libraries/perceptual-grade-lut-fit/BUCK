@@ -29,6 +29,8 @@ export_file(name = "a02_spec_source", src = "src/a02_spec.py", visibility = ["PU
 export_file(name = "pg01_spec_source", src = "src/pg01_spec.py", visibility = ["PUBLIC"])
 export_file(name = "pg012_spec_source", src = "src/pg012_spec.py", visibility = ["PUBLIC"])
 export_file(name = "pg013_spec_source", src = "src/pg013_spec.py", visibility = ["PUBLIC"])
+export_file(name = "pg014_spec_source", src = "src/pg014_spec.py", visibility = ["PUBLIC"])
+export_file(name = "jmh_open_grade_source", src = "src/jmh_open_grade.py", visibility = ["PUBLIC"])
 export_file(name = "jmh_contract_source", src = "src/jmh_contract.py", visibility = ["PUBLIC"])
 export_file(name = "pg01_layout28", src = "pg01_layout28.json")
 
@@ -49,10 +51,24 @@ python_library(
 )
 
 python_library(
+    name = "jmh_open_grade",
+    srcs = {"jmh_open_grade.py": "src/jmh_open_grade.py"},
+    base_module = _PACKAGE,
+    deps = [":jmh_contract"],
+)
+
+python_library(
+    name = "jmh_legacy_output",
+    srcs = {"jmh_legacy_output.py": "src/jmh_legacy_output.py"},
+    base_module = _PACKAGE,
+    deps = [":jmh_contract"],
+)
+
+python_library(
     name = "pg014_spec",
     srcs = {"pg014_spec.py": "src/pg014_spec.py"},
     base_module = _PACKAGE,
-    deps = [":pg013_spec"],
+    deps = [":jmh_open_grade"],
     visibility = ["PUBLIC"],
 )
 
@@ -60,7 +76,7 @@ python_library(
     name = "pg013_spec",
     srcs = {"pg013_spec.py": "src/pg013_spec.py"},
     base_module = _PACKAGE,
-    deps = [":jmh_contract"],
+    deps = [":jmh_open_grade", ":jmh_legacy_output"],
     visibility = ["PUBLIC"],
 )
 
@@ -68,7 +84,7 @@ python_library(
     name = "pg012_spec",
     srcs = {"pg012_spec.py": "src/pg012_spec.py"},
     base_module = _PACKAGE,
-    deps = [":jmh_contract"],
+    deps = [":jmh_contract", ":jmh_legacy_output"],
     visibility = ["PUBLIC"],
 )
 
@@ -300,6 +316,7 @@ source_tree(
 alias(name = "pg01_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
 alias(name = "pg012_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
 alias(name = "pg013_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
+alias(name = "pg014_sources", actual = ":a02_sources", visibility = ["PUBLIC"])
 
 python_library(
     name = "a02_spec",

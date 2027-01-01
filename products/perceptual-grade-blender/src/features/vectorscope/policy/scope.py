@@ -173,11 +173,11 @@ def warp_trace(same_source: bool, held: Optional[int], band: Optional[int]) -> b
 
 def drag_binding(same_target: bool, same_stage: bool, same_frame: bool,
                  white_current: bool, output_space: Optional[str],
-                 current_space: Optional[str]) -> bool:
-    """Output drags also require the original working space."""
+                 current_space: Optional[str], compression_enabled: bool) -> bool:
+    """Only active compression sliders can drag, in their original working space."""
     if not (same_target and same_stage and same_frame and white_current):
         return False
-    return output_space is None or current_space == output_space
+    return output_space is None or (compression_enabled and current_space == output_space)
 
 
 def drag_action(kind: Literal["edit", "began", "release", "cancel"], owner: bool,

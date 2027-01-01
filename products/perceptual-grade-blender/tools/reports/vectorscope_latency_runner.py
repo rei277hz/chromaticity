@@ -75,6 +75,7 @@ class Session:
         extension = importlib.import_module("bl_ext.pg_vectorscope_timing.perceptual_grade")
         prepare = importlib.import_module(extension.__name__ + ".kernel.prepare").prepare
         self.prepare = lru_cache(maxsize=4)(prepare)
+        self.output_rgb = importlib.import_module(extension.__name__ + ".kernel.output").output_rgb
         self.nodes = importlib.import_module(extension.__name__ + ".features.grade.host")
         self.ui = importlib.import_module(extension.__name__ + ".features.vectorscope.ui")
         self.analysis = importlib.import_module(extension.__name__ + ".features.vectorscope.analysis")
@@ -255,7 +256,7 @@ class Session:
         settings = self.nodes._settings_for_node(self.grade)
         grade = self.prepare(settings)
         sample = np.asarray(color).reshape(1, 1, 4)
-        final_rgb = grade.forward_rgb(sample)
+        final_rgb = self.output_rgb(grade.forward_rgb(sample), self.nodes._output_settings(self.grade), settings.space)
         rec709 = self.analysis.linear_to_rec709(settings.space) @ final_rgb[0, 0, :3]
         expected = _expected_peak(rec709)
         deadline = time.monotonic() + self.timeout
@@ -337,7 +338,9 @@ class Session:
                                    and record["ticket"]["generation"] == capture_generation)
                 payload = self.runtime.payloads[self.key]
                 capture_ms = (vectorscope["start_ns"] - trigger_ns) / 1e6
-                final_pixels = rgba if payload.final_pixels else grade.forward_rgb(rgba)
+                final_pixels = rgba if payload.final_pixels else self.output_rgb(
+                    grade.forward_rgb(rgba), payload.output_settings, settings.space,
+                )
                 self.reducer_dataset = (
                     path, (final_pixels.copy(), np.eye(3), payload.space, capture_ms),
                 )

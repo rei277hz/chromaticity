@@ -32,7 +32,7 @@ from color_tools.kernel.grade_parameters import (
     prepare_parameters,
 )
 from color_tools.kernel.grade_ui import OUTPUT_INPUTS
-from color_tools.kernel.settings import from_pg013
+from color_tools.kernel.settings import from_pg014
 from color_tools.template_build.persistent import build_persistent
 from tools.perceptual_grade.reports.native import NativeFixture
 
@@ -79,10 +79,15 @@ def read_pixels(image):
 
 class PersistentTests(unittest.TestCase):
     def test_native_pixels_against_lut_fit_with_and_without_output(self):
-        report = json.loads((files("tests.perceptual_grade_blender") / "pg013-fixtures.json").read_text())
+        report = json.loads((files("tests.perceptual_grade_blender") / "pg014-fixtures.json").read_text())
         cases = {case["name"]: case for case in report["cases"]}
+        for gamut, space in (("ap1", "ACEScg"), ("rec709", "Linear Rec.709"), ("rec2020", "Linear Rec.2020")):
+            with self.subTest(space=space):
+                self.check_native_output(report, cases, gamut, space)
+
+    def check_native_output(self, report, cases, gamut, space):
         source = cases["mixed"]
-        settings, _ = from_pg013(source["controls"])
+        settings, _ = from_pg014(source["controls"], space=space)
         grade = prepare(settings)
         # Blender clamps tiny render dimensions. Fill an 8 × 8 tile so
         # each camera ray addresses exactly one source texel.
@@ -96,10 +101,11 @@ class PersistentTests(unittest.TestCase):
                 tree = (fixture.comp if context == "compositor" else
                         fixture.scene.objects["Evaluation Plane"].active_material.node_tree)
                 node = next(n for n in tree.nodes if getattr(n, "node_tree", None) == fixture.built.tree)
-                for name in ("mixed", "output_ap1"):
+                for name in ("mixed", "output_" + gamut):
                     with self.subTest(context=context, case=name):
                         case = cases[name]
-                        current, output = from_pg013(case["controls"])
+                        current, output = from_pg014(case["controls"], space=space,
+                                                     compression_enabled=case["gamut"] is not None)
                         self.assertEqual(current, settings)
                         self.assertEqual(case["xyz"], source["xyz"])
                         for field, socket in OUTPUT_INPUTS.items():
@@ -114,7 +120,7 @@ class PersistentTests(unittest.TestCase):
                                            report["xyz_relative_limit"] * np.max(np.abs(expected), axis=-1))
                         np.testing.assert_array_less(error, limit)
                         # Also bound absolute error for the published test tile.
-                        print(f"{context} {name} peak XYZ error {np.max(error):.6g}, "
+                        print(f"{context} {space} {name} peak XYZ error {np.max(error):.6g}, "
                               f"maximum fraction of tolerance {np.max(error / limit):.6g}")
                         self.assertLess(np.max(error), 1.e-3)
             finally:

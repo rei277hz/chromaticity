@@ -8,7 +8,7 @@ from . import pg012_fixtures as probes, pg014_reference, pg014_spec
 from .pg012_fixtures import mixed, polar
 
 
-OUTPUT = dict(protection=.76, repair_through=.72, compression_density=.35)
+OUTPUT = dict(protection=.76, compression_reach=.72, compression_density=.35)
 
 
 def cases():

@@ -30,7 +30,7 @@ def constants():
     values = {k: getattr(spec, k) for k in (
         "FL", "WHITE_RESPONSE", "GAMMA", "OPPONENT_GAIN", "REFERENCE", "MAX_BLACK", "SATURATION_PIVOT",
         "MIN_HUE_GAP", "MIN_TONE_GAP", "BLACK_START", "BLACK_ENDPOINT", "REGIONAL_PEAK",
-        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK", "PROTECTION_MAX", "REPAIR_POWER", "REACH_SCALE")}
+        "DENSITY_MIN", "DENSITY_MAX", "WARP_HK", "PROTECTION_MAX", "COMPRESSION_POWER", "REACH_SCALE")}
     values.update(TINT3_J=spec.TONING_J[2], TINT5_J=spec.TONING_J[4])
     values["REGIONAL_MIN"], values["REGIONAL_MAX"] = spec.LIMITS["shadow_saturation"]
     values.update({f"SAT{i}": value for i, value in enumerate(spec.SATURATION[:-1], 1)})
@@ -207,7 +207,7 @@ def entry_point():
             {anchors}
         }},
         ui_warp_neutral_protection,
-        ui_protection, ui_repair_through, ui_compression_density, ui_clip_negative
+        ui_protection, ui_compression_reach, ui_compression_density, ui_clip_negative
     }};
     PGGradeResult result = pg_grade(make_float3(p_R, p_G, p_B), s);
     float3 output = result.xyz;

@@ -16,7 +16,7 @@ __DEVICE__ int pg_settings_valid(PGSettings s) {
         return 0;
     // Both open modes ignore the entire output stage.
     if (s.mode >= 2 && (!pg_inside(s.protection, 0.0f, PG_PROTECTION_MAX) ||
-                        !pg_inside(s.repairThrough, 0.0f, 1.0f) ||
+                        !pg_inside(s.compressionReach, 0.0f, 1.0f) ||
                         !pg_inside(s.density, PG_DENSITY_MIN, PG_DENSITY_MAX) ||
                         (s.clipNegative != 0 && s.clipNegative != 1)))
         return 0;
@@ -41,7 +41,7 @@ __DEVICE__ PGGradeResult pg_grade(float3 xyz, PGSettings s) {
     int chartEdit = wheel.rotate || wheel.changeDensity || wheel.expose || toning || pg_tone_edited(s) ||
         s.lift != 0.0f || s.shadowSat != 0.0f || s.highlightSat != 0.0f ||
         s.contrastSat != 1.0f || s.saturationEV != 0.0f;
-    int compress = s.mode >= 2 && s.repairThrough > 0.0f;
+    int compress = s.mode >= 2 && s.compressionReach > 0.0f;
 
     ColorMat matrix = pg_linear_matrix(s);
     if (inverse && !pg_invertible(matrix, s))

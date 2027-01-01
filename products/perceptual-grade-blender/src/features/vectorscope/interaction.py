@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ...kernel.pg013_spec import LIMITS
+from ...kernel.pg014_spec import LIMITS
 from ...kernel.settings import AppearanceSettings, D65, OUTPUT_LIMITS, OutputSettings
 from ...kernel.tone_ui import TONE_DEFAULTS, TONE_LEVEL_FIELDS
 from ...kernel.warp6 import FIELD_RANGES as WARP_FIELD_RANGES, Warp6Settings
@@ -27,7 +27,7 @@ _POINTER_BUTTONS = {"LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE", "BUTTON4MOUSE",
                     "BUTTON5MOUSE", "BUTTON6MOUSE", "BUTTON7MOUSE", "PEN", "ERASER"}
 _POINTER_MOVES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
 _TABS = ("linear_tab", "warp_tab", "tone_tab", "output_tab")
-_OUTPUT_BUTTONS = ("clip_negative", "affected_only")
+_OUTPUT_BUTTONS = output_geometry.BUTTONS
 _BUTTONS = {"close", "reset_page", *_TABS, *_OUTPUT_BUTTONS}
 _TONE_CONTROLS = tone_geometry.FIELDS | distribution_geometry.FIELDS.keys()
 _WARP_FAMILIES = {
@@ -181,7 +181,10 @@ class Interaction:
             return None
         return control.mode
 
-    def active_output_control(self, key, box, space):
+    def active_output_control(self, key, box, output):
+        space, settings, _ = output
+        if not settings.compression_enabled:
+            return None
         drag = self.drags.get(key[0])
         if drag is not None:
             return drag.mode if drag.key == key and drag.output_space == space else None
@@ -323,14 +326,16 @@ class Interaction:
         same_frame = editor.frame_key(window.scene) == drag.frame
         space = None
         white_current = drag.white is None
+        compression_enabled = False
         if same_target and drag.output_space is not None:
-            space, _, _ = self.callbacks.output_settings(node)
+            space, settings, _ = self.callbacks.output_settings(node)
+            compression_enabled = settings.compression_enabled
         if same_target and same_stage and same_frame and drag.white is not None:
             white_current = self.runtime.white_drag_current(
                 drag.white.receipt, node, frame=drag.frame, stage=drag.stage,
             )
         return policy.drag_binding(same_target, same_stage, same_frame, white_current,
-                                   drag.output_space, space)
+                                   drag.output_space, space, compression_enabled)
 
     def frame_change_pre(self, scene_pointer):
         """Cancel same-scene drags before animation evaluates the destination frame."""
@@ -379,7 +384,8 @@ class Interaction:
         if geometry.contains(box["header"], point):
             return _ControlHit("header")
         if "output" in box:
-            field = output_geometry.control_at(box, point)
+            enabled = self.callbacks.output_settings(node)[1].compression_enabled
+            field = output_geometry.control_at(box, point) if enabled else None
             return _ControlHit("body") if field is None else _ControlHit(field, (field,))
         if "warp_controls" in box:
             preferences = self.editors[key]
@@ -430,8 +436,8 @@ class Interaction:
         inputs = self.runtime.begin_white_drag(key, node, frame=frame)
         if inputs is None:
             return None
-        receipt, target, settings = inputs
-        model = WhiteDrag.from_target(target, settings)
+        receipt, target, settings, output = inputs
+        model = WhiteDrag.from_target(target, settings, output)
         return None if model is None else _WhiteControl(receipt, model, settings.linear.source_xy)
 
     def _press_control(self, key, node, box, point, origin, frame):
