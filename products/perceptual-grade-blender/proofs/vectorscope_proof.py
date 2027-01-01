@@ -3,12 +3,14 @@ from src.features.vectorscope.policy.scope import (
     AppearanceState,
     AppearanceEvent,
     AppearanceEffects,
+    PreviewObservation,
     ScopeState,
     new_appearance,
     appearance_step,
     appearance_status,
     publication,
     display_current,
+    preview_allowed,
     project,
 )
 
@@ -73,6 +75,103 @@ def display_current_requires_publication_and_live_source(
 @witness
 def current_display_is_reachable() -> None:
     assert display_current(True, True, True)
+
+
+@claim
+def drag_preview_requires_live_cached_worker(
+    scope: ScopeState, appearance: AppearanceState, draw: PreviewObservation
+) -> None:
+    assume(preview_allowed(scope, appearance, draw))
+    assert draw.admitted and draw.dragging and draw.cached and not draw.playback
+    assert draw.complete and draw.context_matches and draw.settings_match and draw.exact_ticket
+    assert draw.epoch == draw.live_epoch and draw.revision == scope.revision
+    assert scope.active_generation == draw.generation and scope.generation == draw.generation
+    assert scope.source_generation is not None and scope.source_generation <= draw.generation
+    assert (
+        scope.capture_signature is not None
+        and scope.active_capture_signature == scope.capture_signature
+    )
+    assert not scope.waiting and scope.failure_error is None and not scope.published_for_demand
+    assert (
+        scope.published_capture_generation is None
+        or scope.published_capture_generation < draw.generation
+    )
+
+
+@claim
+def tone_preview_requires_one_ordered_pair(
+    scope: ScopeState, appearance: AppearanceState, draw: PreviewObservation
+) -> None:
+    assume(draw.tone and preview_allowed(scope, appearance, draw))
+    assert appearance.capture_signature == scope.capture_signature
+    assert appearance.source_generation == scope.source_generation
+    assert appearance.analysis_signature == scope.analysis_signature
+    assert appearance.desired_analysis_generation == scope.active_generation
+    assert appearance.revision == draw.appearance_revision and appearance.failure_error is None
+    assert (
+        appearance.published_analysis_generation is None
+        or appearance.published_analysis_generation < scope.generation
+    )
+
+
+@witness
+def held_tone_can_preview_while_appearance_waits() -> None:
+    scope = ScopeState(
+        generation=3,
+        capture_signature="pixels",
+        source_signature="source",
+        analysis_signature="grade",
+        source_generation=1,
+        revision=5,
+        active_generation=3,
+        active_capture_signature="pixels",
+        published_capture_generation=2,
+    )
+    appearance = AppearanceState(
+        generation=8,
+        capture_signature="pixels",
+        analysis_signature="grade",
+        source_generation=1,
+        desired_analysis_generation=3,
+        published_analysis_generation=2,
+        revision=6,
+        waiting=True,
+        display="retained",
+    )
+    draw = PreviewObservation(
+        generation=3,
+        epoch=4,
+        live_epoch=4,
+        revision=5,
+        appearance_revision=6,
+        exact_ticket=True,
+        context_matches=True,
+        settings_match=True,
+        dragging=True,
+        cached=True,
+        admitted=True,
+        playback=False,
+        complete=True,
+        tone=True,
+    )
+    assert preview_allowed(scope, appearance, draw)
+
+
+@mutation(preview_allowed, detects=(drag_preview_requires_live_cached_worker,))
+def preview_ignores_new_settings(draw: PreviewObservation) -> None:
+    change(draw.settings_match, to=True)
+
+
+@mutation(preview_allowed, detects=(drag_preview_requires_live_cached_worker,))
+def preview_reuses_replaced_pixels(draw: PreviewObservation) -> None:
+    change(draw.epoch == draw.live_epoch, to=True)
+
+
+@mutation(preview_allowed, detects=(tone_preview_requires_one_ordered_pair,))
+def preview_pairs_different_tone_edits(
+    appearance: AppearanceState, draw: PreviewObservation
+) -> None:
+    change(appearance.desired_analysis_generation == draw.generation, to=True)
 
 
 @mutation(publication, detects=(unmatched_or_different_source_receipt_is_inert,))

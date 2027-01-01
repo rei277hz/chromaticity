@@ -618,6 +618,53 @@ class AppearanceState:
 
 
 @dataclass(frozen=True)
+class PreviewObservation:
+    """Live facts for one overlay draw. No receipt survives the draw."""
+
+    generation: int
+    epoch: int
+    live_epoch: Optional[int]
+    revision: int
+    appearance_revision: int
+    exact_ticket: bool
+    context_matches: bool
+    settings_match: bool
+    dragging: bool
+    cached: bool
+    admitted: bool
+    playback: bool
+    complete: bool
+    tone: bool
+
+
+def preview_allowed(scope: ScopeState, appearance: AppearanceState,
+                    draw: PreviewObservation) -> bool:
+    """Borrow a completed result without retiring its worker or publishing it."""
+    if not (
+        draw.dragging and draw.cached and draw.admitted and not draw.playback
+        and draw.complete and draw.context_matches and draw.settings_match
+        and draw.exact_ticket and draw.generation == scope.generation
+        and _capture_owner(scope, draw.generation) and draw.epoch == draw.live_epoch
+        and scope.revision == draw.revision and not scope.waiting
+        and scope.failure_error is None and not scope.published_for_demand
+        and (scope.published_capture_generation is None
+             or scope.published_capture_generation < draw.generation)
+    ):
+        return False
+    # Waiting for the histogram's worker is normal. Its distribution must
+    # satisfy the independently observed Tone request in this same draw.
+    return not draw.tone or (
+        appearance.failure_error is None and appearance.revision == draw.appearance_revision
+        and appearance.capture_signature == scope.capture_signature
+        and appearance.source_generation == scope.source_generation
+        and appearance.analysis_signature == scope.analysis_signature
+        and appearance.desired_analysis_generation == draw.generation
+        and (appearance.published_analysis_generation is None
+             or appearance.published_analysis_generation < draw.generation)
+    )
+
+
+@dataclass(frozen=True)
 class AppearanceEvent:
     kind: Literal["request", "result", "release", "unavailable", "reset", "playback_end"]
     capture_signature: Optional[str] = None

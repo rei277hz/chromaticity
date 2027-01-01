@@ -125,6 +125,62 @@ class GizmoDragReportTests(unittest.TestCase):
         self.assertEqual(p["poll"]["dispatch"], 1)
         self.assertEqual(summarize_paths([p])["poll"]["skipped"], {"eligible/preview/preview": 1})
 
+    def test_early_pair_is_timed_once_and_collection_remains_separate(self):
+        t = workload()
+        t["draws"][0] = dict(draw(30, "b", 4, status="preview", demand=4), preview=True)
+        for plot, lag in (("appearance", 13), ("histogram", 12)):
+            path, = pipeline(t, plot, [dict(draw=30*MS, ns=34*MS)])["paths"]
+            self.assertEqual(path["status"], "preview")
+            self.assertEqual(path["edit_to_screen_ms"], 33)
+            self.assertEqual(path["phases_ms"]["preview_wait"], 7)
+            self.assertNotIn("poll_wait", path["phases_ms"])
+            self.assertEqual(sum(path["phases_ms"].values()), path["edit_to_draw_ms"])
+            self.assertEqual(path["preview_to_poll_ms"], 10)
+            self.assertEqual(path["preview_to_publication_ms"], lag)
+            report = summarize_paths([path])
+            self.assertEqual(report["previews"], 1)
+            self.assertEqual(report["worker_to_poll_ms"]["mean"], 20)
+        legacy, = pipeline(dict(t, assignments=[MS, 21*MS]), "appearance")["paths"]
+        self.assertEqual(legacy["edit_to_draw_ms"], 49)
+        self.assertFalse(legacy["preview"])
+
+    def test_early_draw_without_publication_or_certain_poll_still_counts(self):
+        t = workload()
+        t["timings"].pop()
+        t["polls"].clear()
+        t["draws"][0] = dict(draw(30, "b", 4, status="preview", demand=4), preview=True)
+        path, = pipeline(t, "appearance")["paths"]
+        self.assertIsNone(path["publication_current"])
+        self.assertEqual(path["edit_to_draw_ms"], 29)
+        self.assertNotIn("poll", path)
+        published, = pipeline(workload(), "appearance")["paths"]
+        mixed = summarize_paths([path, published])
+        self.assertEqual((mixed["count"], mixed["previews"], mixed["poll"]["count"]), (2, 1, 1))
+        self.assertEqual(mixed["poll_host_ms"], summarize_paths([published])["poll_host_ms"])
+        t["draws"][0] = dict(draw(50, "b", 4, status="preview", demand=4), preview=True)
+        with self.assertRaisesRegex(ValueError, "followed publication"):
+            pipeline(t, "histogram")
+
+    def test_preview_delivery_requires_matching_demand_and_published_release(self):
+        t = drag()
+        t["draws"][1] = dict(draw(30, "b", 4, status="preview", demand=4), preview=True)
+        self.assertEqual(cadence(t, "appearance")["status"], {"preview": 1, "current": 1})
+        for change in (dict(demand=5), dict(appearance_producer=3), dict(appearance_status="current")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "preview receipt"):
+                cadence(dict(t, draws=[dict(t["draws"][1], **change), *t["draws"][2:]]), "appearance")
+        t["draws"][-1].update(preview=True, appearance_status="preview")
+        with self.assertRaisesRegex(ValueError, "preview receipt"):
+            cadence(t, "appearance")
+
+    def test_only_unseen_publications_count_as_overtaken_by_a_preview(self):
+        t = drag()
+        t["timings"] = [dict(stage="publish", end=20*MS, producer=3, derived=True),
+                        dict(stage="publish", end=40*MS, producer=4, derived=True)]
+        t["draws"][1] = dict(draw(30, "b", 4, status="preview", demand=4), preview=True)
+        t["draws"][2] = dict(draw(45, "b", 5, status="preview", demand=5), preview=True)
+        self.assertEqual(cadence(t, "appearance")["overtaken_plots"], [3])
+        self.assertEqual(cadence(t, "histogram")["overtaken_plots"], [])
+
     def test_refresh_dispatch_is_separate_from_timer_entries_and_draws(self):
         t = dict(workload(), start=5*MS, detailed=True)
         t["turns"].pop(0)

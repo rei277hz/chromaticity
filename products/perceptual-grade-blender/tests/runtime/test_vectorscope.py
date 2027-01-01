@@ -819,6 +819,181 @@ class VectorscopeTests(unittest.TestCase):
         self.now += .02
         return scheduler, runtime, node, executor, capture
 
+    def draw_drag(self, runtime, node, stage="TONE", *, frame=None, key=1):
+        return runtime.display_state(key, node, frame=frame or self.FRAME, stage=stage, draw_drag=True)
+
+    def test_draw_borrows_complete_tone_pair_without_collecting_or_publishing(self):
+        scheduler, runtime, node, executor, capture = self.pending_cached_tone(lambda: None)
+        old = executor.complete()
+        scheduler.advance()
+        self.now += .02
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        active = runtime.analysis_active
+        with patch.object(active.future, "result", side_effect=AssertionError("blocking read")):
+            waiting = self.draw_drag(runtime, node)
+        self.assertIs(waiting.appearance, old.appearance)
+        self.assertIsNone(waiting.preview_ticket)
+        result = executor.complete()
+        states = runtime.scope_states.copy()
+        reservation = runtime.scheduler
+        task = scheduler._tasks[runtime._task_key(1)]
+        runtime.on_display = Mock()
+        with (patch.object(runtime, "_poll_analysis_once") as collect,
+              patch.object(runtime, "_dispatch") as dispatch,
+              patch.object(runtime, "_dispatch_ticket") as deliver,
+              patch.object(self.runtime.routes, "describe_vectorscope") as route,
+              patch.object(active.future, "result", wraps=active.future.result) as read):
+            for _ in range(2):
+                state = self.draw_drag(runtime, node)
+                self.assertEqual((state.status, state.appearance_status), ("preview", "preview"))
+                self.assertIs(state.preview_ticket, active.ticket)
+                self.assertIs(state.tone_histogram, result.tone_histogram)
+                self.assertIs(state.appearance, result.appearance)
+                read.assert_called_with(timeout=0)
+            published = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+            self.assertIs(published.tone_histogram, old.tone_histogram)
+            self.assertIs(published.appearance, old.appearance)
+            self.assertIsNone(published.preview_ticket)
+            with patch.object(self.policy, "preview_allowed", return_value=False):
+                self.assertIs(self.draw_drag(runtime, node).appearance, old.appearance)
+            for action in (collect, dispatch, deliver, route, runtime.on_display):
+                action.assert_not_called()
+        self.assertEqual(runtime.scope_states, states)
+        self.assertIs(runtime.analysis_active, active)
+        self.assertIs(runtime.scheduler, reservation)
+        self.assertIs(scheduler._tasks[runtime._task_key(1)], task)
+        self.assertFalse(active.cancel_event.is_set())
+        self.assertEqual(len(executor.futures), 2)
+        self.observe_appearance(runtime, node, dragging=False)
+        self.assertIs(self.draw_drag(runtime, node).appearance, old.appearance)
+        self.now += .02
+        scheduler.advance()
+        current = self.draw_drag(runtime, node)
+        self.assertEqual((current.status, current.appearance_status), ("current", "current"))
+        self.assertIsNone(current.preview_ticket)
+        self.assertIs(current.tone_histogram, result.tone_histogram)
+        self.assertIs(current.appearance, result.appearance)
+        self.assertIsNone(runtime.analysis_active)
+        capture.assert_not_called()
+
+    def test_draw_requires_matching_editor_settings_source_and_appearance(self):
+        scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+        executor.complete()
+        self.assertIsNotNone(self.draw_drag(runtime, node).preview_ticket)
+        self.assertIsNone(self.draw_drag(runtime, node, key=2))
+        self.assertIsNone(self.draw_drag(runtime, self.changed_id(2, "Grade")))
+        self.assertIsNone(self.draw_drag(runtime, node, stage="LINEAR"))
+        self.assertIsNone(self.draw_drag(runtime, node, frame=(91, 2, 0.)).preview_ticket)
+        appearance = self.runtime._AppearanceKey(1)
+        derived = runtime._scope_state(appearance)
+        for change in (dict(capture_signature="other"), dict(analysis_signature="other"),
+                       dict(source_generation=10), dict(desired_analysis_generation=10),
+                       dict(published_analysis_generation=10), dict(failure_error="failed")):
+            with self.subTest(change=change), patch.dict(runtime.scope_states, {
+                    appearance: replace(derived, **change)}):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        active = runtime.analysis_active
+        for change in (dict(source="direct"), dict(source_epoch=active.source_epoch + 1),
+                       dict(ticket=replace(active.ticket, analysis_signature="other")),
+                       dict(ticket=replace(active.ticket, source_signature="other")),
+                       dict(ticket=replace(active.ticket, source_generation=42))):
+            with self.subTest(change=change), patch.object(runtime, "analysis_active", replace(active, **change)):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        for key in (1, appearance):
+            with patch.dict(runtime.revisions, {key: runtime._revision(key) + 1}):
+                self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.dict(runtime.source_epochs, {1: active.source_epoch + 1}):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "working_space", return_value="ACEScg"):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "output_settings", return_value=object()):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(runtime, "grade_settings", side_effect=ReferenceError("gone")):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        with patch.object(scheduler, "has", return_value=False):
+            self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        self.assertIsNotNone(self.draw_drag(runtime, node).preview_ticket)
+        self._grade_settings = replace(self._grade_settings, tone=replace(
+            self._grade_settings.tone, white_contrast=.2))
+        self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True)
+        self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+        scheduler.advance()
+        self.assertEqual(self.draw_drag(runtime, node).appearance_status, "retained")
+        self.assertEqual(runtime.queued[1].ticket, runtime.demand(1))
+
+    def test_draw_rejects_playback_recovery_retirement_and_cancellation(self):
+        for change in ("playback", "recovery", "release", "cancel", "shutdown"):
+            with self.subTest(change=change):
+                scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+                executor.complete()
+                active = runtime.analysis_active
+                {
+                    "playback": lambda: runtime.playback_begin(self.FRAME[0]),
+                    "recovery": lambda: scheduler.set_phase("recovering"),
+                    "release": lambda: runtime.release(1),
+                    "cancel": active.cancel_event.set,
+                    "shutdown": runtime.begin_shutdown,
+                }[change]()
+                state = self.draw_drag(runtime, node)
+                self.assertTrue(state is None or state.preview_ticket is None)
+                self.assertFalse(runtime._input_analyses)
+
+    def test_draw_leaves_failed_and_cancelled_jobs_to_scheduler(self):
+        for failure in ("cancelled", "failed"):
+            with self.subTest(failure=failure):
+                scheduler, runtime, node, executor, _capture = self.pending_cached_tone(lambda: None)
+                future = executor.futures[-1]
+                if failure == "cancelled":
+                    future.cancel()
+                else:
+                    future.set_exception(ValueError("broken analysis"))
+                with patch.object(future, "result", side_effect=AssertionError("read failed job")):
+                    self.assertIsNone(self.draw_drag(runtime, node).preview_ticket)
+                self.assertIs(runtime.analysis_active.future, future)
+                self.assertIsNone(runtime._scope_state(1).failure_error)
+                scheduler.advance()
+                self.assertIsNone(runtime.analysis_active)
+                self.assertEqual(self.draw_drag(runtime, node).status, "error")
+
+    def test_draw_requires_complete_active_stage_and_preserves_white_target_authority(self):
+        for stage, field in (("LINEAR", "rgba"), ("WARP", "warp"), ("OUTPUT", "output"),
+                             ("TONE", "tone_histogram")):
+            with self.subTest(stage=stage):
+                self.now = 0.
+                scheduler = self.scheduler(clock=lambda: self.now)
+                runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+                runtime.observe_editor(1, None, node, frame=self.FRAME, stage=stage, dragging=True)
+                runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
+                scheduler.advance()
+                value = executor.complete()
+                active = runtime.analysis_active
+                preview = self.draw_drag(runtime, node, stage)
+                self.assertIs(preview.preview_ticket, active.ticket)
+                self.assertEqual(preview.status, "preview")
+                self.assertIsNotNone(getattr(preview, field))
+                self.assertIsNone(runtime.begin_white_drag(1, node, frame=self.FRAME))
+                if stage == "WARP":
+                    self.assertEqual(len(preview.warp), 6)
+                    incomplete = replace(value, warp=value.warp[:-1])
+                else:
+                    missing = {"LINEAR": "vectorscope", "OUTPUT": "output", "TONE": "appearance"}
+                    incomplete = replace(value, **{missing[stage]: None})
+                future = Future()
+                future.set_result(replace(active.future.result(), value=incomplete))
+                with patch.object(runtime, "analysis_active", replace(active, future=future)):
+                    self.assertIsNone(self.draw_drag(runtime, node, stage).preview_ticket)
+                self.now += .02
+                scheduler.advance()
+                current = self.draw_drag(runtime, node, stage)
+                self.assertEqual(current.status, "current")
+                self.assertIs(getattr(current, field), getattr(preview, field))
+                capture.assert_not_called()
+
     def test_drag_refresh_restarts_after_preview_with_latest_observed_edit_only(self):
         scheduler, runtime, node, executor, capture = self.queued_cached_tone()
         preview = Mock(return_value=0.)

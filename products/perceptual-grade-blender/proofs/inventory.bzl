@@ -811,9 +811,12 @@ POLICY_REQUIREMENTS = {
             "superseded_success_cannot_overwrite_newer_display",
             "only_exact_failure_is_visible",
             "display_current_requires_publication_and_live_source",
+            "drag_preview_requires_live_cached_worker",
+            "tone_preview_requires_one_ordered_pair",
         ],
         "witnesses": [
             "current_display_is_reachable",
+            "held_tone_can_preview_while_appearance_waits",
         ],
         "mutations": [
             "ignore_replaced_tone_analysis",
@@ -821,6 +824,9 @@ POLICY_REQUIREMENTS = {
             "unmatched_receipt_is_admitted",
             "superseded_capture_overwrites_newer_display",
             "display_ignores_live_context",
+            "preview_ignores_new_settings",
+            "preview_reuses_replaced_pixels",
+            "preview_pairs_different_tone_edits",
         ],
     },
     "vectorscope_invalidation": {

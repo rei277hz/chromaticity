@@ -136,6 +136,21 @@ leaves the ordinary scheduling path available. An authorized start counts
 as a plot turn even if the worker finishes during submission. A waiting
 preview gets the next turn. No offers persist between refreshes.
 
+During a held drag, the overlay may borrow a completed cached analysis for
+one draw before the scheduler collects it. The editor, frame, stage, working
+space, settings, source epoch, revision, active worker and exact request
+must still match. The worker must own the plot task outside playback and
+lifecycle transitions. Tone borrows the histogram and distribution together
+only when the distribution requests that same source and analysis. Warp
+requires all five slices and the full disk. An incomplete, cancelled or
+failed job leaves the ordinary readout in place.
+
+The borrowed data carries `preview` status and the existing clock. It can
+follow the controls one frame ahead of the viewport. Drawing never waits,
+publishes, retires the task or changes the white target. Only the scheduler
+can publish a worker's result as current. Releasing the pointer ends this
+draw path immediately, even before the next editor observation.
+
 Each input plot's generation identifies its latest request while a source generation
 is present. Releasing the editor clears demand and keeps the counter so a
 reopened editor cannot accept old work. Only the latest request can be queued.

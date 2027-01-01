@@ -780,7 +780,7 @@ def _stale_preview(state):
     if state.appearance is not None and state.appearance_status in {"updating", "retained", "preview"}:
         return True
     plots = (state.rgba, state.tone_histogram, state.warp, state.output)
-    return state.status == "updating" and any(plot is not None for plot in plots)
+    return state.status in {"updating", "preview"} and any(plot is not None for plot in plots)
 
 
 def _draw_status(box, state):

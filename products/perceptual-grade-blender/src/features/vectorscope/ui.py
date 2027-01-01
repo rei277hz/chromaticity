@@ -356,7 +356,10 @@ def _draw():
     box = editor.layout(context.area, region, preferences)
     if box is None:
         return
-    state = _readout(key, node, context.scene)
+    state = _runtime.display_state(
+        key, node, frame=editor.frame_key(context.scene), stage=preferences.stage,
+        draw_drag=_interaction.dragging(key),
+    )
     callbacks = _interaction.callbacks
     output_only = editor.output_only(node)
     linear = None if output_only else callbacks.linear_settings(node)

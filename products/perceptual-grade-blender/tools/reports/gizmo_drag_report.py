@@ -37,6 +37,28 @@ def _changes(trial, plot):
         previous = data
 
 
+def _overtaken_plots(trial, plot):
+    """Published producers displaced by a newer preview and never drawn during motion."""
+    publications = iter(e for e in trial["timings"] if e["stage"] == "publish"
+                        and e["derived"] == (plot == "appearance"))
+    pending = next(publications, None)
+    published = None
+    drawn = set()
+    displaced = set()
+    for row in trial["draws"]:
+        if row["end"] >= trial["release"] or plot not in row:
+            continue
+        while pending is not None and pending["end"] <= row["start"]:
+            published = pending["producer"]
+            pending = next(publications, None)
+        generation = _producer(row, plot)
+        drawn.add(generation)
+        if (row.get("preview") and row["start"] >= trial["start"]
+                and published is not None and generation > published):
+            displaced.add(published)
+    return sorted(displaced - drawn)
+
+
 def _move_times(trial):
     """Use FIFO input times only where motion counts and ordering agree."""
     motion = [(i, e) for i, e in enumerate(trial["events"]) if e["kind"] == "MOUSEMOVE"]
@@ -97,6 +119,11 @@ def cadence(trial, plot):
     if not start < trial["deadline"] <= end:
         raise ValueError("Invalid drag window")
     duration = (end-start)/1e9
+    for row in trial["draws"]:
+        if row.get("preview") and (
+                row["start"] >= end or plot not in row or _status(row, plot) != "preview"
+                or _producer(row, plot) != row["demand"]):
+            raise ValueError(f"Invalid {plot} preview receipt")
     updates, unmatched, ambiguous = screen_updates(trial, plot)
     draws = [d for d in _changes(trial, plot) if start <= d["end"] < end]
     stamps = [entry["ns"] for entry in updates]
@@ -122,6 +149,7 @@ def cadence(trial, plot):
     within = sum(ns <= trial["deadline"] for ns in stamps)
     return dict(seconds=duration, inputs=len(changes), input_hz=len(changes)/duration,
                 sent_hz=len(trial["moves"])/duration, distinct_draws=len(draws),
+                overtaken_plots=_overtaken_plots(trial, plot),
                 draw_fps=len(draws)/duration, confirmed=len(stamps), fps=len(stamps)/duration,
                 fixed_window_fps=within/requested, release_delay_ms=(duration-requested)*1000,
                 draw_status=dict(Counter(_status(d, plot) for d in draws)),
@@ -222,11 +250,19 @@ def pipeline(trial, plot, deliveries=()):
             skipped["warmup"] += 1
             continue
         publication = publications.get(generation)
-        if publication is None:
+        # Native drags can display a finished job before collection. The
+        # isolated RNA benchmark still measures the first published trace.
+        draw = None
+        if "assignments" not in trial:
+            draw = next((d for d in trial["draws"] if d.get("preview") and plot in d
+                         and _producer(d, plot) == generation), None)
+        early = draw is not None
+        if publication is None and not early:
             skipped["cancelled" if job.get("canceled") else "unpublished"] += 1
             continue
-        draw = next((d for d in trial["draws"] if plot in d and d["start"] >= publication["end"]
-                     and _producer(d, plot) == generation), None)
+        if not early:
+            draw = next((d for d in trial["draws"] if plot in d and not d.get("preview")
+                         and d["start"] >= publication["end"] and _producer(d, plot) == generation), None)
         if draw is None:
             skipped["never_drawn"] += 1
             continue
@@ -236,30 +272,45 @@ def pipeline(trial, plot, deliveries=()):
         # A Future can finish inside the call to done(). Use the last poll before
         # the matching publication and require a known non-overlapping interval.
         polls = [p for p in trial["polls"] if p["generation"] == generation
-                 and p["start"] <= publication["start"]]
-        if not polls or not polls[-1]["ready"] or polls[-1]["start"] < job["exit"]:
+                 and (publication is None or p["start"] <= publication["start"])]
+        poll = (polls[-1]["start"] if polls and polls[-1]["ready"]
+                and polls[-1]["start"] >= job["exit"] else None)
+        if poll is None and not early:
             skipped["uncertain_poll"] += 1
             continue
-        poll = polls[-1]["start"]
         accepted = trial["accepted"][edit]
         start = trial["assignments"][edit] if "assignments" in trial else accepted["start"]
         immediate = task.get("immediate", False)
         wait_start = _turns_between(trial["turns"], request["start"], task["start"], immediate=immediate)
-        wait_poll = _turns_between(trial["turns"], job["exit"], poll)
         trace_end = draw["end"] if plot == "histogram" else draw["trace_end"]
-        phases = _elapsed(dict(
+        markers = dict(
             edit=start, before_route=routes[generation], request_work=request["start"],
             queued=task["start"], submission=job["submit"], executor=job["entry"],
-            worker=job["exit"], poll_wait=poll, publication=publication["end"],
-            redraw_wait=draw["start"], draw_to_trace=trace_end, draw_tail=draw["end"],
-        ))
+            worker=job["exit"],
+        )
+        if early:
+            markers.update(preview_wait=draw["start"])
+        else:
+            markers.update(poll_wait=poll, publication=publication["end"], redraw_wait=draw["start"])
+        markers.update(draw_to_trace=trace_end, draw_tail=draw["end"])
         path = dict(producer=generation, edit=edit, demand=draw["demand"],
-                    status=_status(draw, plot), publication_current=publication["current"],
+                    status=_status(draw, plot), preview=early,
+                    publication_current=None if publication is None else publication["current"],
                     during_drag=draw["end"] < trial.get("release", trial.get("end")),
-                    immediate=immediate, queue=wait_start, poll=wait_poll, phases_ms=phases,
-                    edit_to_trace_ms=(trace_end-start)/1e6, edit_to_draw_ms=(draw["end"]-start)/1e6,
-                    earlier_polls=len(polls)-1)
-        path["poll_host_ms"] = _partition(host, job["exit"], poll)
+                    immediate=immediate, queue=wait_start, phases_ms=_elapsed(markers),
+                    edit_to_trace_ms=(trace_end-start)/1e6, edit_to_draw_ms=(draw["end"]-start)/1e6)
+        if poll is not None:
+            path.update(poll=_turns_between(trial["turns"], job["exit"], poll),
+                        worker_to_poll_ms=(poll-job["exit"])/1e6, earlier_polls=len(polls)-1,
+                        poll_host_ms=_partition(host, job["exit"], poll))
+            if early:
+                if poll < draw["end"]:
+                    raise ValueError("Preview followed collection")
+                path["preview_to_poll_ms"] = (poll-draw["end"])/1e6
+        if early and publication is not None:
+            if publication["start"] < draw["end"]:
+                raise ValueError("Preview followed publication")
+            path["preview_to_publication_ms"] = (publication["end"]-draw["end"])/1e6
         event = accepted.get("event")
         if event in sent:
             observed = trial["events"][event]["start"]
@@ -283,19 +334,22 @@ def _grouped(entries):
 
 def summarize_paths(paths):
     report = dict(count=len(paths),
+                  previews=sum(p.get("preview", False) for p in paths),
                   phases_ms=_grouped(item for p in paths for item in p["phases_ms"].items()),
                   edit_to_trace_ms=stats(p["edit_to_trace_ms"] for p in paths),
                   edit_to_draw_ms=stats(p["edit_to_draw_ms"] for p in paths),
                   edit_to_screen_ms=stats(p["edit_to_screen_ms"] for p in paths
                                           if "edit_to_screen_ms" in p))
-    for key in ("move_to_event_ms", "event_to_edit_ms", "move_to_screen_ms"):
+    for key in ("move_to_event_ms", "event_to_edit_ms", "move_to_screen_ms",
+                "worker_to_poll_ms", "preview_to_poll_ms", "preview_to_publication_ms"):
         report[key] = stats(p[key] for p in paths if key in p)
-    names = sorted({name for p in paths for name in p["poll_host_ms"]})
-    report["poll_host_ms"] = _grouped((name, p["poll_host_ms"].get(name, 0.))
-                                      for p in paths for name in names)
+    spans = [p["poll_host_ms"] for p in paths if "poll_host_ms" in p]
+    names = sorted({name for span in spans for name in span})
+    report["poll_host_ms"] = _grouped((name, span.get(name, 0.)) for span in spans for name in names)
     for key in ("poll", "queue"):
-        waits = [p[key] for p in paths]
+        waits = [p[key] for p in paths if key in p]
         report[key] = dict(
+            count=len(waits),
             ms=_grouped((name, w[name]) for w in waits for name in
                         ("until_turn", "deferred", "dispatch", "task_ms")),
             skipped=dict(Counter(f"{state}/{selected}/{owed}" for w in waits
@@ -527,7 +581,10 @@ def markdown(sessions, results):
         "alone and slice switches do not count. Lagging changes count once and remain labeled.", "",
         "Rates and release-to-current-draw times are medians across trials. Light omits worker and "
         "scheduler instrumentation. Detailed averages the instrumented runs. Gaps pool intervals "
-        "within gestures only. Stall includes both edges. Counts are totals across trials.", "",
+        "within gestures only. Stall includes both edges. Counts are totals across trials. "
+        "Early and Current count confirmed changes by status at the time of drawing. "
+        "Overtaken counts distinct published results a newer early draw replaced before they "
+        "could appear during motion. It measures producer receipts independently of pixels.", "",
     ]
     rows = []
     for scenario, name, plot, data in _plots(results):
@@ -537,11 +594,13 @@ def markdown(sessions, results):
                      _number(m["fps"]), _number(data["light_fps"]), _number(data["detailed_fps"]),
                      _value(data, "gaps_ms", "p50"), _value(data, "gaps_ms", "p95"),
                      _number(max(r["longest_stall_ms"] for r in runs)), _number(m["settle_draw_ms"]),
+                     sum(r["status"].get("preview", 0) for r in runs),
                      sum(r["status"].get("current", 0) for r in runs),
+                     sum(len(r["overtaken_plots"]) for r in runs),
                      sum(r["confirmed"] for r in runs), sum(r["distinct_draws"] for r in runs),
                      sum(r["ambiguous"] for r in runs), sum(r["unmatched"] for r in runs)))
     _table(lines, ("Scene", "Control", "Plot", "Edits/s", "Draw FPS", "FPS", "Light", "Detailed",
-                   "Gap p50", "Gap p95", "Stall max", "Settle", "Current", "Confirmed", "Draws",
+                   "Gap p50", "Gap p95", "Stall max", "Settle", "Early", "Current", "Overtaken", "Confirmed", "Draws",
                    "Ambiguous", "Unmatched"), rows)
     lines.extend(["## Input and first delivery", "",
                   "The first change is timed from motion start. The last columns show mean "
@@ -614,28 +673,29 @@ def markdown(sessions, results):
     _table(lines, ("Scene", "Control", "Refresh starts", "Mean queue", "Queue p95", "Mean age",
                    "Overtaken", "Worker busy %"), rows)
     lines.extend(["## Native drag latency", "",
-                  "Means cover instrumented worker results first drawn during a gesture, including "
-                  "lagging publications. The join follows the original producing edit. Screen latency "
-                  "covers only unambiguous X11 matches. The first turn and extra turns columns are "
-                  "parts of the poll wait. Deferred counts paths that passed over a scheduler turn "
-                  "after worker exit. Paired counts results polled in the same turn as preview.", ""])
+                  "Means follow each producing edit to its first overlay draw during a gesture. "
+                  "Screen latency covers only unambiguous X11 matches. Early counts results drawn "
+                  "directly from a finished worker. For those paths, early wait ends at overlay entry "
+                  "and the last two intervals start at overlay completion. Later collection and "
+                  "publication add no time to first delivery. Redraw wait applies only to results "
+                  "first shown after publication.", ""])
     rows = []
     for scenario, name, plot, data in _plots(results):
         pipe = data["pipeline"]
         phase = pipe["phases_ms"]
-        wait = pipe["poll"]
         rows.append((scenario, name, plot, _value(pipe, "edit_to_draw_ms"),
-                     _value(pipe, "edit_to_screen_ms"), _value(phase, "before_route"),
+                     _value(pipe, "edit_to_screen_ms"), f"{pipe['previews']}/{pipe['count']}",
+                     _value(phase, "before_route"),
                      _value(phase, "request_work"), _value(phase, "queued"), _value(phase, "worker"),
-                     _value(phase, "poll_wait"), _value(wait["ms"], "until_turn"),
-                     _value(wait["ms"], "deferred"), _value(phase, "redraw_wait"),
-                     f"{wait['deferred_count']}/{pipe['count']}",
-                     f"{wait['paired_count']}/{pipe['count']}"))
-    _table(lines, ("Scene", "Control", "Plot", "Edit → draw", "Edit → sample", "Pre-route",
-                   "Request", "Queued", "Worker", "Poll wait", "First turn", "Extra turns",
-                   "Redraw wait", "Deferred", "Paired"), rows)
+                     _value(phase, "redraw_wait"), _value(phase, "preview_wait"),
+                     _value(pipe, "preview_to_poll_ms"), _value(pipe, "preview_to_publication_ms")))
+    _table(lines, ("Scene", "Control", "Plot", "Edit → draw", "Edit → sample", "Early", "Pre-route",
+                   "Request", "Queued", "Worker", "Redraw wait", "Early wait", "Early → poll",
+                   "Early → publication"), rows)
     lines.extend(["## Where the worker-to-poll interval went", "",
-                  "Mean milliseconds inside the poll wait, clipped to the same paths as above. "
+                  "Mean milliseconds inside the poll wait for results with an observed ready poll. "
+                  "This interval can include the early draw. Deferred counts paths that passed over "
+                  "a scheduler turn. Paired counts results polled in the same turn as viewport preview. "
                   "The unobserved remainder includes time outside the measured Python callbacks "
                   "and draw markers. It cannot be assigned to a particular Blender subsystem. "
                   "Only one row per gesture is needed because the Tone plots share one job.", ""])
@@ -644,9 +704,13 @@ def markdown(sessions, results):
     workloads.extend((s, label, item["pipeline"]) for s, cases_for_scene in cases
                      for label, item in cases_for_scene.items())
     columns = ("turns", "timer_edges", "refresh", "events", "depsgraph", "viewport", "editor", "unobserved")
-    _table(lines, ("Scene", "Control", "Poll wait", "Scheduler", "Timer edges", "Refresh", "Pointer",
+    _table(lines, ("Scene", "Control", "Poll wait", "First turn", "Extra turns", "Deferred",
+                   "Paired", "Scheduler", "Timer edges", "Refresh", "Pointer",
                    "Depsgraph", "3D view", "Node editor", "Unobserved"),
-           ((s, n, _value(pipe["phases_ms"], "poll_wait"),
+           ((s, n, _value(pipe, "worker_to_poll_ms"), _value(pipe["poll"]["ms"], "until_turn"),
+             _value(pipe["poll"]["ms"], "deferred"),
+             f"{pipe['poll']['deferred_count']}/{pipe['poll']['count']}",
+             f"{pipe['poll']['paired_count']}/{pipe['poll']['count']}",
              *(_value(pipe["poll_host_ms"], k) for k in columns)) for s, n, pipe in workloads))
     lines.extend(["## Scheduler and drawing", "",
                   "Mean measured durations. Requested intervals come from the timer return values. "

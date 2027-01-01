@@ -149,6 +149,9 @@ BOUNDARIES = (
         "features/vectorscope/ui": "_refresh_editors:dispatch_cached_drag",
         PLOT: "dispatch_cached_drag:dispatch_cached_plot:_start_cached_drag",
     }),
+    ("vectorscope.drag_preview_requires_live_cached_worker", "runtime/test_vectorscope", {
+        PLOT: "display_state:_drag_preview _drag_preview:preview_allowed",
+    }),
     ("vectorscope_scope.publication_requires_live_epoch_or_matching_pin", "runtime/test_vectorscope", {
         PLOT: "_begin_analysis:submit",
         "features/vectorscope/ui": "_ensure_timer:timer:_tick",
@@ -184,6 +187,7 @@ CALLS = {
     "_acquire_compositor_probe_wrapper_lease", "_tag_compositor_outputs", "_release_wrapper_lease", "_insert_node_keyframes",
     "replace_node_kernel", "set_parameter_selector", "record_compositor_bindings",
     "tag_compositor_outputs", "keyframe_insert", "register_handlers", "dispatch_cached_drag",
+    "_drag_preview", "preview_allowed",
 }
 
 

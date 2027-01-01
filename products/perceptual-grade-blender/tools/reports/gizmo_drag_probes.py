@@ -277,9 +277,15 @@ def observe(nodes, grade, key, trace):
             current_draw = None
         if state.tone_histogram is not None:
             info["histogram"] = content("histogram", state.tone_histogram)
-        receipt = runtime._input_analyses.get(key)
-        info["producer"] = None if receipt is None else receipt[0].generation
-        info["appearance_producer"] = appearance_producer
+        ticket = state.preview_ticket
+        info["preview"] = ticket is not None
+        if ticket is not None:
+            info["producer"] = ticket.generation
+            info["appearance_producer"] = ticket.generation if stage == "TONE" else None
+        else:
+            receipt = runtime._input_analyses.get(key)
+            info["producer"] = None if receipt is None else receipt[0].generation
+            info["appearance_producer"] = appearance_producer
         info["demand"] = runtime._scope_state(key).generation
         trace["draws"].append(info)
         return result

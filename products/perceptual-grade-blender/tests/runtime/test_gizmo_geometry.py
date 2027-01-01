@@ -450,6 +450,9 @@ class GizmoGeometryTests(unittest.TestCase):
             for field in ("rgba", "tone_histogram", "warp", "output", "appearance"):
                 setattr(state, field, object())
                 self.assertTrue(display._stale_preview(state))
+                state.status = "preview"
+                self.assertTrue(display._stale_preview(state))
+                state.status = "updating"
                 setattr(state, field, None)
             state.status = "current"
             state.appearance = object()

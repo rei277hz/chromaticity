@@ -44,6 +44,16 @@ class _InputAnalysis:
     warp: tuple[np.ndarray, ...] | None = None
     output: output_scope.OutputScope | None = None
 
+    def complete_for(self, stage):
+        if stage == "TONE":
+            return self.tone_histogram is not None and self.appearance is not None
+        if stage == "LINEAR":
+            return self.vectorscope is not None
+        if stage == "WARP":
+            return (self.warp is not None and len(self.warp) == len(warp_scope.TONING_J) + 1
+                    and all(trace is not None for trace in self.warp))
+        return stage == "OUTPUT" and self.output is not None
+
 
 @dataclass(frozen=True)
 class _PixelAnalysis:
@@ -341,6 +351,7 @@ class DisplayState:
     appearance_error: str | None = None
     warp: tuple[np.ndarray, ...] | None = None
     output: output_scope.OutputScope | None = None
+    preview_ticket: _CaptureTicket | None = None
 
     @property
     def brightness(self):
@@ -1428,7 +1439,51 @@ class ScopeRuntime:
         return (stage == "LINEAR"
                 and self._white_drag_receipt(receipt.editor, node, frame) == receipt)
 
-    def display_state(self, key, node, *, frame, stage):
+    def _drag_preview(self, key, node, editor, payload, stage, context_matches,
+                      source_epoch, revision, appearance_revision):
+        """Inspect a finished Future only. Collection and errors stay with the scheduler."""
+        active = self.analysis_active
+        if (active is None or editor is None or not isinstance(payload, _Payload)
+                or active.ticket.key != key or not active.future.done()
+                or active.future.cancelled() or active.cancel_event.is_set()
+                or active.future.exception(timeout=0) is not None):
+            return None
+        value = active.future.result(timeout=0).value
+        muted = bool(getattr(node, "mute", False))
+        try:
+            settings = self.grade_settings(
+                node, frame=editor.frame,
+                inspect_output=stage == "OUTPUT" and payload.affected_only and not muted,
+            )
+            settings_match = (settings == payload.settings
+                              and self.output_settings(node) == payload.output_settings
+                              and muted == bool(payload.route.get("muted")))
+        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+            return None
+        coordinator = self.coordinator
+        observation = policy.PreviewObservation(
+            generation=active.ticket.generation, epoch=active.source_epoch,
+            live_epoch=source_epoch, revision=revision, appearance_revision=appearance_revision,
+            exact_ticket=active.ticket == self.demand(key),
+            context_matches=context_matches and payload.stage == stage,
+            settings_match=settings_match, dragging=editor.dragging, cached=active.source == "cached",
+            admitted=(not self._shutting_down and self.scheduler.busy
+                      and coordinator is not None and task_admitted("plot", coordinator.phase)
+                      and coordinator.has(self._task_key(key))),
+            playback=(key in self.playback_inputs or editor.frame[0] in self.playing_scenes
+                      or coordinator is not None and coordinator.playback_analysis_active),
+            complete=value.complete_for(stage), tone=stage == "TONE",
+        )
+        if not policy.preview_allowed(self._scope_state(key), self._scope_state(_AppearanceKey(key)),
+                                      observation):
+            return None
+        return DisplayState(
+            value.vectorscope, "preview", None, value.tone_histogram, value.appearance,
+            "preview" if stage == "TONE" else None, warp=value.warp, output=value.output,
+            preview_ticket=active.ticket,
+        )
+
+    def display_state(self, key, node, *, frame, stage, draw_drag=False):
         """Read display receipts against live context without resolving a route."""
         key = self._key(key)
         appearance = _AppearanceKey(key)
@@ -1441,6 +1496,15 @@ class ScopeRuntime:
         space_matches = (not isinstance(payload, _Payload)
                          or payload.space == self.working_space())
         epoch_matches = not isinstance(payload, _Payload) or payload.source_epoch == source_epoch
+        binding_matches = (editor is not None and editor.binding == self._target(node)
+                           and editor.stage == stage and editor.frame[0] == frame[0])
+        source_valid = editor is not None and frame == editor.frame and space_matches and epoch_matches
+        if draw_drag:
+            preview = self._drag_preview(key, node, editor, payload, stage,
+                                         binding_matches and source_valid, source_epoch,
+                                         revision, appearance_revision)
+            if preview is not None:
+                return preview
         tone = stage == "TONE"
         cached_analysis = self._input_analyses.get(key)
         # During a tab change the last complete result can belong to another
@@ -1458,10 +1522,7 @@ class ScopeRuntime:
             plot = value.output
         readout = policy.project(
             self._scope_state(key), self._scope_state(appearance),
-            editor is not None and editor.binding == self._target(node)
-            and editor.stage == stage and editor.frame[0] == frame[0],
-            editor is not None and frame == editor.frame and space_matches and epoch_matches,
-            tone, plot is not None,
+            binding_matches, source_valid, tone, plot is not None,
             revision, appearance_revision,
         )
         if frame[0] in self.playing_scenes:
