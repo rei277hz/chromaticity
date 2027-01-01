@@ -800,18 +800,163 @@ class VectorscopeTests(unittest.TestCase):
         task = scheduler._tasks[runtime._task_key(1)]
         self.assertTrue(task.interactive_plot)
 
-    def pending_cached_tone(self, preview):
+    def queued_cached_tone(self):
         self.now = 0.
         scheduler = self.scheduler(clock=lambda: self.now)
-        runtime, node, executor, _route, capture = self.pending_scope(scheduler=scheduler)
+        runtime, node, executor, _route, capture = self.pending_scope(
+            scheduler=scheduler, observe_work=Mock(),
+        )
         self.observe_appearance(runtime, node)
         runtime._remember_samples(runtime.demand(1).capture_signature, capture.return_value)
         self.observe_appearance(runtime, node, dragging=True)
+        return scheduler, runtime, node, executor, capture
+
+    def pending_cached_tone(self, preview):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
         scheduler.submit("grade", "consistency", preview, image_preview=True)
         scheduler.advance()
         self.assertEqual(runtime.analysis_active.source, "cached")
         self.now += .02
         return scheduler, runtime, node, executor, capture
+
+    def test_drag_refresh_restarts_after_preview_with_latest_observed_edit_only(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        preview = Mock(return_value=0.)
+        scheduler.submit("grade", "consistency", preview, image_preview=True)
+        first = runtime.demand(1)
+        self.assertTrue(runtime.dispatch_cached_drag([first], lambda key: key == 1))
+        self.assertIs(runtime.analysis_active.samples, capture.return_value)
+        self.assertEqual(runtime.analysis_active.source, "cached")
+        self.assertFalse(runtime.dispatch_cached_drag([first], lambda key: True))
+        runtime.observe_work.assert_called_once()
+        preview.assert_not_called()
+        self.assertEqual(len(executor.futures), 1)
+
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        retained = executor.complete()
+        self.now += .02
+        scheduler.advance()
+        preview.assert_called_once()
+        self.assertIsNone(runtime.analysis_active)
+        runtime.tone_changed(node)
+        trace, status, _ = self.observe_appearance(
+            runtime, node, dragging=True, tone=replace(self._grade_settings.tone, white_contrast=.3),
+        )
+        self.assertEqual(status, "retained")
+        self.assertIs(trace, retained.appearance)
+        latest = runtime.demand(1)
+        self.assertTrue(runtime.dispatch_cached_drag([latest], lambda key: True))
+        self.assertEqual(runtime.analysis_active.ticket, latest)
+        self.assertEqual(len(executor.futures), 2)
+        current = executor.complete()
+        self.observe_appearance(runtime, node, dragging=False)
+        self.now += .02
+        scheduler.advance()
+        state = runtime.display_state(1, node, frame=self.FRAME, stage="TONE")
+        self.assertEqual(preview.call_count, 2)
+        self.assertEqual((state.status, state.appearance_status), ("current", "current"))
+        self.assertIs(state.appearance, current.appearance)
+        self.assertIs(state.tone_histogram, current.tone_histogram)
+        self.assertFalse(scheduler.has(runtime._task_key(1)))
+        capture.assert_not_called()
+
+    def test_drag_refresh_rejects_replaced_demand_without_losing_queue_position(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        original = runtime.demand(1)
+        entry = runtime.queued[1]
+
+        def edit():
+            runtime.tone_changed(node)
+            self.observe_appearance(runtime, node, dragging=True,
+                                    tone=replace(self._grade_settings.tone, white_contrast=.5))
+
+        runtime.observe_work.side_effect = edit
+        self.assertFalse(runtime.dispatch_cached_drag([original], lambda key: True))
+        self.assertFalse(executor.futures)
+        self.assertIs(runtime.queued[1], entry)
+        self.assertNotEqual(entry.ticket, original)
+        scheduler.advance()
+        self.assertEqual(runtime.analysis_active.ticket, runtime.demand(1))
+        capture.assert_not_called()
+
+    def test_drag_refresh_cannot_capture_on_eviction_during_observation(self):
+        scheduler, runtime, _node, executor, capture = self.queued_cached_tone()
+        ticket = runtime.demand(1)
+
+        def evict():
+            for index in range(self.runtime.CACHE_LIMIT):
+                runtime._remember_samples(str(index), capture.return_value)
+
+        runtime.observe_work.side_effect = evict
+        self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        runtime.observe_work.assert_called_once()
+        self.assertFalse(executor.futures)
+        capture.assert_not_called()
+        runtime.snapshot_scope.assert_not_called()
+        self.assertEqual(scheduler.resources(runtime._task_key(1)), ("gpu",))
+        scheduler.advance()
+        capture.assert_called_once()
+        self.assertEqual(runtime.analysis_active.source, "direct")
+
+    def test_drag_refresh_rechecks_observation_and_live_drag_before_submission(self):
+        for change in ("release", "stop", "playback", "revision", "frame", "close"):
+            with self.subTest(change=change):
+                _scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+                ticket = runtime.demand(1)
+                runtime.observe_work.side_effect = {
+                    "release": lambda: self.observe_appearance(runtime, node, dragging=False),
+                    "stop": lambda: None,
+                    "playback": lambda: runtime.playback_begin(self.FRAME[0]),
+                    "revision": lambda: runtime.tone_changed(node),
+                    "frame": lambda: runtime.frame_changed(self.FRAME[0]),
+                    "close": lambda: runtime.release(1),
+                }[change]
+                self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: change != "stop"))
+                self.assertFalse(executor.futures)
+                self.assertFalse(runtime.scheduler.busy)
+                capture.assert_not_called()
+
+    def test_drag_refresh_requires_scope_authority_and_supports_immediate_completion(self):
+        scheduler, runtime, _node, executor, capture = self.queued_cached_tone()
+        ticket = runtime.demand(1)
+        decide = self.policy.step
+
+        def withhold(state, event):
+            if event.kind == "schedule_cached":
+                return self.policy.Transition(state, self.policy.Effects())
+            return decide(state, event)
+
+        with patch.object(self.policy, "step", side_effect=withhold):
+            self.assertFalse(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertFalse(executor.futures)
+        self.assertEqual(runtime.queued[1].ticket, ticket)
+        runtime.analysis_executor = ImmediateExecutor()
+        self.assertTrue(runtime.dispatch_cached_drag([ticket], lambda key: True))
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertFalse(scheduler.has_work())
+        self.assertFalse(runtime.scheduler.busy)
+        capture.assert_not_called()
+
+    def test_failed_drag_submission_releases_worker_and_next_edit_recovers(self):
+        scheduler, runtime, node, executor, capture = self.queued_cached_tone()
+        with patch.object(executor, "submit", side_effect=RuntimeError("submission failed")):
+            self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        self.assertFalse(runtime.scheduler.busy)
+        self.assertEqual(runtime._scope_state(1).failure_error, "submission failed")
+        self.assertFalse(scheduler.has_work())
+        runtime.tone_changed(node)
+        self.observe_appearance(runtime, node, dragging=True,
+                                tone=replace(self._grade_settings.tone, white_contrast=.2))
+        self.assertTrue(runtime.dispatch_cached_drag([runtime.demand(1)], lambda key: True))
+        executor.complete()
+        self.now += .02
+        scheduler.advance()
+        self.assertTrue(runtime._scope_state(1).published_for_demand)
+        self.assertIsNone(runtime._scope_state(1).failure_error)
+        capture.assert_not_called()
 
     def test_preview_publishes_retained_tone_plots_then_dispatches_only_latest_edit(self):
         preview = Mock(return_value=0.)

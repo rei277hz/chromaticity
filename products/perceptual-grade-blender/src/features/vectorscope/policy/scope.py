@@ -312,7 +312,7 @@ def scheduler_decision(scope: ScopeState, event: SchedulerEvent) -> SchedulerDec
 @dataclass(frozen=True)
 class Event:
     kind: Literal[
-        "request", "schedule", "started", "deferred", "capture_result",
+        "request", "schedule", "schedule_cached", "started", "deferred", "capture_result",
         "release", "unavailable", "reset", "playback_end",
     ]
     capture_signature: Optional[str] = None
@@ -328,6 +328,7 @@ class Event:
     resume: bool = False
     playback_active: bool = False
     offered_generation: Optional[int] = None
+    dragging: bool = False
 
 
 @dataclass(frozen=True)
@@ -368,6 +369,14 @@ class EditorReadout:
 
 def initial_state() -> State:
     return State(ScopeState(), SchedulerState())
+
+
+def cached_drag_matches(scope: ScopeState, event: Event) -> bool:
+    return (
+        event.dragging and event.ready and event.cache_available and not event.playback_active
+        and scope.revision == event.revision and scope.generation == event.ticket_generation
+        and scope.capture_signature is not None and scope.capture_signature == event.capture_signature
+    )
 
 
 def step(state: State, event: Event) -> Transition:
@@ -427,10 +436,14 @@ def step(state: State, event: Event) -> Transition:
             ),
         )
 
-    if event.kind == "schedule":
+    if event.kind in ("schedule", "schedule_cached"):
         if scheduler.busy or scope.waiting:
             return Transition(state, Effects())
         if not scope.queued or scope.source_generation is None:
+            return Transition(state, Effects())
+        # A refresh offers the observed ticket once. A replacement keeps
+        # its queue position and must earn its own admission.
+        if event.kind == "schedule_cached" and not cached_drag_matches(scope, event):
             return Transition(state, Effects())
         if event.ticket_generation != scope.generation:
             return Transition(state, Effects(remove_queue=True))

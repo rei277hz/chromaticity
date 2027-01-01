@@ -145,12 +145,12 @@ def _analysis(stack, ui, trace):
     display = runtime.on_display
     issued = None
 
-    def observed_start(ticket):
+    def observed_start(ticket, **kwargs):
         nonlocal issued
         issued = ticket.generation
-        trace["tasks"].append(dict(start=now(), **ticket_fields(ticket)))
+        trace["tasks"].append(dict(start=now(), immediate="cached" in kwargs, **ticket_fields(ticket)))
         try:
-            return start(ticket)
+            return start(ticket, **kwargs)
         finally:
             issued = None
 

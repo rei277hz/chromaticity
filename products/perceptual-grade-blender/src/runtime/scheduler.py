@@ -539,7 +539,7 @@ class WorkScheduler:
             offered = plot
         return selected, self._priority(selected, promoted), promoted, offered
 
-    def _after_advance(self, task, offered):
+    def _after_advance(self, task, offered, *, served_drag=False):
         now = self._clock()
         if (task.kind == "plot" and task.playback_scope
                 and task.playback_scope_active is not None
@@ -576,7 +576,7 @@ class WorkScheduler:
                     preview is not None and task.image_preview
                     and preview.logical_id == task.logical_id
                 ),
-                interactive=task.interactive_plot or interactive,
+                interactive=served_drag or task.interactive_plot or interactive,
             ))
             return effects
         return Effects()
@@ -712,14 +712,67 @@ class WorkScheduler:
                 self._running = None
         return Effects()
 
-    def _can_dispatch_playback(self):
+    def _can_dispatch_direct(self):
         return (threading.current_thread() is threading.main_thread()
                 and self.phase == "ready"
                 and self._running is None and not self._selecting)
 
+    def dispatch_cached_plot(self, offers, observe_work, start):
+        """Offer one cached start after editor refresh, without preempting anyone."""
+        if not offers or not self._can_dispatch_direct():
+            return False
+        self._selecting = True
+        try:
+            offered = {key: self._tasks.get(key) for key in offers}
+            # This is a separate host callback. Render and recovery requests
+            # can arrive since the ordinary timer last observed them.
+            try:
+                observe_work()
+            except Exception:
+                _LOG.exception("Could not observe Grade work before cached plot dispatch")
+                return False
+            task, _, _, _ = self._choice(self._clock())
+            if task is None or task.kind != "plot" or task.key not in offered:
+                return False
+            original = offered[task.key]
+            pending = self._tasks.values()
+            self._state, effect = step(self._state, Event(
+                "cached_plot", plot_id=None if original is None else original.serial,
+                task_id=task.serial if self._admission_current(task) else None,
+                critical_id=next((t.serial for t in pending if t.kind in _CORRECTNESS_KINDS), None),
+                frame_id=next((t.serial for t in pending if t.kind == "frame"), None),
+                interactive=task.interactive_plot,
+            ))
+            if (effect != Effects("dispatch", task.serial, "cached_plot")
+                    or task.resources or task.prerequisites or task.playback_capture
+                    or task.playback_scope or task.due > self._clock()
+                    or self._group_owners.get(task.pause_group, task) is not task):
+                return False
+        finally:
+            self._selecting = False
+
+        self._running = task
+        try:
+            delay = start(offers[task.key])
+            if delay is None:
+                return False
+            # Starting analysis consumes the queued ticket and can clear
+            # interactive_plot. Charge its turn even if it already finished.
+            if self._admission_current(task) and task.pause_group is not None:
+                self._group_owners[task.pause_group] = task
+                self._group_last[task.pause_group] = task.key
+            self._settle_phase(task, delay)
+            self._after_advance(task, None, served_drag=True)
+            return True
+        except Exception as error:
+            self._backoff(task, error)
+            return False
+        finally:
+            self._running = None
+
     def dispatch_playback_capture(self, key):
         """Offer one already queued scope its final pre-playback capture turn."""
-        if not self._can_dispatch_playback():
+        if not self._can_dispatch_direct():
             return False
         self._selecting = True
         try:
@@ -745,7 +798,7 @@ class WorkScheduler:
     def service_playback_frame(self, frame_key):
         """Reconcile evaluated demand and service one Grade without waiting."""
         for _ in range(2):
-            if not self._can_dispatch_playback():
+            if not self._can_dispatch_direct():
                 return
             self._selecting = True
             try:

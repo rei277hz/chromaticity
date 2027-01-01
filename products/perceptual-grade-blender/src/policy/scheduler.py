@@ -109,14 +109,14 @@ class State:
 class Event:
     kind: Literal[
         "ready", "starting", "changing", "recovering", "closed", "select",
-        "served", "pin", "unpin", "withdraw", "replace", "failed", "pause_failed",
+        "served", "cached_plot", "pin", "unpin", "withdraw", "replace", "failed", "pause_failed",
         "settle", "release", "yield_preview",
     ]
     task_kind: Optional[str] = None
     mode: Literal["ordinary", "playback_capture", "render"] = "ordinary"
     now_ns: int = 0
     # For a preview yield this identifies the currently running preview.
-    # After a preview it names the live submission for the offered plot.
+    # After a preview or editor refresh it names the live plot submission.
     task_id: Optional[int] = None
     # A served plot names the waiting preview service, if any.
     service_key: Optional[int] = None
@@ -282,20 +282,32 @@ def _phase_admits(kind: str, phase: str) -> bool:
             or phase == "starting" and kind == "consistency")
 
 
+def _live_plot(state: State, event: Event) -> bool:
+    """Recheck the offered submission after host callbacks can change the queue."""
+    return (
+        state.phase == "ready" and state.playback_scope_id is None
+        and event.critical_id is None and event.frame_id is None
+        and event.plot_id is not None and event.task_id == event.plot_id
+    )
+
+
 def step(state: State, event: Event) -> tuple[State, Effects]:
     """Allow ordinary dispatch only after lifecycle recovery completes."""
     if state.phase == "closed":
         return state, Effects()
     if event.kind == "select":
         return state, _choose(state, event)
+    if event.kind == "cached_plot":
+        # Restrict the ordinary choice to an exact editor offer. Readiness
+        # callbacks can replace a task or add higher-priority work.
+        if _live_plot(state, event) and event.interactive and state.owed != "preview":
+            return state, Effects("dispatch", event.plot_id, "cached_plot")
+        return state, Effects()
     if event.kind == "served":
         # A preview may check the plot that was runnable alongside it.
         # Collection is not a second service turn. Preserve the next choice.
         after = _served(state, event)
-        if (event.task_kind == "preview" and state.phase == "ready"
-                and state.playback_scope_id is None and not event.boundary
-                and event.critical_id is None and event.frame_id is None
-                and event.plot_id is not None and event.task_id == event.plot_id):
+        if event.task_kind == "preview" and not event.boundary and _live_plot(state, event):
             return after, Effects("check_plot", event.plot_id)
         return after, Effects()
     if event.kind == "pin":

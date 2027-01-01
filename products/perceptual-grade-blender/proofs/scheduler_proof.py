@@ -26,6 +26,7 @@ from src.policy.scheduler import (
     _choose,
     _dispatch,
     _served,
+    _live_plot,
     preempt_effect,
     new,
     _phase_admits,
@@ -219,6 +220,52 @@ def collecting_a_result_preserves_the_next_drag_turn() -> None:
     assert after == State("ready", 12, 100000000, "plot")
     assert step(after, Event("select", plot_id=9, preview_id=4))[1] == Effects(
         "dispatch", 9, "plot"
+    )
+
+
+@claim
+def cached_dispatch_requires_the_live_interactive_offer(state: State, event: Event) -> None:
+    assume(event.kind == "cached_plot")
+    after, effect = step(state, event)
+    assert after == state
+    assert effect == (
+        Effects("dispatch", event.task_id, "cached_plot")
+        if state.phase == "ready"
+        and state.owed != "preview"
+        and state.playback_scope_id is None
+        and event.critical_id is None
+        and event.frame_id is None
+        and event.interactive
+        and event.task_id is not None
+        and event.task_id == event.plot_id
+        else Effects()
+    )
+
+
+@claim
+def collected_plot_can_restart_once_before_next_preview() -> None:
+    waiting = step(new(), Event("served", task_kind="plot", service_key=12, interactive=True))[0]
+    after, check = step(
+        waiting,
+        Event(
+            "served",
+            task_kind="preview",
+            service_key=12,
+            plot_id=8,
+            task_id=8,
+            plot_pending=True,
+            preview_continues=True,
+            interactive=True,
+        ),
+    )
+    offer = Event("cached_plot", plot_id=9, task_id=9, interactive=True)
+    served = step(after, Event("served", task_kind="plot", service_key=12, interactive=True))[0]
+    assert check == Effects("check_plot", 8)
+    assert step(after, offer)[1] == Effects("dispatch", 9, "cached_plot")
+    assert served == waiting
+    assert step(served, offer)[1] == Effects()
+    assert step(served, Event("select", preview_id=4, plot_id=9))[1] == Effects(
+        "dispatch", 4, "preview"
     )
 
 
@@ -576,14 +623,30 @@ def preview_deadline_is_strictly_enforced(state: State, event: Event) -> None:
     change(event.now_ns >= state.preview_deadline_ns, to=False)
 
 
-@mutation(step, detects=(only_the_offered_plot_may_share_preview,))
+@mutation(
+    _live_plot,
+    detects=(
+        only_the_offered_plot_may_share_preview,
+        cached_dispatch_requires_the_live_interactive_offer,
+    ),
+)
 def redirect_collection_to_a_replacement(event: Event) -> None:
     change(event.task_id == event.plot_id, to=True)
 
 
-@mutation(step, detects=(only_the_offered_plot_may_share_preview,))
+@mutation(_live_plot, detects=(only_the_offered_plot_may_share_preview,))
 def collect_during_frame_reconciliation(event: Event) -> None:
     change(event.frame_id is None, to=True)
+
+
+@mutation(step, detects=(cached_dispatch_requires_the_live_interactive_offer,))
+def allow_idle_plot_on_refresh(event: Event) -> None:
+    change(event.interactive, to=True)
+
+
+@mutation(step, detects=(collected_plot_can_restart_once_before_next_preview,))
+def skip_waiting_preview_on_cached_start(state: State) -> None:
+    change(state.owed != "preview", to=True)
 
 
 @mutation(step, detects=(closed_admission_is_terminal,))

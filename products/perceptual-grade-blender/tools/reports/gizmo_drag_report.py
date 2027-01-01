@@ -134,14 +134,18 @@ def cadence(trial, plot):
                 settle_demand=settled["demand"], settle_draw_ms=(settled["end"]-end)/1e6)
 
 
-def _turns_between(turns, start, stop):
+def _turns_between(turns, start, stop, *, immediate=False):
     """Partition a wait at actual scheduler entries, without charging gaps as task CPU."""
     # The CPU worker can finish inside the preview that collects it.
     entries = [t for t in turns if start <= t["start"] <= stop or t["start"] < start <= stop <= t["end"]]
-    first = max(start, entries[0]["start"]) if entries else stop
-    selected = max(start, entries[-1]["start"]) if entries else stop
-    check = entries[-1].get("plot_check") if entries else None
-    skipped = entries[:-1]
+    # A refresh dispatch has no selecting timer entry. Its own work starts
+    # at the request unless another callback intervened.
+    fallback = start if immediate and not entries else stop
+    first = max(start, entries[0]["start"]) if entries else fallback
+    selecting = entries[-1] if entries and not immediate else None
+    selected = max(start, selecting["start"]) if selecting else fallback
+    check = selecting.get("plot_check") if selecting else None
+    skipped = entries if immediate else entries[:-1]
     return dict(
         until_turn=(first-start)/1e6,
         deferred=(selected-first)/1e6,
@@ -239,7 +243,8 @@ def pipeline(trial, plot, deliveries=()):
         poll = polls[-1]["start"]
         accepted = trial["accepted"][edit]
         start = trial["assignments"][edit] if "assignments" in trial else accepted["start"]
-        wait_start = _turns_between(trial["turns"], request["start"], task["start"])
+        immediate = task.get("immediate", False)
+        wait_start = _turns_between(trial["turns"], request["start"], task["start"], immediate=immediate)
         wait_poll = _turns_between(trial["turns"], job["exit"], poll)
         trace_end = draw["end"] if plot == "histogram" else draw["trace_end"]
         phases = _elapsed(dict(
@@ -251,7 +256,7 @@ def pipeline(trial, plot, deliveries=()):
         path = dict(producer=generation, edit=edit, demand=draw["demand"],
                     status=_status(draw, plot), publication_current=publication["current"],
                     during_drag=draw["end"] < trial.get("release", trial.get("end")),
-                    queue=wait_start, poll=wait_poll, phases_ms=phases,
+                    immediate=immediate, queue=wait_start, poll=wait_poll, phases_ms=phases,
                     edit_to_trace_ms=(trace_end-start)/1e6, edit_to_draw_ms=(draw["end"]-start)/1e6,
                     earlier_polls=len(polls)-1)
         path["poll_host_ms"] = _partition(host, job["exit"], poll)
@@ -380,6 +385,40 @@ def _legacy(trial):
                 spans_ms=observations([trial]))
 
 
+def dispatch_metrics(trials):
+    """Include every submission during native motion, even if it had no displayed result."""
+    duration = busy = submitted = immediate = overtaken = 0
+    queue, age = [], []
+    for trial in trials:
+        if not trial["detailed"]:
+            continue
+        start, stop = trial["start"], trial["release"]
+        duration += stop - start
+        tasks = {t["generation"]: t for t in trial["tasks"]}
+        requests = {}
+        for event in trial["timings"]:
+            if event["stage"] == "request":
+                requests.setdefault(event["generation"], event)
+        for job in trial["jobs"]:
+            if "entry" in job and "exit" in job:
+                busy += max(0, min(stop, job["exit"]) - max(start, job["entry"]))
+            if not start <= job["submit"] < stop:
+                continue
+            task = tasks[job["generation"]]
+            submitted += 1
+            immediate += task.get("immediate", False)
+            request = requests.get(job["generation"])
+            if request is None or request["edit"] < 0:
+                continue
+            edit = request["edit"]
+            queue.append((task["start"]-request["start"])/1e6)
+            age.append((job["submit"]-trial["accepted"][edit]["start"])/1e6)
+            overtaken += any(e["start"] <= job["submit"] for e in trial["accepted"][edit+1:])
+    return dict(submitted=submitted, immediate=immediate, matched=len(age), overtaken=overtaken,
+                queue_ms=stats(queue), edit_age_ms=stats(age), busy_ms=busy/1e6,
+                duration_ms=duration/1e6, worker_percent=100*busy/duration if duration else None)
+
+
 def summarize_session(session):
     detailed = (True,) if session["profile"] == "smoke" else (True, False, True)
     controls = ("tone", "linear", "warp", "ring", "output")
@@ -424,7 +463,8 @@ def summarize_session(session):
                 detailed_fps=mean(r["fps"] for r in runs if r["detailed"]),
                 light_fps=next((r["fps"] for r in runs if not r["detailed"]), None),
             )
-        by_control[name] = dict(plots=plots, spans_ms=observations(trials))
+        by_control[name] = dict(plots=plots, spans_ms=observations(trials),
+                                dispatch=dispatch_metrics(trials))
     legacy = {"stream" if t["stream"] else "isolated": _legacy(t) for t in session["legacy"]}
     return dict(controls=by_control, legacy=legacy,
                 source_hashes=sorted({t["source_hash"] for t in session["trials"]+session["legacy"]}),
@@ -559,6 +599,20 @@ def markdown(sessions, results):
         ])
 
 
+    lines.extend(["## Analysis submissions", "",
+                  "Instrumented gestures include jobs submitted before release even when never drawn. "
+                  "Refresh counts starts at the end of editor observation. Queue time runs from request to task "
+                  "start. Age runs from the producing edit to submission. Overtaken counts submissions "
+                  "with a newer accepted edit already present. Both fractions use their own denominators. "
+                  "Worker busy is the share of the drag window spent executing analysis, clipped at both ends.", ""])
+    rows = []
+    for scene, name, control in _controls(results):
+        d = control["dispatch"]
+        rows.append((scene, name, f"{d['immediate']}/{d['submitted']}", _value(d, "queue_ms"),
+                     _value(d, "queue_ms", "p95"), _value(d, "edit_age_ms"),
+                     f"{d['overtaken']}/{d['matched']}", _number(d["worker_percent"])))
+    _table(lines, ("Scene", "Control", "Refresh starts", "Mean queue", "Queue p95", "Mean age",
+                   "Overtaken", "Worker busy %"), rows)
     lines.extend(["## Native drag latency", "",
                   "Means cover instrumented worker results first drawn during a gesture, including "
                   "lagging publications. The join follows the original producing edit. Screen latency "

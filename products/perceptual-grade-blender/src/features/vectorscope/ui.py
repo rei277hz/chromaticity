@@ -279,6 +279,7 @@ def _tick():
 def _refresh_editors():
     _tag_redraw(())
     observed = []
+    drags = []
     manager = bpy.context.window_manager
     windows = () if manager is None else tuple(manager.windows)
     areas = {editor.key(window, area): (window, area)
@@ -307,6 +308,10 @@ def _refresh_editors():
                 previous = _readout(key, node, window.scene)
                 _observe(key, window, area, region, node)
                 observed.append((key, window, area, node, previous))
+                if _interaction.dragging(key):
+                    ticket = _runtime.demand(key)
+                    if ticket is not None:
+                        drags.append(ticket)
             elif _runtime.has_editor(key) or preferences.inspection_binding is not None:
                 _release(key)
                 area.tag_redraw()
@@ -318,6 +323,8 @@ def _refresh_editors():
         del _last_view[key]
     _interaction.reconcile_windows(live_windows)
     active = _runtime.poll()
+    if drags:
+        _runtime.dispatch_cached_drag(drags, _interaction.dragging)
     for key, window, area, node, previous in observed:
         current = _readout(key, node, window.scene)
         if _display_changed(previous, current):

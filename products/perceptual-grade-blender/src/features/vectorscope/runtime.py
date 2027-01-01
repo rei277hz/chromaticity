@@ -387,7 +387,7 @@ class ScopeRuntime:
 
     def __init__(self, snapshot_scope, working_space, *, grade_settings, create_job,
                  gate=None, upstream_ready=None, clock=time.monotonic,
-                 scheduler=None, consistency_keys=None, resource_ready=None,
+                 scheduler=None, consistency_keys=None, resource_ready=None, observe_work=None,
                  analysis_executor=None, output_settings=None):
         self.snapshot_scope = snapshot_scope
         self.create_job = create_job
@@ -400,6 +400,7 @@ class ScopeRuntime:
         # The application scheduler owns ordering when supplied. The scalar
         # scope policy below still owns generation and publication decisions.
         self.coordinator = scheduler
+        self.observe_work = observe_work
         self.consistency_keys = consistency_keys
         self.resource_ready = resource_ready
         self.scope_states = {}
@@ -580,7 +581,10 @@ class ScopeRuntime:
         if effects.start:
             queued = self.queued.get(key)
             if queued is not None and queued.ticket.generation == event.ticket_generation:
-                self._start(queued.ticket)
+                if event.kind == "schedule_cached":
+                    self._start(queued.ticket, cached=samples)
+                else:
+                    self._start(queued.ticket)
         if effects.cancel and self.active is not None:
             ticket = self.active.ticket
             if ticket.key == key and ticket.generation == self._scope_state(key).active_generation:
@@ -873,6 +877,40 @@ class ScopeRuntime:
         ))
         if decision.poll_worker:
             self._poll_analysis_once()
+
+    def dispatch_cached_drag(self, tickets, dragging):
+        """Offer only drags observed in this refresh, after all editors reconciled."""
+        if (self.coordinator is None or self.observe_work is None or self._shutting_down
+                or self.scheduler.busy):
+            return False
+        offers = {self._task_key(t.key): t for t in tickets
+                  if t.key in self.queued and t.capture_signature in self.samples}
+        return self.coordinator.dispatch_cached_plot(
+            offers, self.observe_work, lambda ticket: self._start_cached_drag(ticket, dragging),
+        )
+
+    def _start_cached_drag(self, ticket, dragging):
+        key = ticket.key
+        held = dragging(key)
+        editor = self.editors.get(key)
+        queued = self.queued.get(key)
+        if (self._shutting_down or editor is None or queued is None or queued.ticket != ticket
+                or self._retirement_blocks_plot(key)):
+            return None
+        # Pin this array for the synchronous handoff. A miss can only go
+        # back through ordinary admission with capture prerequisites.
+        samples = self.samples.get(ticket.capture_signature)
+        with self._observations:
+            revision = self.revisions.get(key, 0)
+            live_epoch = self.source_epochs.get(key)
+        effects = self._dispatch(key, policy.Event(
+            "schedule_cached", ticket_generation=ticket.generation,
+            capture_signature=ticket.capture_signature, revision=revision,
+            ready=live_epoch == self.payloads[key].source_epoch,
+            dragging=held and editor.dragging, cache_available=samples is not None,
+            playback_active=key in self.playback_inputs or editor.frame[0] in self.playing_scenes,
+        ), samples=samples)
+        return 1 / 60 if effects.start else None
 
     def _worker_poll_authorized(self, ticket):
         worker = self.active if self.active is not None else self.analysis_active
@@ -1503,12 +1541,12 @@ class ScopeRuntime:
             None if frozen is None else frozen.signature, self.coordinator is None,
         )
 
-    def _start(self, ticket):
+    def _start(self, ticket, *, cached=None):
         payload = self.payloads[ticket.key]
         root = None
         try:
             lookup_started = self._clock()
-            samples = self._cached_samples(ticket.capture_signature)
+            samples = cached if cached is not None else self._cached_samples(ticket.capture_signature)
             if samples is not None:
                 if not self._accept_pixels(ticket, payload.source_epoch):
                     raise PublicationDeferred("Gizmo samples have been invalidated")

@@ -8204,6 +8204,7 @@ def register_scope(create_job, *, scheduler=None):
         upstream_ready=_scope_upstream_ready,
         scheduler=scheduler, consistency_keys=_consistency_keys,
         resource_ready=_scope_plot_resource_ready,
+        observe_work=observe_scheduled_work,
     ), begin=_begin_gizmo_gesture, edit=_edit_gizmo_gesture,
         finish=_end_color_gesture, cancel=_cancel_color_gesture,
         linear_settings=_scope_linear_settings, tone_settings=_scope_tone_settings,

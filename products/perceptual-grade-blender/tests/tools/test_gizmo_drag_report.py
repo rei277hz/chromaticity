@@ -3,7 +3,7 @@
 import unittest
 
 from tools.perceptual_grade.reports.gizmo_drag_report import (
-    _partition, cadence, observations, pipeline, screen_updates, stats, summarize, summarize_paths,
+    _partition, cadence, dispatch_metrics, observations, pipeline, screen_updates, stats, summarize, summarize_paths,
 )
 
 
@@ -124,6 +124,25 @@ class GizmoDragReportTests(unittest.TestCase):
         self.assertEqual(p["poll"]["task_ms"], 1)
         self.assertEqual(p["poll"]["dispatch"], 1)
         self.assertEqual(summarize_paths([p])["poll"]["skipped"], {"eligible/preview/preview": 1})
+
+    def test_refresh_dispatch_is_separate_from_timer_entries_and_draws(self):
+        t = dict(workload(), start=5*MS, detailed=True)
+        t["turns"].pop(0)
+        t["tasks"][0]["immediate"] = True
+        path, = pipeline(t, "appearance")["paths"]
+        self.assertTrue(path["immediate"])
+        self.assertEqual(path["queue"]["until_turn"], 0)
+        self.assertEqual(path["queue"]["dispatch"], 5)
+        # A second job finishes after release and has no corresponding draw.
+        t["tasks"].append(dict(start=40*MS, generation=7))
+        t["jobs"].append(dict(submit=41*MS, entry=44*MS, exit=69*MS, generation=7))
+        t["accepted"].append(dict(start=39*MS))
+        d = dispatch_metrics([t, dict(detailed=False)])
+        self.assertEqual((d["immediate"], d["submitted"]), (1, 2))
+        self.assertEqual((d["overtaken"], d["matched"]), (1, 2))
+        self.assertEqual(d["worker_percent"], 40)
+        self.assertEqual(d["edit_age_ms"]["mean"], 14.5)
+        self.assertEqual(d["queue_ms"]["mean"], 11)
 
     def test_preview_and_poll_share_one_turn_even_if_worker_finishes_during_preview(self):
         for exit_ms, until_turn, dispatch in ((20, 5, 15), (35, 0, 5)):

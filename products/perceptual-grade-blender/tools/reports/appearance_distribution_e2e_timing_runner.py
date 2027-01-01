@@ -247,7 +247,7 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
     # Property edits stand in for slider movement during this workload.
     ui._interaction.dragging = lambda key: key == editor_key and _ACTIVE is not None
 
-    def tracked_start(ticket):
+    def tracked_start(ticket, **kwargs):
         if ticket.key == editor_key and "task_started_ns" not in _SOURCE_CAPTURE:
             _SOURCE_CAPTURE["task_started_ns"] = time.perf_counter_ns()
         if _ACTIVE is not None:
@@ -263,7 +263,7 @@ def _install_instrumentation(nodes, ui, display, appearance_scope,
                 _ACTIVE["input_capture_tasks"].append(started)
             elif ticket.key == appearance_key:
                 _ACTIVE["appearance_capture_tasks"].append(started)
-        return original_start(ticket)
+        return original_start(ticket, **kwargs)
 
     def tracked_create_job(inputs, **kwargs):
         route = inputs["route"]

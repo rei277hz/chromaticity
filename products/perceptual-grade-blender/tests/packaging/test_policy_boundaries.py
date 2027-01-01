@@ -145,6 +145,10 @@ BOUNDARIES = (
     ("vectorscope_scope.only_finished_cached_analysis_can_share_preview", "runtime/test_vectorscope", {
         PLOT: "_submit_scheduler_task:collect_plot:_collect_cached_analysis",
     }),
+    ("vectorscope_scope.refresh_can_only_reserve_the_current_cached_drag", "runtime/test_vectorscope", {
+        "features/vectorscope/ui": "_refresh_editors:dispatch_cached_drag",
+        PLOT: "dispatch_cached_drag:dispatch_cached_plot:_start_cached_drag",
+    }),
     ("vectorscope_scope.publication_requires_live_epoch_or_matching_pin", "runtime/test_vectorscope", {
         PLOT: "_begin_analysis:submit",
         "features/vectorscope/ui": "_ensure_timer:timer:_tick",
@@ -179,7 +183,7 @@ CALLS = {
     "_deliver_reader", "_replace_node_kernel", "_write_output_sockets", "_record_compositor_bindings",
     "_acquire_compositor_probe_wrapper_lease", "_tag_compositor_outputs", "_release_wrapper_lease", "_insert_node_keyframes",
     "replace_node_kernel", "set_parameter_selector", "record_compositor_bindings",
-    "tag_compositor_outputs", "keyframe_insert", "register_handlers",
+    "tag_compositor_outputs", "keyframe_insert", "register_handlers", "dispatch_cached_drag",
 }
 
 
@@ -217,6 +221,8 @@ def boundaries(module, source):
                                   "collect_plot"):
                         if field in callbacks:
                             edges[(module, f"{caller}:{field}:{name(callbacks[field])}")] += 1
+            elif operation == "dispatch_cached_plot":
+                operation += ":" + name(node.args[2])
             elif operation == "insert" and ast.unparse(node.func).endswith(".keyframe_points.insert"):
                 operation = "insert_recorded"
             elif operation == "_dispatch" and module == "runtime/execution":

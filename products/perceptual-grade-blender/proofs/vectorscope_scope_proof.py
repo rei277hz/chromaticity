@@ -15,6 +15,7 @@ from src.features.vectorscope.policy.scope import (
     appearance_generation,
     drag_binding,
     drag_action,
+    cached_drag_matches,
     playback_admission,
     playback_domain,
     SchedulerEvent,
@@ -102,6 +103,34 @@ def only_the_live_queued_generation_can_start(state: State, ticket: Optional[int
         and state.scope.generation == ticket
         and not state.scheduler.busy
         and not state.scope.waiting
+    )
+
+
+@claim
+def refresh_can_only_reserve_the_current_cached_drag(state: State, event: Event) -> None:
+    assume(event.kind == "schedule_cached")
+    result = step(state, event)
+    allowed = (
+        not state.scheduler.busy
+        and not state.scope.waiting
+        and state.scope.queued
+        and state.scope.source_generation is not None
+        and event.dragging
+        and event.ready
+        and event.cache_available
+        and not event.playback_active
+        and event.revision == state.scope.revision
+        and event.ticket_generation == state.scope.generation
+        and event.capture_signature is not None
+        and event.capture_signature == state.scope.capture_signature
+    )
+    assert result.effects == Effects(start=allowed)
+    assert allowed or result.state == state
+    assert not allowed or (
+        result.state.scheduler.busy
+        and result.state.scope.active_generation == event.ticket_generation
+        and result.state.scope.active_capture_signature == event.capture_signature
+        and step(result.state, event).effects == Effects()
     )
 
 
@@ -1100,6 +1129,16 @@ def preemption_cannot_resume_playback_without_pixels(event: Event) -> None:
 @mutation(scheduler_decision, detects=(cached_drag_priority_requires_current_queued_samples,))
 def unbounded_cached_drag_priority(event: SchedulerEvent, queued: bool) -> None:
     change(queued and event.dragging and event.cached_samples, to=queued and event.dragging)
+
+
+@mutation(cached_drag_matches, detects=(refresh_can_only_reserve_the_current_cached_drag,))
+def allow_evicted_cached_drag(event: Event) -> None:
+    change(event.cache_available, to=True)
+
+
+@mutation(cached_drag_matches, detects=(refresh_can_only_reserve_the_current_cached_drag,))
+def start_cached_drag_after_unobserved_edit(scope: ScopeState, event: Event) -> None:
+    change(scope.revision == event.revision, to=True)
 
 
 @mutation(scheduler_decision, detects=(idle_scope_withdraws_its_scheduler_task,))

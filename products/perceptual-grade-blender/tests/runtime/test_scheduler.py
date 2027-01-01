@@ -310,6 +310,129 @@ class SchedulerTests(unittest.TestCase):
         self.scheduler.advance()
         self.assertEqual(self.events, ["preview failed", "scope"])
 
+    def test_cached_dispatch_uses_foreground_and_charges_the_preview_turn(self):
+        self.submit("preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or 0.)
+        for key in ("front", "other"):
+            self.submit(key, "plot", editor=key, pause_group="capture")
+            self.scheduler.prioritize_plot(key)
+        self.scheduler.focus("front")
+        offers = {"other": 2, "front": 1}
+
+        def start(ticket):
+            self.events.append((self.scheduler.active, ticket))
+            self.scheduler.prioritize_plot("front", False)
+            self.scheduler.advance()
+            self.assertFalse(self.scheduler.dispatch_cached_plot(offers, lambda: None, start))
+            return .01
+
+        self.assertTrue(self.scheduler.dispatch_cached_plot(offers, lambda: None, start))
+        self.assertFalse(self.scheduler.dispatch_cached_plot(offers, lambda: None, start))
+        self.advance(1)
+        self.assertEqual(self.events, [("front", 1), "preview"])
+        self.assertIsNone(self.scheduler.active)
+
+    def test_cached_dispatch_is_only_an_offer_for_the_ordinary_choice(self):
+        self.submit("scope", "plot")
+        self.scheduler.prioritize_plot("scope")
+        self.submit("new", "plot")
+        self.scheduler.prioritize_plot("new")
+        start = lambda ticket: self.events.append(ticket) or .01
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, lambda: None, start))
+        for denied in ("select", "cached_plot"):
+            with self.deny_policy_event(denied):
+                self.assertFalse(self.scheduler.dispatch_cached_plot({"new": 2}, lambda: None, start))
+        self.advance(1)
+        self.assertEqual(self.events, ["new"])
+
+    def test_cached_dispatch_preserves_a_preview_turn_even_while_preview_waits(self):
+        self.submit("preview", "consistency", image_preview=True,
+                    action=lambda: self.events.append("preview") or .1)
+        self.advance(1)
+        self.submit("scope", "plot")
+        self.scheduler.prioritize_plot("scope")
+
+        def start(ticket):
+            self.events.append(ticket)
+            return .01
+
+        self.assertTrue(self.scheduler.dispatch_cached_plot({"scope": 1}, lambda: None, start))
+        self.now += .02
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 2}, lambda: None, start))
+        self.now += .1
+        self.advance(1)
+        self.assertTrue(self.scheduler.dispatch_cached_plot({"scope": 2}, lambda: None, start))
+        self.assertEqual(self.events, ["preview", 1, "preview", 2])
+
+    def test_cached_dispatch_rechecks_live_submission_after_host_callbacks(self):
+        for change in ("render", "lifecycle", "frame", "withdraw", "replace",
+                       "recovering", "closed", "playback", "stopped"):
+            with self.subTest(change=change):
+                self.scheduler = WorkScheduler(clock=lambda: self.now)
+
+                def ready():
+                    if change in ("render", "lifecycle", "frame"):
+                        self.submit(change, change)
+                    elif change in ("recovering", "closed"):
+                        self.scheduler.set_phase(change)
+                    elif change == "withdraw":
+                        self.scheduler.withdraw("scope")
+                    elif change == "replace":
+                        self.submit("scope", "plot")
+                        self.scheduler.prioritize_plot("scope")
+                    elif change == "playback":
+                        self.scheduler.mark_playback_scope("scope", True)
+                    else:
+                        self.scheduler.prioritize_plot("scope", False)
+                    return True
+
+                self.submit("scope", "plot", ready=ready)
+                self.scheduler.prioritize_plot("scope")
+                self.assertFalse(self.scheduler.dispatch_cached_plot(
+                    {"scope": 1}, lambda: None, lambda t: self.events.append(t) or .01,
+                ))
+                self.assertFalse(self.events)
+
+    def test_cached_dispatch_does_not_inherit_replaced_task_or_failed_observation(self):
+        self.submit("scope", "plot")
+        self.scheduler.prioritize_plot("scope")
+
+        def replace():
+            self.submit("scope", "plot")
+            self.scheduler.prioritize_plot("scope")
+
+        def fail():
+            raise RuntimeError("observation failed")
+
+        start = lambda t: self.events.append(t) or .01
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, replace, start))
+        with self.assertLogs(scheduler_runtime.__name__, level="ERROR"):
+            self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, fail, start))
+        self.advance(1)
+        self.assertEqual(self.events, ["scope"])
+
+    def test_cached_dispatch_cannot_pause_an_owner_or_skip_backoff(self):
+        self.submit("owner", "plot", pause_group="capture", action=lambda: 1.,
+                    on_pause=lambda: self.events.append("pause"))
+        self.advance(1)
+        self.submit("scope", "plot", pause_group="capture",
+                    on_error=lambda error: self.events.append(str(error)))
+        self.scheduler.prioritize_plot("scope")
+
+        def fail(_ticket):
+            raise RuntimeError("failed")
+
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, lambda: None, fail))
+        self.assertFalse(self.events)
+        self.scheduler.withdraw("owner")
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, lambda: None, fail))
+        self.scheduler.wake("scope")
+        self.assertFalse(self.scheduler.dispatch_cached_plot({"scope": 1}, lambda: None, fail))
+        self.assertEqual(self.events, ["pause", "failed"])
+        self.now += .2
+        self.advance(1)
+        self.assertEqual(self.events[-1], "scope")
+
     def test_drag_priority_cannot_transfer_to_an_unrelated_capture(self):
         self.submit("grade", "consistency", image_preview=True)
         self.submit("scope", "plot", ready=lambda: False)

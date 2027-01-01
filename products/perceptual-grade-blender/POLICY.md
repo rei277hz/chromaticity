@@ -122,6 +122,20 @@ uses the same acceptance and publication checks as an ordinary poll.
 Collection cannot advance capture, preempt a resource owner or submit
 another analysis. Newer settings coalesce for the next dispatch.
 
+After reconciling all editors, a refresh can offer their observed drag
+tickets for one cached CPU start. The scheduler first checks for new Grade
+work and makes its ordinary selection. Only a selected interactive plot
+with the same submission can take the offer. An owed preview, pending
+render, lifecycle or frame work, a playback pin or another capture owner
+blocks the start. Readiness, timing and backoff still apply. The offer
+cannot preempt work, acquire the GPU or run a capture.
+
+The scope must still have a held drag, an idle worker and the same queued
+ticket, revision, source epoch and cached pixels outside playback. A denial
+leaves the ordinary scheduling path available. An authorized start counts
+as a plot turn even if the worker finishes during submission. A waiting
+preview gets the next turn. No offers persist between refreshes.
+
 Each input plot's generation identifies its latest request while a source generation
 is present. Releasing the editor clears demand and keeps the counter so a
 reopened editor cannot accept old work. Only the latest request can be queued.
